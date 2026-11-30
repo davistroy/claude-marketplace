@@ -163,11 +163,14 @@ def test_nothing_changed(make_repo, git) -> None:
     assert result == {
         "since": state["source_commit"],
         "head": state["source_commit"],
+        "anchor": "commit",
         "changed_files": [],
         "comment_only_files": [],
         "removed_files": [],
         "affected_modules": [],
         "unmapped_files": [],
+        "before_blobs": {},
+        "missing_blobs": [],
     }
 
 

@@ -4,7 +4,7 @@ Flow inside a run directory (<target>/.document-repo/, self-ignored, never commi
 
     modules.final.json + modules/<id>.json + system.json
         --assemble_model-->  model.json (+ file-notes.json for commenters)
-        --write_explorer_data-->  explorer/data/{model.json, model.js, state.json}
+        --write_explorer_data-->  explorer/data/{model.json, model.js, manifest.json, state.json}
 
 model.js exists because browsers refuse to fetch() a JSON file from a page
 opened with file://, but they do load a <script src>.
@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 from .fsutil import write_bytes_atomic
 from .inventory import OUTPUT_DIR
+from .manifest import MANIFEST_FILE, manifest_bytes, manifest_matches, validate_manifest
 from .schema import ID_HINT, ID_PATTERN, SCHEMA_VERSION, validate
 
 SYSTEM_KEYS = ("project", "architecture", "flows", "glossary", "paths", "agent_notes")
@@ -234,21 +235,33 @@ def assemble_model(
 
 
 #: The files ``write_explorer_data`` writes into ``explorer/data/``, and the keys of its state.
+#: ``manifest.json`` (see ``manifest.py``) is written when the build is given the repository;
+#: its state then also holds ``manifest_hash``. A state without it (a build before manifests, or
+#: one without a repository) is still a build's, and no ``manifest.json`` may sit beside it.
 MODEL_FILE = "model.json"
 MODEL_JS_FILE = "model.js"
 STATE_FILE = "state.json"
-DATA_FILES = (MODEL_FILE, MODEL_JS_FILE, STATE_FILE)
+DATA_FILES = (MODEL_FILE, MODEL_JS_FILE, STATE_FILE, MANIFEST_FILE)
 STATE_KEYS = frozenset({"source_commit", "schema_version", "model_hash", "generated_at"})
+MANIFEST_STATE_KEYS = STATE_KEYS | {"manifest_hash"}
 
 
-def write_explorer_data(model: dict[str, Any], out_dir: Path) -> dict[str, Any]:
-    """Validate, then write model.json, model.js and state.json into ``out_dir``.
+def write_explorer_data(
+    model: dict[str, Any], out_dir: Path, manifest: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Validate, then write model.json, model.js, manifest.json and state.json into ``out_dir``.
+
+    ``manifest`` (``manifest.record_manifest`` of the model's ``source_commit``) is written as
+    ``manifest.json`` and hashed into ``state["manifest_hash"]``. Without one, any
+    ``manifest.json`` left by an earlier build is removed, because the new state would not vouch
+    for it. ``state.json`` is written last, so a failure before it leaves the old state, which no
+    longer matches, and the directory reads as a partial build.
 
     Every payload is encoded to bytes before the first file is touched, so text that cannot be
     encoded (a lone surrogate) raises ValueError and writes nothing. The files are written as
     bytes, never in text mode, which would turn each newline into CRLF on Windows and make
     ``model_hash`` differ from the hash of the file on disk. Each file is replaced atomically, but
-    the three replacements are not one transaction: a failure after the first leaves that file new
+    the replacements are not one transaction: a failure after the first leaves that file new
     and the rest old.
 
     ``model.js`` is ASCII (``ensure_ascii``): a ``<script src>`` over ``file://`` is decoded with
@@ -258,6 +271,17 @@ def write_explorer_data(model: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     errors = validate(model)
     if errors:
         raise ValueError("model is invalid:\n" + "\n".join(errors))
+    manifest_json: bytes | None = None
+    if manifest is not None:
+        errors = validate_manifest(manifest)
+        if errors:
+            raise ValueError("manifest is invalid:\n" + "\n".join(errors))
+        if manifest["source_commit"] != str(model["meta"]["source_commit"]).lower():
+            raise ValueError(
+                f"manifest describes {manifest['source_commit']}, the model "
+                f"{model['meta']['source_commit']!r}"
+            )
+        manifest_json = manifest_bytes(manifest)
     try:
         model_json = _model_json_bytes(model)
         model_js = (JS_PREFIX + json.dumps(model, ensure_ascii=True) + ";\n").encode("ascii")
@@ -269,10 +293,16 @@ def write_explorer_data(model: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         "model_hash": hashlib.sha256(model_json).hexdigest(),
         "generated_at": model["meta"]["generated_at"],
     }
+    if manifest_json is not None:
+        state["manifest_hash"] = hashlib.sha256(manifest_json).hexdigest()
     state_json = (json.dumps(state, indent=2) + "\n").encode("utf-8")
     out_dir.mkdir(parents=True, exist_ok=True)
     write_bytes_atomic(out_dir / MODEL_FILE, model_json)
     write_bytes_atomic(out_dir / MODEL_JS_FILE, model_js)
+    if manifest_json is not None:
+        write_bytes_atomic(out_dir / MANIFEST_FILE, manifest_json)
+    elif os.path.lexists(out_dir / MANIFEST_FILE):
+        os.unlink(out_dir / MANIFEST_FILE)
     write_bytes_atomic(out_dir / STATE_FILE, state_json)
     return state
 
@@ -310,7 +340,7 @@ RUN_REPORT_FILE = "run-report.md"
 def explorer_output(template_dir: Path) -> list[str]:
     """Every path a run puts under ``explorer/``, relative to the repo root, sorted.
 
-    The app's own files (``template_files``), the three ``DATA_FILES`` and the run report. The
+    The app's own files (``template_files``), the ``DATA_FILES`` and the run report. The
     list does not depend on what exists: ``explorer-status`` asks git about these paths before
     any of them is written, to warn when an ignore rule would keep them out of the commit.
     """
@@ -404,7 +434,11 @@ _HASH_CHUNK = 1 << 20
 
 
 def _build_state(data: Path) -> dict[str, Any] | None:
-    """``data/state.json`` when it has a build's shape (exactly ``STATE_KEYS``), else None."""
+    """``data/state.json`` when it has a build's shape, else None.
+
+    A build's shape is exactly ``STATE_KEYS``, or exactly ``MANIFEST_STATE_KEYS`` with a string
+    ``manifest_hash``.
+    """
     path = data / STATE_FILE
     try:
         if path.lstat().st_size > STATE_SIZE_CAP:
@@ -412,7 +446,9 @@ def _build_state(data: Path) -> dict[str, Any] | None:
         state = json.loads(path.read_bytes())
     except (OSError, ValueError, RecursionError):
         return None
-    if not (isinstance(state, dict) and set(state) == STATE_KEYS):
+    if not (isinstance(state, dict) and set(state) in (STATE_KEYS, MANIFEST_STATE_KEYS)):
+        return None
+    if not isinstance(state.get("manifest_hash", ""), str):
         return None
     return state if isinstance(state["model_hash"], str) else None
 
@@ -428,13 +464,16 @@ def _raw_sha256(path: Path) -> str:
 def is_our_explorer(explorer_dir: Path) -> bool:
     """True when ``explorer_dir`` was made by ``build``, judged by content, not by a file name.
 
-    A build leaves ``data/state.json`` as a JSON object with exactly ``STATE_KEYS``, whose
+    A build leaves ``data/state.json`` as a JSON object with exactly ``STATE_KEYS`` (plus
+    ``manifest_hash`` when it wrote a manifest), whose
     ``model_hash`` is the sha256 of ``data/model.json`` as the build serialised it. A target's
     own ``state.json`` (UI state for an app that happens to be called "explorer") does not have
     that shape. The checks run cheapest first, so a foreign directory costs almost nothing
     however big its files are:
 
-    1. ``state.json`` must have a build's shape (and be under ``STATE_SIZE_CAP``).
+    1. ``state.json`` must have a build's shape (and be under ``STATE_SIZE_CAP``), and
+       ``manifest.json`` must be what it vouches for (``_manifest_vouched``): hashed the same
+       way as the model when the state has ``manifest_hash``, absent when it does not.
     2. The raw bytes of ``model.json``, hashed in 1 MiB chunks, match: a clean checkout.
     3. Otherwise, and only for a ``model.json`` under ``CANONICAL_PARSE_CAP``, the model parsed
        and serialised again as ``build`` writes it matches. This keeps a CRLF checkout (Git for
@@ -453,6 +492,8 @@ def is_our_explorer(explorer_dir: Path) -> bool:
     state = _build_state(data)
     if state is None:
         return False
+    if not _manifest_vouched(data, state):
+        return False
     model = data / MODEL_FILE
     try:
         if _raw_sha256(model) == state["model_hash"]:
@@ -463,6 +504,19 @@ def is_our_explorer(explorer_dir: Path) -> bool:
     except (OSError, ValueError, RecursionError):
         return False
     return bool(hashlib.sha256(canonical).hexdigest() == state["model_hash"])
+
+
+def _manifest_vouched(data: Path, state: dict[str, Any]) -> bool:
+    """True when ``manifest.json`` is what ``state`` says: absent, or matching ``manifest_hash``.
+
+    A state with ``manifest_hash`` needs a regular ``manifest.json`` with that hash, as written
+    or re-serialised (``manifest.manifest_matches``). A state without it vouches for no manifest,
+    so a ``manifest.json`` beside it is not a build's, and the directory is not ours.
+    """
+    digest = state.get("manifest_hash")
+    if digest is None:
+        return not os.path.lexists(data / MANIFEST_FILE)
+    return manifest_matches(data / MANIFEST_FILE, digest)
 
 
 def foreign_files(template_dir: Path, explorer_dir: Path) -> list[str]:

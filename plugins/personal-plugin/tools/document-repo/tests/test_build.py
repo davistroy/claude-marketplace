@@ -1174,9 +1174,13 @@ def _git_view(tracked: list[str]) -> dict[str, Any]:
     """What explorer-status says about git when no rule ignores the output and none is kept local.
 
     ``tracked`` are the build-output paths HEAD holds (the repo's own committed files count: the
-    tool goes by name). The report is not required, so HEAD holding only it is not partial.
+    tool goes by name). The report and the manifest are not required, so HEAD holding only them
+    is not partial (an explorer built before manifests has none).
     """
-    required = set(build.explorer_output(build.TEMPLATE_DIR)) - {"explorer/data/run-report.md"}
+    required = set(build.explorer_output(build.TEMPLATE_DIR)) - {
+        "explorer/data/run-report.md",
+        "explorer/data/manifest.json",
+    }
     held = sorted(tracked)
     return {
         **NOTHING_TO_SAY,
@@ -1235,6 +1239,7 @@ def test_explorer_status_foreign(make_repo, capsys, marker, files, foreign, held
 
 #: The files a run writes into explorer/data/, which no template file covers.
 DATA_OUTPUT = [
+    "explorer/data/manifest.json",
     "explorer/data/model.js",
     "explorer/data/model.json",
     "explorer/data/run-report.md",
@@ -1298,7 +1303,11 @@ def test_explorer_status_ignored_leaves_out_tracked_files(make_repo, git, capsys
     git(repo, "commit", "-q", "-m", "explorer data, force-added")
     code, out = _status(capsys, repo)
     assert code == 0 and out["explorer"] == "ours"
-    assert out["ignored"] == ["explorer/data/model.js", "explorer/data/run-report.md"], out
+    assert out["ignored"] == [
+        "explorer/data/manifest.json",
+        "explorer/data/model.js",
+        "explorer/data/run-report.md",
+    ], out
     assert out["ignored_by"] == [".gitignore:1:data/"]
 
 
@@ -1332,6 +1341,7 @@ def test_explorer_output_is_the_template_plus_the_files_a_run_writes(tmp_path: P
     (template / "vendor" / "lib.js").write_text("x")
     (template / "data" / "never-copied.json").write_text("x")
     assert build.explorer_output(template) == [
+        "explorer/data/manifest.json",
         "explorer/data/model.js",
         "explorer/data/model.json",
         "explorer/data/run-report.md",
@@ -1756,6 +1766,7 @@ DATA = [
     "explorer/data/state.json",
 ]
 REPORT = "explorer/data/run-report.md"
+MANIFEST = "explorer/data/manifest.json"
 
 
 def _track(repo: Path, git, paths: list[str]) -> None:
@@ -1785,7 +1796,7 @@ def test_explorer_status_reports_a_committed_app_without_its_data(make_repo, git
     assert code == 0
     assert out["tracked"] == sorted(APP)
     assert out["incomplete"] == DATA, "the report is not required: a run writes it last"
-    assert out["ignored"] == sorted([*DATA, REPORT])
+    assert out["ignored"] == sorted([*DATA, REPORT, MANIFEST])
 
 
 def test_explorer_status_a_complete_committed_explorer_is_not_incomplete(

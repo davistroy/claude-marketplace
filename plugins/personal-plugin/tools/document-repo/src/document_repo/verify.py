@@ -820,11 +820,61 @@ def verify_blobs(repo: Path, base: str, head: str, rel: str) -> Result:
     if after is None:
         return Result(rel, "none", False, f"file is not in {head} (or is not UTF-8)")
     old, new = _base_mode(top, base, rel), _base_mode(top, head, rel)
+    return _judge_stored(top, rel, before, after, (old, new), head, lang)
+
+
+def _judge_stored(
+    top: Path,
+    rel: str,
+    before: str,
+    after: str,
+    modes: tuple[str | None, str | None],
+    head: str,
+    lang: Lang,
+) -> Result:
+    """The committed mode check (no symlink, no mode change), then ``_judge``."""
+    old, new = modes
     if _SYMLINK in (old, new):
         return Result(rel, "none", False, f"symlink: file mode {old} in base, {new} in {head}")
     if old != new:
         return Result(rel, "none", False, f"file mode changed: {old} -> {new} (committed)")
     return _judge(top, rel, before, after, lang)
+
+
+def verify_blob_ids(
+    repo: Path, rel: str, before: tuple[str, str], after: tuple[str, str]
+) -> Result:
+    """Compare two stored blobs of ``rel``, each named by ``(mode, object id)``.
+
+    ``verify_blobs`` for a base that is no longer a commit in this repository: after a squash or
+    rebase merge, the docs commit is gone but its blobs are in the merged tree, and
+    ``manifest.json`` records their ids. Both sides are read as git stores them, the mode check
+    is the committed one, and the attribute sources are checked as ``verify_blobs`` checks them.
+    A blob missing from the object store fails: what cannot be read cannot be proven.
+    """
+    from .manifest import blob_text
+
+    lang = _judgeable(rel)
+    if isinstance(lang, Result):
+        return lang
+    top = toplevel(repo)
+    if top is None:
+        return Result(rel, "none", False, f"not inside a git work tree: {repo}")
+    why = attribute_source_problem(top, rel)
+    if why:
+        return Result(rel, "none", False, why)
+    texts = []
+    for label, (_mode, oid) in (("recorded", before), ("current", after)):
+        text = blob_text(top, oid)
+        if text is None:
+            return Result(
+                rel,
+                "none",
+                False,
+                f"{label} blob {oid} is missing from the object store, or is not UTF-8",
+            )
+        texts.append(text)
+    return _judge_stored(top, rel, texts[0], texts[1], (before[0], after[0]), after[1], lang)
 
 
 def _judge(top: Path, rel: str, before: str, after: str, lang: Lang) -> Result:
@@ -872,7 +922,7 @@ def is_exempt(path: str, top: Path) -> bool:
 
     ``path`` is relative to ``top``, the top level of the work tree. The explorer output is the
     app's own files exactly as ``build.install_template`` copies them from the template, plus
-    the three files ``build.write_explorer_data`` writes into ``explorer/data/``, and only while
+    the data files ``build.write_explorer_data`` writes into ``explorer/data/``, and only while
     ``build.is_our_explorer`` holds for ``top/explorer``: its ``state.json`` has exactly the
     keys a build writes and the hash of the ``model.json`` beside it. A target's own
     ``explorer/app.js`` or ``state.json`` is not ours because of its name. Every other path

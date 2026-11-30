@@ -13,6 +13,7 @@ Fill the `{placeholders}`, prepend the preamble, and pass each prompt to the Age
 | `{ids}` | A batch of module ids |
 | `{UPDATE_LINE}` | Empty in a full run. In an update run, the line given in the prompt. |
 | `{SINCE}`, `{BASE_MODEL}` | Update runs only: `since` from `changes.json`, and the path of the base model copy |
+| `{BEFORE_BLOBS}` | Update runs only, Commenter: each `path blob` pair from `before_blobs` in `changes.json` whose path is in `{files}`, or "none". The blob ids work after a squash merge, when `{SINCE}` is no longer in the history. |
 | `{affected_modules}` | Update runs only: the ids of the modules to re-analyse, from `affected_modules` in `changes.json` plus any new module |
 
 ## Preamble for every prompt
@@ -153,7 +154,7 @@ Write {RUN_DIR}/comments/{id}.json:
  "suspect_comments": [{"path": str, "line": int, "why": str}]}
 ```
 
-`{UPDATE_LINE}` in an update run: `Update run: comment only items that are new or whose code changed since {SINCE}. git -C {TARGET} diff {SINCE} HEAD -- <path> shows them. A new file gets a header.`
+`{UPDATE_LINE}` in an update run: `Update run: comment only items that are new or whose code changed since the docs were built. For each file listed as "path blob" here, git -C {TARGET} diff <blob> HEAD:<path> shows those changes: {BEFORE_BLOBS}. If that diff fails, or a file is not listed, treat every item in it as new. A new file gets a header.`
 
 ## 4. Module docs writer (Phase 3, batches of up to 6 modules)
 

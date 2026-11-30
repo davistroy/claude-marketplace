@@ -17,7 +17,7 @@ The model is `explorer/data/model.json`. Every comment, README, AGENTS.md sectio
 |--------------|-------|
 | `schema_version` | `1` |
 | `generated_at` | UTC timestamp of the `assemble` run |
-| `source_commit` | `HEAD` when `assemble` ran. Line numbers in the model refer to this commit until `remap` moves them. |
+| `source_commit` | `HEAD` when `assemble` ran. Line numbers in the model refer to this commit until `remap` moves them. After a squash merge the commit may be gone; `explorer/data/manifest.json` then names each file's blob at it (explorer-contract.md). |
 | `repo_name` | Directory name of the git top level |
 | `repo_url` | `origin` as a browsable URL, or `null` (rule below) |
 
