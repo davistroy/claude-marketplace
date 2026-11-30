@@ -224,13 +224,23 @@ Two distinct agent surfaces, do not conflate: `plugins/personal-plugin/agents/` 
 
 ## Bundled Python Tools
 
-Run from source via `PYTHONPATH` — do NOT declare in plugin.json `tools` field.
+Run from source through the tool's isolated launcher `run.py` (ADR-0013, amends ADR-0002) — do NOT declare in plugin.json `tools` field, and never `PYTHONPATH=... python -m`. Python's `-m`, `-c` and stdin modes put the current directory (the user's or a target repo) ahead of the standard library on `sys.path`, so a planted `json.py` or a package of the tool's name runs instead of the tool.
+
+Find the tool from the skill's own base directory, never with `find ~`:
 
 ```bash
-PLUGIN_DIR="${CLAUDE_PLUGIN_ROOT:-/path/to/plugins/my-plugin}"
-TOOL_SRC="$PLUGIN_DIR/tools/my-tool/src"
-PYTHONPATH="$TOOL_SRC" python -m my_tool_module <arguments>
+SKILL_DIR="<skill dir>"   # the loader's "Base directory for this skill" line
+[ -f "$SKILL_DIR/SKILL.md" ] || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/my-skill}"
+[ -n "$SKILL_DIR" ] && [ -f "$SKILL_DIR/SKILL.md" ] || { echo "cannot find this skill's directory: stop"; exit 1; }
+TOOL="$(cd "$SKILL_DIR/../.." && pwd -P)/tools/my-tool/run.py"
+python3 -I -S "$TOOL" <arguments>   # keep the skill's interpreter name (python or python3)
 ```
+
+**`run.py`** — one canonical text, one copy per tool (bpmn-plugin keeps its own, ADR-0004), byte-identical except the marked constants block `PACKAGE` / `NEEDS_SITE`; `tests/test_tool_launchers.py` holds the copies equal and checks the constants against `src/` and `pyproject.toml`. It exits 2 unless started with both `-I` and `-S`, exits 2 when the interpreter (executable, its directory, its venv, or a prefix) is inside the cwd's git work tree, and only then, if `NEEDS_SITE` is true, runs `site.main()` so site-packages and their `.pth` files load only from an interpreter proven to be outside the repo. Then it puts its own `src` first and runs the package as `__main__`.
+
+**`NEEDS_SITE`** — `True` exactly when the tool's `pyproject.toml` has runtime `dependencies` (visual-explainer, feedback-docx-generator, bpmn2drawio); `False` for stdlib-only tools (task-sync, research-sse, document-repo), which never load site-packages.
+
+**User site caveat** — `-I` hides the user site: packages installed with `pip install --user` are not seen by the tools or by the dependency checks. Install into the interpreter's own site-packages.
 
 **Python Version:** 3.10+
 
@@ -238,17 +248,21 @@ PYTHONPATH="$TOOL_SRC" python -m my_tool_module <arguments>
 ```
 tools/[tool-name]/
   pyproject.toml
+  run.py           # the isolated launcher (copy of the canonical text)
   src/[tool_module]/
     __init__.py
-    __main__.py    # Entry point for `python -m [tool_module]`
+    __main__.py    # run as __main__ by run.py
     cli.py
+  tests/test_launcher.py   # planted json.py / package, flags, in-repo venv refusal
 ```
 
-**Dependency check pattern:**
+**Dependency check pattern** (packages live in site-packages, so `-I` without `-S`):
 ```bash
-python -c "import package_name" 2>/dev/null || echo "package_name: MISSING"
+python -I -c "import package_name" 2>/dev/null || echo "package_name: MISSING"
 # Prompt user before installing
 ```
+
+**Every other local Python a skill, agent, reference or command runs carries `-I`** (add `-S` when it needs only the stdlib), and `PYTHONPATH=` is forbidden; `scripts/check_python_invocations.py` enforces both in CI (`Validate Plugins (official CLI)`) and the pre-commit hook. Commands that run remotely (`ssh`, `docker exec/run`) are out of scope.
 
 ## Adding New Plugins
 

@@ -14,7 +14,7 @@
 
 ## Decision
 
-1. **Bundled Python tool, not bash+jq.** All deterministic logic — the data model, the store (atomic canonical JSON read/write), provider adapters, the reconcile engine, and the confidentiality scanner — lives in `plugins/personal-plugin/tools/task-sync/` as a stdlib-only Python package (`task_sync`), invoked by the skill via `PYTHONPATH="$TOOL_SRC" python3 -m task_sync <command>`. This follows the existing bundled-tool pattern (ADR-0002) rather than introducing a new bash+jq pattern for this skill.
+1. **Bundled Python tool, not bash+jq.** All deterministic logic — the data model, the store (atomic canonical JSON read/write), provider adapters, the reconcile engine, and the confidentiality scanner — lives in `plugins/personal-plugin/tools/task-sync/` as a stdlib-only Python package (`task_sync`), invoked by the skill via `python3 -I -S <plugin>/tools/task-sync/run.py <command>` (originally `PYTHONPATH=… python3 -m task_sync`; changed to the isolated launcher by ADR-0013). This follows the existing bundled-tool pattern (ADR-0002) rather than introducing a new bash+jq pattern for this skill.
 
 2. **A `plan → decide → apply` protocol for `sync`**, not a single opaque `sync` call:
    - `sync --plan --json` is strictly read-only: it never writes `tasks.json`/`TASKS.md` and never calls the tracker's write API. It computes and emits `creates`, `pushes`, `pulls`, `conflicts`, and `confidentiality_findings` as structured JSON.
