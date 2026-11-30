@@ -5,6 +5,11 @@ All notable changes to slide-gen will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-11-30
+
+### Security
+- `build-cfa-deck`: every local `python3` (the python-pptx check injection, layout listing, build script and output check) runs with `-I`, so a `.py` file in the working directory cannot shadow a module (A30, ADR-0013). `-I` hides the user site, so a python-pptx installed there reads as not installed; install it into the interpreter's own site-packages. Scope: this skill runs the user's own interpreter with python-pptx by design, so `-I` keeps the working directory out but does not stop an activated hostile venv's `.pth` (ADR-0013 point 7).
+
 ## [1.5.0] - 2026-07-31
 
 ### Changed

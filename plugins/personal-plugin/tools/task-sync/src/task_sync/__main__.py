@@ -17,9 +17,12 @@ against GitHub/Gitea issues. Every subcommand is live as of Phase 5:
     sync --adopt-all            # full mirror: adopt every issue, ignore adopt window
     scan-apply --decisions f    # apply confidentiality dispositions (keep/redact/remove/anonymize)
 
-Usage:
-    python -m task_sync <subcommand> [options]
-    python -m task_sync --help
+Usage (through the isolated launcher beside ``src``, ADR-0013):
+    python3 -I -S <tool dir>/run.py <subcommand> [options]
+    python3 -I -S <tool dir>/run.py --help
+
+Never ``python -m task_sync`` from a repository: ``-m`` puts the current
+directory first on the import path, ahead of the standard library.
 """
 
 from __future__ import annotations

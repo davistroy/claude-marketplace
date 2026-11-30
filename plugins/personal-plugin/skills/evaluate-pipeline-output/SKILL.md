@@ -75,7 +75,7 @@ Every evaluation phase starts with discovery. Python snippets in this skill expr
 
 ## Evaluation Process
 
-Execute ALL phases in order. Use Bash for JSON parsing with python3 where needed. Keep individual Bash calls focused and fast.
+Execute ALL phases in order. Use Bash for JSON parsing with `python3 -I -S -c` where needed (never a bare `-c`: it puts the current directory ahead of the standard library). Keep individual Bash calls focused and fast.
 
 ---
 

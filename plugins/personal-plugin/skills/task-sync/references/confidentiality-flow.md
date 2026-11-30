@@ -91,7 +91,7 @@ cat > /tmp/task-sync-confidentiality-decisions.json <<'JSON'
 {"t-ab12cd": "anonymize"}
 JSON
 
-PYTHONPATH="$TOOL_SRC" python3 -m task_sync scan-apply \
+python3 -I -S "$TOOL" scan-apply \
   --decisions /tmp/task-sync-confidentiality-decisions.json
 ```
 

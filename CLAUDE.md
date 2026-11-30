@@ -224,13 +224,23 @@ Two distinct agent surfaces, do not conflate: `plugins/personal-plugin/agents/` 
 
 ## Bundled Python Tools
 
-Run from source via `PYTHONPATH` — do NOT declare in plugin.json `tools` field.
+Run from source through the tool's isolated launcher `run.py` (ADR-0013, amends ADR-0002) — do NOT declare in plugin.json `tools` field, and never `PYTHONPATH=... python -m`. Python's `-m`, `-c` and stdin modes put the current directory (the user's or a target repo) ahead of the standard library on `sys.path`, so a planted `json.py` or a package of the tool's name runs instead of the tool.
+
+Find the tool from the skill's own base directory, never with `find ~`:
 
 ```bash
-PLUGIN_DIR="${CLAUDE_PLUGIN_ROOT:-/path/to/plugins/my-plugin}"
-TOOL_SRC="$PLUGIN_DIR/tools/my-tool/src"
-PYTHONPATH="$TOOL_SRC" python -m my_tool_module <arguments>
+SKILL_DIR="<skill dir>"   # the loader's "Base directory for this skill" line
+[ -f "$SKILL_DIR/SKILL.md" ] || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/my-skill}"
+[ -n "$SKILL_DIR" ] && [ -f "$SKILL_DIR/SKILL.md" ] || { echo "cannot find this skill's directory: stop"; exit 1; }
+TOOL="$(cd "$SKILL_DIR/../.." && pwd -P)/tools/my-tool/run.py"
+python3 -I -S "$TOOL" <arguments>   # keep the skill's interpreter name (python or python3)
 ```
+
+**`run.py`** — one canonical text, one copy per tool (bpmn-plugin keeps its own, ADR-0004), byte-identical except the marked constants block `PACKAGE` / `NEEDS_SITE` / `REQUIRES` / `OPTIONAL`; `tests/test_tool_launchers.py` holds the copies equal and checks the constants against `src/` and `pyproject.toml`. **Guarantee:** isolation from the cwd, `PYTHONPATH` and the user site. It exits 2 unless started with both `-I` and `-S`. As defence in depth (not a guarantee: an activated hostile venv can make `bin/python` a wrapper script that runs first and `exec`s a clean Python) it also exits 2 when the interpreter (executable as given and resolved, its directory, its venv, or a prefix) lies under any `.git`-holding ancestor of the cwd (walk stops below `$HOME`; `~/.git` counts only when no repo lies below it), or when a venv root lies under the cwd or its ancestors below `$HOME` — so a pyenv/uv Python under `~` still runs from `~`, and standalone/conda installs outside git are not detected — decided in pure Python by `os.path.samestat`, no `git` process, so `PATH`, `GIT_DIR`, `safe.directory` and case-insensitive paths cannot switch it off. Only then, if `NEEDS_SITE` is true, it runs `site.main()` so site-packages and their `.pth` files load only from an interpreter proven to be outside the repo. Then it puts its own `src` first and runs the package as `__main__`. If the cwd cannot be resolved or `sys.executable` is empty, `NEEDS_SITE` tools refuse. A refusal is exit 2 plus a stderr line `<package> refuses to run: ...`; exit 2 alone is not unique (argparse also uses it), so skills stop at their Setup/version gate, show stderr, and never fall back to pip or another Python. Trade-off: if `~` is itself a git work tree and no repo lies below it, everything under `~` is refused (the owner's own repo).
+
+**`NEEDS_SITE`** — `True` exactly when the tool's `pyproject.toml` has runtime `dependencies` (visual-explainer, feedback-docx-generator, bpmn2drawio); `False` for stdlib-only tools (task-sync, research-sse, document-repo), which never load site-packages.
+
+**User site caveat** — `-I` hides the user site: packages installed with `pip install --user` are not seen by the tools or by the dependency checks. Install into the interpreter's own site-packages.
 
 **Python Version:** 3.10+
 
@@ -238,17 +248,22 @@ PYTHONPATH="$TOOL_SRC" python -m my_tool_module <arguments>
 ```
 tools/[tool-name]/
   pyproject.toml
+  run.py           # the isolated launcher (copy of the canonical text)
   src/[tool_module]/
     __init__.py
-    __main__.py    # Entry point for `python -m [tool_module]`
+    __main__.py    # run as __main__ by run.py
     cli.py
+  tests/test_launcher.py   # planted json.py / package, flags, in-repo venv refusal
 ```
 
-**Dependency check pattern:**
+**Dependency check pattern** — through the launcher, never `python -I -c "import x"` (that loads site-packages, and an activated in-repo venv's `.pth`, before anything is checked):
 ```bash
-python -c "import package_name" 2>/dev/null || echo "package_name: MISSING"
-# Prompt user before installing
+python -I -S "$TOOL" --check-deps   # {"required": {mod: bool}, "optional": {mod: bool}}
+# exit 0 all required import; 3 one is missing: ask, then `python -I -m pip install ...`
+# with the SAME interpreter; 2 refused: stop, show stderr, never run pip or another python
 ```
+
+**Every other local Python a skill, agent, reference or command runs carries `-I`** (add `-S` when it needs only the stdlib), and `PYTHONPATH=` is forbidden; `scripts/check_python_invocations.py` enforces both in CI (`Validate Plugins (official CLI)`) and the pre-commit hook. Commands that run remotely (`ssh`, `docker exec/run`) are out of scope. So are code paths that deliberately run the user's own interpreter with third-party packages (slide-gen `build-cfa-deck`'s python-pptx injection and build script, `explain-project`'s external `doc_builder`): they carry `-I` but no launcher, so an activated hostile venv's `.pth` still runs there (ADR-0013 point 7).
 
 ## Adding New Plugins
 
@@ -275,7 +290,7 @@ python -c "import package_name" 2>/dev/null || echo "package_name: MISSING"
 
 ## Key References
 
-- `LAB_NOTEBOOK.md` — Experiment log with decision tracking and action items. Older entries archived to `docs/archive/LAB_NOTEBOOK-E001-E016.md` and `-E017-E050.md`
+- `LAB_NOTEBOOK.md` — Experiment log with decision tracking and action items. Older entries archived to `docs/archive/LAB_NOTEBOOK-E001-E016.md`, `-E017-E050.md` and `-E051-E063.md`
 - `IMPLEMENTATION_PLAN.md` — The **one active** plan; superseded plans are archived to `docs/archive/IMPLEMENTATION_PLAN-v<N>.md` (v4–v12), never deleted. The plan is rewritten in place each cycle, so treat any date or scope in it as current, not historical
 - `CHANGELOG.md` — Version history across all plugins
 - `docs/adr/` — Accepted architecture decisions; `LAB_NOTEBOOK.md`'s Decision Log is the index

@@ -1,4 +1,4 @@
-"""Entry point for ``python -m document_repo``."""
+"""Package entry point, run by the isolated launcher `python3 -I -S <tool dir>/run.py`."""
 
 from __future__ import annotations
 

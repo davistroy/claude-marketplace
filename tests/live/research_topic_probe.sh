@@ -44,7 +44,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PLUGIN_DIR="$REPO_ROOT/plugins/personal-plugin"
 PROTOCOL_FILE="$PLUGIN_DIR/references/research-provider-protocols.md"
 MODELS_FILE="$PLUGIN_DIR/references/research-models.md"
-TOOL_SRC="$PLUGIN_DIR/tools/research-sse/src"
+TOOL="$PLUGIN_DIR/tools/research-sse/run.py"
 FIXTURES_DIR="$PLUGIN_DIR/tools/research-sse/tests/fixtures"
 
 OVERALL_FAIL=0
@@ -64,8 +64,8 @@ for f in "$PROTOCOL_FILE" "$MODELS_FILE"; do
     exit 1
   fi
 done
-if [ ! -d "$TOOL_SRC" ]; then
-  echo "FAIL: research-sse source not found: $TOOL_SRC" >&2
+if [ ! -f "$TOOL" ]; then
+  echo "FAIL: research-sse launcher not found: $TOOL" >&2
   exit 1
 fi
 
@@ -78,7 +78,7 @@ echo "--- Phase 1: offline preflight (research-sse bundled fixtures, no API key)
 check_fixture() {
   # $1=fixture file  $2=expected exit code  $3=label
   local file="$1" want="$2" label="$3" err code
-  err=$(PYTHONPATH="$TOOL_SRC" python3 -m research_sse --input "$file" --quiet 2>&1 >/dev/null)
+  err=$(python3 -I -S "$TOOL" --input "$file" --quiet 2>&1 >/dev/null)
   code=$?
   if [ "$code" -ne "$want" ]; then
     echo "FAIL: $label -- expected exit $want, got $code: $err" >&2
@@ -102,13 +102,13 @@ fi
 # --- Phase 2: derive the request shape + depth ladder from shipped files
 echo "--- Phase 2: deriving request shape + depth ladder from shipped files (offline) ---"
 
-if ! python3 - "$PROTOCOL_FILE" "$MODELS_FILE" "$TMPDIR" <<'PYEOF'
+if ! python3 -I -S - "$PROTOCOL_FILE" "$MODELS_FILE" "$TMPDIR" "$PLUGIN_DIR" <<'PYEOF'
 import json
 import os
 import re
 import sys
 
-protocol_path, models_path, tmpdir = sys.argv[1], sys.argv[2], sys.argv[3]
+protocol_path, models_path, tmpdir, plugin_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 protocol_text = open(protocol_path, encoding="utf-8").read()
 models_text = open(models_path, encoding="utf-8").read()
 
@@ -144,6 +144,11 @@ for required in ('"stream": true', '"thinking"', '"type": "adaptive"', '"output_
         fail(f"extracted request payload is missing {required!r} -- shipped shape changed")
 if "budget_tokens" in payload_template:
     fail("shipped request payload already contains budget_tokens -- removed-parameter regression")
+for required in ('PLUGIN_DIR="[PLUGIN_DIR]"', 'python3 -I -S "$TOOL" --exit-codes', '| python3 -I -S "$TOOL" >"$BODY"'):
+    if required not in request_block:
+        fail(f"shipped request block no longer contains {required!r} -- launcher/preflight changed")
+if "PYTHONPATH=" in request_block or "find ~" in request_block:
+    fail("shipped request block runs research-sse with PYTHONPATH or finds it with find ~ (ADR-0013)")
 
 # 4. Extract the depth ladder's Brief row from research-models.md.
 dm = re.search(r"^## Depth Parameter Mapping\n(.*?)(?=^## |\Z)", models_text, re.S | re.M)
@@ -205,6 +210,7 @@ prompt = "Reply with exactly the single word: probe-ok"
 def substitute(block, timestamp):
     out = block
     out = out.replace("[TIMESTAMP]", timestamp)
+    out = out.replace("[PLUGIN_DIR]", plugin_dir)
     out = out.replace("[RESOLVED_CLAUDE_MODEL]", model)
     out = out.replace("[MAX_TOKENS]", max_tokens)
     out = out.replace("[EFFORT]", effort)
@@ -229,7 +235,14 @@ if "budget_tokens" not in negative:
 
 remaining = [
     tok
-    for tok in ("[TIMESTAMP]", "[RESOLVED_CLAUDE_MODEL]", "[MAX_TOKENS]", "[EFFORT]", "[ESCAPED RESEARCH PROMPT]")
+    for tok in (
+        "[TIMESTAMP]",
+        "[PLUGIN_DIR]",
+        "[RESOLVED_CLAUDE_MODEL]",
+        "[MAX_TOKENS]",
+        "[EFFORT]",
+        "[ESCAPED RESEARCH PROMPT]",
+    )
     if tok in positive or tok in negative
 ]
 if remaining:
@@ -283,7 +296,6 @@ if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
   exit 0
 fi
 
-export CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR"
 chmod +x "$TMPDIR/positive.sh" "$TMPDIR/negative.sh"
 
 # --- Phase 4: live positive control (real API call, Brief depth) --------

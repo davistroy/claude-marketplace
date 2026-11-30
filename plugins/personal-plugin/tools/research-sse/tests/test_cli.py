@@ -147,7 +147,8 @@ def test_missing_input_file_is_reported_not_raised() -> None:
 
 
 def test_module_is_runnable_end_to_end() -> None:
-    """`python -m research_sse` over a real pipe — the documented invocation."""
+    """`python -m research_sse` over a real pipe still works as a package entry point. Skills
+    run the tool through the isolated launcher instead (`run.py`, see test_launcher.py)."""
     proc = subprocess.run(
         [sys.executable, "-m", "research_sse"],
         input=fixture_text("refusal_with_category.sse"),
@@ -165,3 +166,28 @@ def test_help_and_version_exit_cleanly() -> None:
         with pytest.raises(SystemExit) as excinfo:
             main([flag], stdout=io.StringIO(), stderr=io.StringIO())
         assert excinfo.value.code == 0
+
+
+def test_exit_codes_prints_the_contract_from_the_accumulator() -> None:
+    """`--exit-codes` reads the constants from the accumulator, so it cannot drift from them."""
+    from research_sse import accumulator
+    from research_sse.__main__ import exit_codes
+
+    out, err = io.StringIO(), io.StringIO()
+    code = main(["--exit-codes"], stdin=io.StringIO("never read"), stdout=out, stderr=err)
+    assert code == 0
+    printed = json.loads(out.getvalue())
+    assert printed == exit_codes()
+    expected = {
+        name: getattr(accumulator, name)
+        for name in dir(accumulator)
+        if name.startswith("EXIT_") and isinstance(getattr(accumulator, name), int)
+    }
+    assert printed == expected
+    # The six codes the research-topic preflight branches on, and the reserved 3 is not API.
+    for name in ("EXIT_OK", "EXIT_REFUSAL", "EXIT_INCOMPLETE", "EXIT_STREAM_ERROR"):
+        assert name in printed
+    assert {"EXIT_NO_STREAM", "EXIT_EMPTY_OUTPUT"} <= set(printed)
+    assert 3 not in printed.values() and "_EXIT_RESERVED" not in printed
+    assert all(type(v) is int for v in printed.values())
+    assert err.getvalue() == ""

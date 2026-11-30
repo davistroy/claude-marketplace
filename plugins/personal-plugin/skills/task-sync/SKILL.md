@@ -28,16 +28,36 @@ plan the user has seen.
 
 ## Setup
 
-The tool is bundled at `tools/task-sync/src`. Resolve the plugin root the same
-way other bundled-tool skills do, then invoke every subcommand through
-`python3 -m task_sync`:
+The tool is bundled in this plugin at `tools/task-sync/`. It must come from the
+same plugin tree as this text, so find it from this skill's own directory,
+never by searching. Run this once, with the base directory the loader printed
+for this skill (the "Base directory for this skill" line above this text) in
+place of `<skill dir>`:
 
 ```bash
-PLUGIN_DIR="${CLAUDE_PLUGIN_ROOT:-$(find ~ -path '*/plugins/personal-plugin' -type d 2>/dev/null | head -1)}"
-TOOL_SRC="$PLUGIN_DIR/tools/task-sync/src"
-
-PYTHONPATH="$TOOL_SRC" python3 -m task_sync status
+SKILL_DIR="<skill dir>"
+[ -f "$SKILL_DIR/SKILL.md" ] || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/task-sync}"
+[ -n "$SKILL_DIR" ] && [ -f "$SKILL_DIR/SKILL.md" ] || { echo "cannot find this skill's directory: stop"; exit 1; }
+PLUGIN_DIR="$(cd "$SKILL_DIR/../.." && pwd -P)"
+TOOL="$PLUGIN_DIR/tools/task-sync/run.py"
+test -f "$TOOL" || { echo "task-sync tool not found under $PLUGIN_DIR: stop"; exit 1; }
+printf 'PLUGIN_DIR=%s\nTOOL=%s\n' "$PLUGIN_DIR" "$TOOL"
+python3 -I -S "$TOOL" status
 ```
+
+Shell state does not persist between Bash calls: write the printed `TOOL` and
+`PLUGIN_DIR` paths literally in every later command (this file writes `$TOOL`
+for brevity). If the skill directory cannot be found, stop; never fall back
+to searching the home directory, which can pick a dev checkout or an older
+copy of the tool.
+
+**Always run the tool as `python3 -I -S "$TOOL" <command> ...`** (ADR-0013).
+Python's `-m` and `-c` modes put the current directory, the user's repo, first on the
+import path, so a `task_sync/` package or a `json.py` there would run instead
+of the tool. `-I` keeps the current directory and `PYTHONPATH` off the path,
+`-S` stops site-packages (and an active venv's `.pth` files) loading, and
+`run.py` adds only the tool's own `src`. It refuses an interpreter inside the
+repo's work tree (a repo's `.venv`): deactivate it and use a system `python3`.
 
 `tasks.json` lives at the target repo's root by default (`--tasks tasks.json`,
 resolved relative to the working directory). Pass `--tasks <path>` for any
@@ -48,7 +68,7 @@ other location.
 Run this once, before the first subcommand, and report the result if it warns:
 
 ```bash
-python3 - "$PLUGIN_DIR" <<'PY'
+python3 -I -S - "$PLUGIN_DIR" <<'PY'
 import json, os, re, sys
 served = re.search(r"/personal-plugin/(\d+\.\d+\.\d+)(?:/|$)", sys.argv[1])
 served = served.group(1) if served else None
@@ -90,7 +110,7 @@ root. If not, run `init` first (this is a no-op if it already exists, so it is
 always safe to run):
 
 ```bash
-PYTHONPATH="$TOOL_SRC" python3 -m task_sync init
+python3 -I -S "$TOOL" init
 ```
 
 `init` detects the provider (`github`, `gitea`, or `none` for local-only) from
@@ -145,7 +165,7 @@ explicit decisions for anything ambiguous, then apply.
 ### 1. Build the plan
 
 ```bash
-PYTHONPATH="$TOOL_SRC" python3 -m task_sync sync --plan --json
+python3 -I -S "$TOOL" sync --plan --json
 ```
 
 This is **strictly read-only** — it never writes `tasks.json` or `TASKS.md`
@@ -270,7 +290,7 @@ Apply confidentiality dispositions immediately (before `sync --apply`) by
 running `scan-apply` (full walkthrough: `references/confidentiality-flow.md`):
 
 ```bash
-PYTHONPATH="$TOOL_SRC" python3 -m task_sync scan-apply \
+python3 -I -S "$TOOL" scan-apply \
   --decisions /tmp/task-sync-confidentiality-decisions.json
 ```
 
@@ -334,7 +354,7 @@ extra confirmation beyond the normal plan review.
 ### 6. Apply
 
 ```bash
-PYTHONPATH="$TOOL_SRC" python3 -m task_sync sync --apply --decisions /tmp/task-sync-decisions.json
+python3 -I -S "$TOOL" sync --apply --decisions /tmp/task-sync-decisions.json
 ```
 
 This executes creates/pushes/pulls, applies only the decided conflicts

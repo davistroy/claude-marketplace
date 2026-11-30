@@ -166,6 +166,8 @@ The Bash tool rejects with a shell error (`p8`), `en_` converts it to a `gye`, t
 
 ## References
 
+> **Note (2026-11-30):** LAB_NOTEBOOK entries E051–E063 cited here are archived in [`docs/archive/LAB_NOTEBOOK-E051-E063.md`](../archive/LAB_NOTEBOOK-E051-E063.md); their decisions stay in the live Decision Log.
+
 - LAB_NOTEBOOK E059 — the two crashing components, the decompilation, the independent Python replay, and the negative test.
 - LAB_NOTEBOOK E060 — `/ultra-plan` over the backlog; finding 1 (the inverted rule) is the reason this ADR is Phase 1 item 1.1.
 - `IMPLEMENTATION_PLAN.md` Phase 1 — items 1.2/1.4 apply R2, item 1.5 corrects `#183`'s scope, item 1.6 builds the R4 linter.

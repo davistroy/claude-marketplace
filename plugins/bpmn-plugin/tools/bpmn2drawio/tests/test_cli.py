@@ -189,7 +189,8 @@ class TestCLIMain:
 
 
 class TestCLIModule:
-    """Tests for running as module."""
+    """``python -m bpmn2drawio`` still works as a package entry point. Skills run the tool
+    through the isolated launcher instead (``run.py``, see test_launcher.py)."""
 
     def test_run_as_module(self, tmp_path):
         """Test running as python -m bpmn2drawio."""

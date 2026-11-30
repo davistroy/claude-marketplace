@@ -61,7 +61,7 @@ grep -rn "TODO\|FIXME\|HACK\|XXX" \
 ```bash
 # JavaScript/TypeScript
 [ -f package.json ] && which eslint && \
-  npx eslint . --ext .js,.ts --format json 2>/dev/null | python3 -c \
+  npx eslint . --ext .js,.ts --format json 2>/dev/null | python3 -I -S -c \
   "import json,sys; d=json.load(sys.stdin); \
    errs=[m for f in d for m in f['messages'] if m['severity']==2]; \
    print(f'{len(errs)} errors'); [print(f[\"filePath\"].split(\"/\")[-1],m[\"ruleId\"],m[\"line\"]) for f in d[:5] for m in f[\"messages\"][:3] if m[\"severity\"]==2]" \
@@ -144,7 +144,7 @@ grep -rn "catch\|except\|error" . --include="*.py" --include="*.ts" --include="*
 [ -f requirements.txt ] && which pip && pip list --outdated 2>/dev/null | head -20
 
 # Dependency count (coupling indicator)
-[ -f package.json ] && cat package.json | python3 -c \
+[ -f package.json ] && cat package.json | python3 -I -S -c \
   "import json,sys; d=json.load(sys.stdin); \
    print('Dependencies:', len(d.get('dependencies',{}))); \
    print('DevDependencies:', len(d.get('devDependencies',{})))" 2>/dev/null

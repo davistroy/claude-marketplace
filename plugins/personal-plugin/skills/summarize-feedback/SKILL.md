@@ -2,7 +2,7 @@
 name: summarize-feedback
 description: Synthesize employee feedback from Notion Voice Captures into a professional .docx assessment document. Suggest when — user mentions feedback analysis, performance review, assessment generation, Notion captures, or review preparation.
 effort: high
-allowed-tools: Read, Glob, Grep, Write, Bash(python:*), Bash(pip:*), AskUserQuestion
+allowed-tools: Read, Glob, Grep, Write, Bash(python:*), Bash(pip:*), Bash(test:*), Bash(cd:*), Bash(pwd:*), Bash(printf:*), Bash(echo:*), AskUserQuestion
 ---
 
 You are generating a professional employee feedback assessment document. You will query Notion for feedback entries, synthesize them with Claude, and produce a formatted `.docx` file. The user may provide arguments: $ARGUMENTS
@@ -33,11 +33,28 @@ Notion MCP is not connected. Please verify:
 3. Your Notion API key has access to the Voice Captures database
 ```
 
-### 2. python-docx Package
+### 2. Document Generator and python-docx
+The generator is bundled in this plugin and found from this skill's own
+directory, never by searching the home directory. Put the base directory the
+loader printed for this skill (the "Base directory for this skill" line above
+this text) in place of `<skill dir>`:
 ```bash
-python -c "import docx; print('python-docx: OK')" 2>/dev/null || echo "python-docx: MISSING"
+SKILL_DIR="<skill dir>"
+test -f "$SKILL_DIR/SKILL.md" || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/summarize-feedback}"
+test -n "$SKILL_DIR" && test -f "$SKILL_DIR/SKILL.md" || { echo "cannot find this skill's directory: stop"; exit 1; }
+TOOL="$(cd "$SKILL_DIR/../.." && pwd -P)/tools/feedback-docx-generator/run.py"
+test -f "$TOOL" || { echo "feedback-docx-generator tool not found: stop"; exit 1; }
+printf 'TOOL=%s\n' "$TOOL"
+python -I -S "$TOOL" --check-deps
 ```
-If missing, ask the user to install: `pip install python-docx>=1.0`
+Write the printed `TOOL` path literally in Step 5 (shell state does not persist
+between Bash calls). `--check-deps` prints `{"required": {"docx": ...}, ...}`
+and exits 0 when python-docx imports, 3 when it is missing. **Exit 2 means stop.** The launcher refused this interpreter (it belongs to the directory tree being worked on). Show its stderr to the user and tell them to deactivate that virtual environment or run with a python3 installed outside the tree; do not run `pip` or any other Python from that interpreter. **Only after exit 3**, install the missing packages with the same interpreter that was checked: `python -I -m pip install <packages>`. The launcher loads site-packages only after checking that the
+interpreter is not a repository's own `.venv`; a plain import one-liner (Python's `-c`
+mode) would run that venv's `.pth` files first, so never check that way. If
+missing (exit 3), ask the user to install: `python -I -m pip install "python-docx>=1.0"`. `-I` hides
+the user site, so a `pip install --user` copy reads as missing; install into
+the interpreter's own site-packages instead.
 
 ## Step 1: Compute Date Range
 
@@ -238,12 +255,15 @@ Determine the output path:
 - Otherwise: `./output/Feedback_Summary_{Employee_Name}_{YYYY-MM-DD_HHMMSS}.docx`
   - Replace spaces in employee name with underscores
 
-Run the document generator:
+Run the document generator with the `TOOL` path printed in Prerequisites:
 ```bash
-PLUGIN_DIR="${CLAUDE_PLUGIN_ROOT:-$(find ~ -path '*/plugins/personal-plugin' -type d 2>/dev/null | head -1)}"
-TOOL_SRC="$PLUGIN_DIR/tools/feedback-docx-generator/src"
-PYTHONPATH="$TOOL_SRC" python -m feedback_docx_generator --input {temp_json_path} --output {output_path}
+python -I -S "$TOOL" --input {temp_json_path} --output {output_path}
 ```
+
+Always start it as `python -I -S "$TOOL"` (ADR-0013): Python's `-m` mode puts
+the current directory first on the import path. `run.py` refuses an
+interpreter inside the current directory or its repository (a repo's `.venv`),
+and only then loads site-packages for python-docx.
 
 If the script fails, show the error and suggest running it directly for debugging.
 

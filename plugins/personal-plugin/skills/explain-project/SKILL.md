@@ -32,7 +32,7 @@ allowed-tools: Read, Write, Glob, Grep, Bash(git:*), Bash(head:*), Bash(python:*
   COMPANION TOOLS:
   Paths below are defaults on the author's machine. Override via flags or environment variables.
   - CLI tool: ~/dev/tools/doc-builder
-    (python -m doc_builder create --content content.json --output doc.docx)
+    (python -I -m doc_builder create --content content.json --output doc.docx)
   - Structure template: ~/dev/info/technical-document-structure-template.md
   - Style guide: ~/.claude/styles/CFA_Word_Style_Guide.md
   - Image style: ~/dev/brand-assets/clients/cfa/styles/clean-style-sanitized.json
@@ -369,14 +369,14 @@ Before assembling the final document, verify every factual claim against the act
 Write the complete content as a JSON file following the doc-builder schema, then invoke the CLI tool:
 
 ```bash
-python -m doc_builder create \
+python -I -m doc_builder create \
   --content "{content_json}" \
   --output "{output_path}" \
   [--generate-images] \
   [--style-json "{style_json}"]
 ```
 
-The CLI tool is at `$DOC_BUILDER_PATH` (or `python -m doc_builder` if on PYTHONPATH; author's default: `~/dev/tools/doc-builder`) and handles:
+The CLI tool is at `$DOC_BUILDER_PATH` (author's default: `~/dev/tools/doc-builder`); install it once as a package (`pip install -e <path>`) so `python -I -m doc_builder` finds it. `-I` keeps the analyzed repo (the current directory) off the import path, and ignores `PYTHONPATH` and `pip install --user` copies. It handles:
 - Word document creation with proper CFA styling
 - Sidebar callout box formatting (red left border, light grey background)
 - Glossary appendix formatting (dependency-ordered, bold red terms)

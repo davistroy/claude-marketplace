@@ -2,6 +2,7 @@
 
 **Date:** 2026-02-16
 **Status:** Accepted
+**Amended by:** [ADR-0013](0013-isolated-tool-launcher.md) (2026-11-30): tools still run from source, but skills start them through each tool's isolated launcher, `python3 -I -S <tool>/run.py`, never `PYTHONPATH=... python -m`. The invocation pattern below is superseded; `-m` puts the current directory ahead of the standard library on the import path.
 
 ## Context
 

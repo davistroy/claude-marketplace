@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v11.13.0] - 2026-11-30
+
+### Security
+- Every bundled tool now starts through an isolated launcher, `python3 -I -S <tool>/run.py` (A30, ADR-0013). Skills ran tools as `PYTHONPATH=... python -m <package>` and ran `python -c` checks and `python3 - <<PY` scripts; those modes put the current directory (the user's or a target repo) ahead of the standard library, so a planted `json.py` or a package with the tool's name ran instead of the tool. One canonical `run.py` per tool (task-sync, research-sse, visual-explainer, feedback-docx-generator, document-repo) refuses to start without `-I -S`, refuses an interpreter inside the current git work tree (a repo's `.venv`, D78), and only then loads site-packages for the tools that need them.
+- The launcher's work-tree check now also covers a venv whose `python` is a symlink to a base install: under `-S` the old check (resolved executable and prefixes only) passed an in-repo venv, and `site.main()` would then have run its `.pth` files. document-repo's `run.py` moves to the shared text (its skill contract is unchanged).
+- Every other local Python in the skills, agents and references carries `-I` (`-I -S` for stdlib-only snippets): the task-sync version-skew preflight, research-topic's JSON parsing, `explain-project` (`python -I -m doc_builder`), `spec-to-prototype` (`python -I -m http.server`), `new-project`, `brain-entry`, `unlock` and the `software-engineer` agent. Remote commands (`ssh`, `docker exec`) are unchanged.
+- task-sync, summarize-feedback and the research protocols find the plugin from the skill's own directory, never with `find ~ ... | head -1`.
+- The launcher's interpreter check no longer runs `git`: it finds the repository root in pure Python (the nearest ancestor of the current directory with a `.git` entry) and refuses an interpreter under that root, compared by file identity; outside any repository it refuses only a virtual environment under the current directory (an unpacked archive that ships one). `git` failures (not a repository, git missing, `GIT_DIR`, `safe.directory`, a broken `.git`), a fake `git` first on `PATH`, and a differently cased path on a case-insensitive disk no longer let an in-repo venv's `.pth` run. Tools that need site-packages refuse when the current directory cannot be resolved. A pyenv or uv Python under `~` still runs from `~`. Trade-off: if `~` is itself a git work tree and the current directory has no nearer `.git`, everything under `~` is refused.
+- Dependency checks go through the launcher: `run.py --check-deps` checks the interpreter, then imports the tool's modules and prints `{"required": {...}, "optional": {...}}` (exit 0, or 3 when a required module is missing). summarize-feedback and visual-explainer use it; `python -c "import x"` loaded site-packages, and an activated in-repo venv's `.pth`, before anything was checked. `spec-to-prototype`'s server is `python -I -S -m http.server`.
+- The research-topic exit-code preflight rejects duplicate JSON keys.
+- `check_python_invocations.py` now parses shell commands (wrappers such as `env`, `sudo`, `timeout`, `uv run`; `bash -c`; quoted names; `pypy3`, `py -3`, `python3.13t`) and flags any interpreter without `-I`, including stdin, heredoc and pipe forms with no arguments. Its allowlist matches whole lines only.
+- Second review (A30 round 4): the repository rule now counts every `.git`-holding ancestor of the current directory (walking up to, not past, `$HOME`; `~/.git` counts only when no repository lies below it), so a submodule's `.git` or a nested repository no longer hides an outer repository's venv; a venv above a non-git current directory below `$HOME` is refused too. A tool that needs site-packages refuses when `sys.executable` is empty. The refusal is defence in depth: an activated hostile venv whose `bin/python` is a wrapper script cannot be detected from inside Python, and standalone or conda installs outside git are not detected; the guarantee is isolation from the current directory, `PYTHONPATH` and the user site. Skills now say what exit 2 from `--check-deps` means (stop, show stderr, deactivate; never run pip with that interpreter) and install only after exit 3, with `python -I -m pip install` on the checked interpreter. The lint reads option clusters letter by letter (`-mIPython` is not `-I`), matches wrappers by base name (`/usr/bin/env`), skips leading redirections, treats a backslash outside quotes as an escape, scans `text`/`markdown`/`console`/`*-session` fences with prompts stripped, knows more wrappers (`time -p`, `exec -a`, `stdbuf`, `caffeinate`, `arch`, `pyenv exec`, `conda run`, `uvx`), and requires each allowlisted line to occur once in its file.
+
+### Added
+- `research-sse --exit-codes` prints the exit-status contract as JSON, read from the accumulator itself. The research-topic preflight reads it through the launcher instead of importing the module with `-c` and `PYTHONPATH`, which cannot work under `-I`. The skill passes the resolved plugin directory to its subagents as `[PLUGIN_DIR]`.
+
+### Fixed
+- `visual-explainer`: the skill called an `analyze` subcommand and `--output-json`, neither of which exists (exit 2). Phase 4 now runs `--dry-run` (analysis plus plan, no images), Phase 7 and resume run the flags directly, and the dependency check is `--version`. The PDF dependency is `pypdf`, not `PyPDF2`.
+
+### Note
+- `-I` hides the user site: packages installed with `pip install --user` are not seen by the tools or the dependency checks. Install them into the interpreter's own site-packages.
+
+## [bpmn-plugin v4.5.0] - 2026-11-30
+
+### Security
+- `bpmn-to-drawio` now runs the converter through an isolated launcher, `python -I -S <plugin>/tools/bpmn2drawio/run.py` (A30, ADR-0013). `PYTHONPATH=... python -m bpmn2drawio` put the current directory ahead of the standard library, so a `json.py` or `bpmn2drawio/` there ran instead of the tool. The launcher refuses to start without `-I -S`, refuses an interpreter inside the current git work tree (a repo's `.venv`), and only then loads site-packages for lxml, networkx and PyYAML. bpmn-plugin carries its own copy of the shared launcher text (ADR-0004).
+- The skill finds the tool from its own directory.
+- The launcher's interpreter check no longer runs `git` and compares by file identity, so git failures, a fake `git` on `PATH` or a differently cased path cannot let an in-repo venv's `.pth` run; outside a repository it refuses a virtual environment under the current directory. The dependency check is `python -I -S "$TOOL" --check-deps` (lxml, networkx, yaml required; pygraphviz optional), which checks the interpreter before loading site-packages; `python -I -c "import lxml"` did not.
+- Second review (A30 round 4): the launcher counts every `.git`-holding ancestor of the current directory (up to `$HOME`), so a nested `.git` no longer hides an outer repository's venv. If `--check-deps` exits 2 the skill now stops and tells you to deactivate that venv; it installs only after exit 3, with `python -I -m pip install` on the checked interpreter. The refusal is defence in depth: an activated hostile venv whose `bin/python` is a wrapper script cannot be detected.
+
+### Note
+- `-I` hides the user site: packages installed with `pip install --user` are not seen. Install them into the interpreter's own site-packages.
+
+## [slide-gen v1.5.1] - 2026-11-30
+
+### Security
+- `build-cfa-deck`: every local `python3` (the python-pptx check injection, layout listing, build script and output check) runs with `-I`, so a `.py` file in the working directory cannot shadow a module (A30, ADR-0013). `-I` hides the user site, so a python-pptx installed there reads as not installed; install it into the interpreter's own site-packages. Scope: this skill runs the user's own interpreter with python-pptx by design, so `-I` keeps the working directory out but does not stop an activated hostile venv's `.pth` (ADR-0013 point 7).
+
 ## [personal-plugin v11.12.0] - 2026-11-30
 
 ### Changed
