@@ -5,6 +5,19 @@ All notable changes to personal-plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [11.12.0] - 2026-11-30
+
+### Changed
+- `document-repo --update` now survives a squash or rebase merge of the docs branch (arch-review DA-H2, E073). `build --repo` writes `explorer/data/manifest.json`, a list of the documented files by their content IDs (git blob IDs). Those IDs survive a squash merge, so `changes` and `remap` no longer need the docs-branch commit. The new file is owned and hashed by `state.json`. An explorer built before this release (no manifest) keeps the old behaviour. A renamed file is reported as a delete plus an add.
+- The skill finds its tool from its own directory, never by searching the home folder. It checks the tool's contract version at Setup (`--version --expect-contract 2`, and the printed JSON must say `contract: 2`) and stops on a mismatch, telling you to run `/reload-plugins` (arch-review H-SKEW). It also stops on any unknown key in the tool's JSON output. A contract test keeps the key sets in the references equal to what the tool prints.
+
+### Security
+- `document-repo` now runs isolated from the target repo: `python3 -I -S tools/document-repo/run.py`. `python3 -m document_repo` put the current directory (the target repo) first on the import path, ahead of the tool and the standard library. So a target with a `document_repo/` package or a `json.py` could replace the verifier and print a fake pass. Every call in the skill text now uses the launcher. The TypeScript check is now a `typescript-check` subcommand. `-S` keeps a `.pth` file in an active virtual environment from running first, and `run.py` refuses an interpreter that lives inside the target repo.
+- In `--update`, the manifest must match the old commit's tree while that commit still exists, and a `source_commit` that names a blob, tree or tag is refused. Files under `explorer/` that a build did not write are reported, as before.
+
+### Added
+- Guard-table tests for every table entry, checked against expected sets from the outside sources each table encodes (arch-review QA-01). A mutation check script (`tools/document-repo/scripts/guard_mutants.py`) went from 73 of 215 surviving mutants to 0 that can change a result.
+
 ## [11.11.2] - 2026-11-25
 
 ### Security

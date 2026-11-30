@@ -3,10 +3,10 @@
 Every generated block of documentation sits between two marker lines and is written with `upsert-section`:
 
 ```bash
-PYTHONPATH="{TOOL_SRC}" python3 -m document_repo upsert-section --repo "{TARGET}" --file <file> --section <name> --content-file <tmp.md>
+python3 -I -S "{TOOL}" upsert-section --repo "{TARGET}" --file <file> --section <name> --content-file <tmp.md>
 ```
 
-Run the command as written in your prompt, with `{TOOL_SRC}` already filled in. Do not rely on a `$TOOL_SRC` variable: a subagent's shell does not have it, and no shell keeps variables between Bash calls.
+Run the command as written in your prompt, with `{TOOL}` already filled in. Do not rely on a `$TOOL` variable: a subagent's shell does not have it, and no shell keeps variables between Bash calls.
 
 Write the body to a temporary file under the run directory first. The command prints nothing and exits 0 on success. On failure it prints `upsert-section: <reason>` to stderr and exits 2. `--repo` names the target's work-tree top level; without it the command uses the work tree that holds `--file`.
 

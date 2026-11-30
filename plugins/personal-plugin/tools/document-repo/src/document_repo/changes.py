@@ -1,9 +1,9 @@
 """Find what changed since the docs were built, for --update runs.
 
-Input: state.json (the commit the docs describe) and model.json (module
-paths). Output: which modules need fresh analysis. A file edited only in its
-comments does not count (the verifier proves this), and documentation files
-and the explorer itself are ignored.
+Input: state.json (the commit the docs describe), model.json (module paths) and, when the build
+wrote one, manifest.json (the path, mode and blob id of every file at that commit). Output:
+which modules need fresh analysis. A file edited only in its comments does not count (the
+verifier proves this), and documentation files and the explorer itself are ignored.
 
 Two things are compared here and they must describe the same files. The list of changed paths
 comes from commits (``source_commit..HEAD``), while the comment-only proof reads the working
@@ -19,6 +19,14 @@ Git may be told to hide changes from both reads: a submodule can be ignored (``.
 would let a stale or edited work tree pass for the committed one, so submodules are always
 compared (``--ignore-submodules=none``) and a file is trusted for the comment-only proof only
 after its work-tree bytes are shown to be HEAD's.
+
+The base is the manifest when there is one, and the commit otherwise. A squash or rebase merge of
+the docs branch leaves ``source_commit`` on no branch (a fresh clone never has it), but the
+merged tree holds the same blobs, so the manifest still answers: HEAD's tree is compared with it
+entry by entry, and the comment-only proof reads the recorded blob by its id. A recorded blob
+missing from the object store (the file was changed again before the merge) cannot be proven
+comment-only, so the file counts as changed and is listed in ``missing_blobs``. Without a
+manifest (an explorer built before manifests) the commit must still be in the history.
 """
 
 from __future__ import annotations
@@ -31,7 +39,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .languages import detect
-from .verify import is_exempt, toplevel, verify_file
+from .manifest import Entry, blob_present, entries_of, require_matches_commit, tree_entries
+from .verify import is_exempt, toplevel, verify_blob_ids, verify_file
 
 #: A SHA-1 or SHA-256 object name. ``HEAD`` or a branch would diff a commit against itself (or
 #: against a moving target) and report that nothing changed, so only a full hash is accepted.
@@ -248,12 +257,76 @@ def _comment_only(top: Path, head: str, since: str, path: str) -> bool:
     return verify_file(top, path, since).ok
 
 
-def compute_changes(repo: Path, state: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
-    """Report what changed between ``state["source_commit"]`` and HEAD, by module.
+def _require_utf8(path: str) -> str:
+    """``path`` unchanged when it is text; a name that is not UTF-8 cannot go into the report."""
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        raw = path.encode("utf-8", "surrogateescape")
+        raise ValueError(f"changed path is not valid UTF-8: {raw!r}") from None
+    return path
 
-    Returns ``since``, ``head``, ``changed_files`` (``{"status", "path"}``, the new path for a
-    rename), ``comment_only_files`` (edited, proven comment-only, so not a change),
-    ``removed_files``, ``affected_modules`` and ``unmapped_files``.
+
+def _manifest_records(old: dict[str, Entry], new: dict[str, Entry]) -> list[tuple[str, str, str]]:
+    """``(status, path, path)`` for every entry that differs, as ``_parse_name_status`` gives.
+
+    ``A`` added, ``D`` deleted, ``T`` the kind changed (file, symlink, submodule), ``M`` the
+    content or the mode changed. A rename is a ``D`` of the old path and an ``A`` of the new one.
+    """
+    records = []
+    for path in sorted(old.keys() | new.keys()):
+        before, after = old.get(path), new.get(path)
+        if before == after:
+            continue
+        if before is None:
+            kind = "A"
+        elif after is None:
+            kind = "D"
+        else:
+            kind = "T" if before.kind != after.kind else "M"
+        records.append((kind, _require_utf8(path), path))
+    return records
+
+
+def _recorded_blob_present(top: Path, entry: Entry) -> bool:
+    """True when a manifest entry's object can be read here. A submodule's commit lives in the
+    submodule, never in this repository, so it counts as present (it is never read)."""
+    return entry.kind == "submodule" or blob_present(top, entry.oid)
+
+
+def _comment_only_blob(top: Path, head: str, path: str, before: Entry, after: Entry) -> bool:
+    """``_comment_only`` with the base read from the manifest's blob id instead of a commit.
+
+    The work-tree checks are the same, so ``changes`` refuses the same index states with or
+    without a manifest. The proof itself compares the stored blobs (``verify_blob_ids``); the
+    caller has already set aside a recorded blob that is not in the object store.
+    """
+    require_plain_index_entry(top, path)
+    full = top / path
+    if full.is_symlink() or not full.is_file():
+        return False
+    require_matches_head(top, head, path)
+    return verify_blob_ids(top, path, (before.mode, before.oid), (after.mode, after.oid)).ok
+
+
+def compute_changes(
+    repo: Path,
+    state: dict[str, Any],
+    model: dict[str, Any],
+    manifest: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Report what changed between the docs' base and HEAD, by module.
+
+    The base is ``manifest`` (``manifest.load_manifest``, already checked against ``state``)
+    when given, and ``state["source_commit"]`` otherwise. Returns ``since``, ``head``,
+    ``anchor`` (``"manifest"`` or ``"commit"``: which base was compared), ``changed_files``
+    (``{"status", "path"}``, the new path for a rename; with a manifest a rename is a delete
+    and an add), ``comment_only_files`` (edited, proven comment-only, so not a change),
+    ``removed_files``, ``affected_modules``, ``unmapped_files``, ``before_blobs`` (for each
+    changed file that existed at the base, by its new path: the blob id it had there, so
+    ``git diff <id> HEAD:<path>`` shows the change without the base commit) and
+    ``missing_blobs`` (changed files whose recorded blob is not in the object store, so they
+    could not be proven comment-only; always empty for a commit base).
 
     ``affected_modules`` holds every module that owns a changed path. When several modules share
     the longest matching path they all own it, and all are marked. A rename affects the module it
@@ -271,28 +344,57 @@ def compute_changes(repo: Path, state: dict[str, Any], model: dict[str, Any]) ->
     that is not the top of a git work tree, a working tree that is not clean (a submodule's
     included), or an edited source file whose work-tree bytes cannot be shown to be HEAD's (it is
     flagged assume-unchanged or skip-worktree, or differs from HEAD although git says it does not).
+    With a manifest, the commit need not exist; a manifest for another commit is refused, and so
+    is one that differs from the tree of its commit while that commit is still here.
     """
     modules = _modules(model)
     since = _source_commit(state)
     top = work_tree(repo)
-    if _git(top, "cat-file", "-e", f"{since}^{{commit}}").returncode != 0:
+    if manifest is not None:
+        if manifest.get("source_commit") != since:
+            raise ValueError(f"the manifest describes another commit than source_commit {since}")
+        require_matches_commit(top, manifest)
+        base = entries_of(manifest)
+    elif _git(top, "cat-file", "-e", f"{since}^{{commit}}").returncode != 0:
         raise ValueError(f"source_commit {since} is not in this repository's history")
+    else:
+        base = tree_entries(top, since, build_output=True)
     _require_clean(top)
     head = _git_out(top, "rev-parse", "HEAD").decode("ascii").strip()
-    diff = _git_out(
-        top, "diff", "--name-status", "-z", "-M", "--ignore-submodules=none", since, head, "--"
-    )
+    # Every path, the build's own files included: ``_ignored`` (``verify.is_exempt``) drops those
+    # only while the explorer is ours, exactly as for a commit base. A manifest never lists them,
+    # so with a foreign explorer they show as added: reported, never silently dropped.
+    current = tree_entries(top, head, build_output=True)
+    if manifest is not None:
+        records = _manifest_records(base, current)
+    else:
+        diff = _git_out(
+            top, "diff", "--name-status", "-z", "-M", "--ignore-submodules=none", since, head, "--"
+        )
+        records = _parse_name_status(diff)
     changed: list[dict[str, str]] = []
     comment_only: list[str] = []
     removed: list[str] = []
     unmapped: set[str] = set()
     affected: set[str] = set()
-    for kind, old, new in _parse_name_status(diff):
+    before_blobs: dict[str, str] = {}
+    missing: list[str] = []
+    for kind, old, new in records:
         if _ignored(old, top) and _ignored(new, top):
             continue
-        if kind == "M" and detect(new) is not None and _comment_only(top, head, since, new):
-            comment_only.append(new)
-            continue
+        if kind != "A" and old in base and new in current:
+            before_blobs[new] = base[old].oid
+            if manifest is not None and not _recorded_blob_present(top, base[old]):
+                missing.append(new)
+        if kind == "M" and detect(new) is not None and new not in missing:
+            if manifest is None:
+                proven = _comment_only(top, head, since, new)
+            else:
+                proven = _comment_only_blob(top, head, new, base[old], current[new])
+            if proven:
+                before_blobs.pop(new, None)
+                comment_only.append(new)
+                continue
         changed.append({"status": kind, "path": new})
         if kind == "D":
             removed.append(old)
@@ -306,9 +408,12 @@ def compute_changes(repo: Path, state: dict[str, Any], model: dict[str, Any]) ->
     return {
         "since": since,
         "head": head,
+        "anchor": "commit" if manifest is None else "manifest",
         "changed_files": sorted(changed, key=lambda c: (c["path"], c["status"])),
         "comment_only_files": sorted(comment_only),
         "removed_files": sorted(removed),
         "affected_modules": sorted(affected),
         "unmapped_files": sorted(unmapped),
+        "before_blobs": dict(sorted(before_blobs.items())),
+        "missing_blobs": sorted(missing),
     }

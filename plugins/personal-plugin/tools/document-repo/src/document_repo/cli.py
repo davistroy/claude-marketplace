@@ -2,7 +2,8 @@
 
 Each subcommand is a thin wrapper: parse arguments, call one library
 function, print JSON. Exit codes: 0 success, 1 a check failed (for example a
-file changed in more than its comments), 2 bad input.
+file changed in more than its comments), 2 bad input, 3 the contract the caller
+expects (``--expect-contract``) is not this tool's.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import CONTRACT_VERSION, __version__
 
 
 def emit(obj: Any, out: Path | None = None) -> None:
@@ -155,7 +156,9 @@ def _cmd_build(args: argparse.Namespace) -> int:
         read_json,
         write_explorer_data,
     )
+    from .manifest import record_manifest
     from .schema import validate
+    from .verify import toplevel
 
     try:
         model = read_json(args.model)
@@ -173,9 +176,17 @@ def _cmd_build(args: argparse.Namespace) -> int:
         # Before any write, with or without --template: data written into a directory the
         # skill did not make would turn its marker valid (see build.ensure_installable).
         ensure_installable(args.template or TEMPLATE_DIR, args.explorer_dir)
+        manifest = None
+        if args.repo is not None:
+            top = toplevel(args.repo)
+            if top is None or not os.path.samefile(top, args.repo):
+                raise ValueError(f"--repo must be the top level of a git work tree: {args.repo}")
+            # Recorded before anything is written: a source_commit that is not a commit here
+            # writes nothing.
+            manifest = record_manifest(top, str(model["meta"]["source_commit"]))
         if args.template:
             install_template(args.template, args.explorer_dir)
-        state = write_explorer_data(model, args.explorer_dir / "data")
+        state = write_explorer_data(model, args.explorer_dir / "data", manifest)
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"build: {exc}\n")
         return 2
@@ -188,8 +199,35 @@ def _register_build(sub: Any) -> None:
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--explorer-dir", type=Path, required=True)
     p.add_argument("--template", type=Path)
+    p.add_argument(
+        "--repo",
+        type=Path,
+        help="top level of the git work tree: also write data/manifest.json, the blob ids of "
+        "every file at meta.source_commit, so --update survives a squash merge",
+    )
     p.add_argument("--validate-only", action="store_true")
     p.set_defaults(func=_cmd_build)
+
+
+def _vouched_manifest(path: Path) -> dict[str, Any]:
+    """The manifest at ``path``, only as the ``state.json`` beside it vouches for it.
+
+    The same rule as ``changes`` (``manifest.load_manifest``): a manifest file on its own proves
+    nothing, since anyone can write one. ``ValueError`` for another file name, a missing or
+    unreadable ``state.json``, a state without ``manifest_hash``, or a manifest it does not match.
+    """
+    from .manifest import MANIFEST_FILE, load_manifest
+
+    if path.name != MANIFEST_FILE:
+        raise ValueError(
+            f"--manifest must be the {MANIFEST_FILE} beside the state.json that vouches for it "
+            f"(explorer/data/{MANIFEST_FILE}), not {path}"
+        )
+    state = _load_input(path.parent / "state.json")
+    manifest = load_manifest(path.parent, state) if isinstance(state, dict) else None
+    if manifest is None:
+        raise ValueError(f"{path.parent / 'state.json'} vouches for no manifest")
+    return manifest
 
 
 def _cmd_remap(args: argparse.Namespace) -> int:
@@ -201,7 +239,12 @@ def _cmd_remap(args: argparse.Namespace) -> int:
         sys.stderr.write(f"remap: {args.model}: {exc}\n")
         return 2
     try:
-        remapped, warnings = remap_model(model, args.repo, args.to)
+        manifest = _vouched_manifest(args.manifest) if args.manifest else None
+    except (ValueError, OSError) as exc:
+        sys.stderr.write(f"remap: {exc}\n")
+        return 2
+    try:
+        remapped, warnings = remap_model(model, args.repo, args.to, manifest)
         write_model(args.model, remapped)
     except (OSError, RemapError) as exc:
         sys.stderr.write(f"remap: {exc}\n")
@@ -215,6 +258,13 @@ def _register_remap(sub: Any) -> None:
     p.add_argument("--model", type=Path, required=True, help="model.json, rewritten in place")
     p.add_argument("--repo", type=Path, required=True)
     p.add_argument("--to", default="HEAD", help="commit the line numbers should refer to")
+    p.add_argument(
+        "--manifest",
+        type=Path,
+        help="explorer/data/manifest.json built with this model, vouched for by the state.json "
+        "beside it: read the old files by blob id, so a source_commit a squash merge removed "
+        "still maps",
+    )
     p.set_defaults(func=_cmd_remap)
 
 
@@ -255,6 +305,7 @@ def _load_input(path: Path) -> Any:
 def _cmd_changes(args: argparse.Namespace) -> int:
     from .changes import compute_changes, work_tree
     from .inventory import OUTPUT_DIR
+    from .manifest import load_manifest
 
     data = (args.explorer_dir or args.repo / OUTPUT_DIR) / "data"
     try:
@@ -263,7 +314,8 @@ def _cmd_changes(args: argparse.Namespace) -> int:
         work_tree(args.repo)
         state = _load_input(data / "state.json")
         model = _load_input(data / "model.json")
-        result = compute_changes(args.repo, state, model)
+        manifest = load_manifest(data, state) if isinstance(state, dict) else None
+        result = compute_changes(args.repo, state, model, manifest)
     except (ValueError, OSError) as exc:
         sys.stderr.write(f"changes: {exc}\n")
         return 2
@@ -277,7 +329,7 @@ def _register_changes(sub: Any) -> None:
     p.add_argument(
         "--explorer-dir",
         type=Path,
-        help="holds data/state.json and data/model.json (REPO/explorer)",
+        help="holds data/state.json, data/model.json and data/manifest.json (REPO/explorer)",
     )
     p.set_defaults(func=_cmd_changes)
 
@@ -371,6 +423,7 @@ def _cmd_explorer_status(args: argparse.Namespace) -> int:
     )
     from .commit import GitError, left_out, rule_in_place, tracked_paths
     from .inventory import OUTPUT_DIR
+    from .manifest import MANIFEST_FILE
     from .verify import toplevel
 
     top = toplevel(args.repo)
@@ -398,8 +451,11 @@ def _cmd_explorer_status(args: argparse.Namespace) -> int:
         return 2
     # What HEAD holds of the build's output. Holding some but not all (the app without its data,
     # because a rule skipped it) is an explorer that opens empty on a fresh clone. The run report
-    # is written last and nothing needs it, so it does not count.
-    required = set(outputs) - {f"{OUTPUT_DIR}/{DATA_DIR}/{RUN_REPORT_FILE}"}
+    # is written last and nothing needs it, so it does not count; neither does the manifest, which
+    # an explorer built before manifests lacks and still opens with.
+    required = set(outputs) - {
+        f"{OUTPUT_DIR}/{DATA_DIR}/{name}" for name in (RUN_REPORT_FILE, MANIFEST_FILE)
+    }
     incomplete = sorted(required - set(tracked)) if required & set(tracked) else []
     recorded = read_marker(explorer)
     emit(
@@ -532,11 +588,42 @@ def _register_traps(sub: Any) -> None:
     p.set_defaults(func=_cmd_traps)
 
 
+def _cmd_typescript_check(args: argparse.Namespace) -> int:
+    from .verify import typescript_available
+
+    emit({"typescript_available": typescript_available(args.repo)})
+    return 0
+
+
+def _register_typescript_check(sub: Any) -> None:
+    p = sub.add_parser(
+        "typescript-check",
+        help="say whether the TypeScript printer the JS/TS verifier needs can run",
+    )
+    p.add_argument("--repo", type=Path, required=True, help="top level of the git work tree")
+    p.set_defaults(func=_cmd_typescript_check)
+
+
+def version_info() -> dict[str, Any]:
+    """What ``--version`` prints: the tool, the plugin build it ships in, and its contract."""
+    return {"tool": "document_repo", "version": __version__, "contract": CONTRACT_VERSION}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="document_repo", description="Helpers for the document-repo skill."
     )
-    parser.add_argument("--version", action="version", version=f"document_repo {__version__}")
+    parser.add_argument(
+        "--version",
+        action="store_true",
+        help='print {"tool", "version", "contract"} as JSON and exit',
+    )
+    parser.add_argument(
+        "--expect-contract",
+        type=int,
+        metavar="N",
+        help=f"exit 3 unless this tool's contract version is N (it is {CONTRACT_VERSION})",
+    )
     sub = parser.add_subparsers(dest="cmd", metavar="<command>")
     # SUBCOMMANDS — each later task adds one `_register_<name>(sub)` call here, in task order.
     _register_inventory(sub)
@@ -552,12 +639,26 @@ def build_parser() -> argparse.ArgumentParser:
     _register_explorer_status(sub)
     _register_keep_local(sub)
     _register_traps(sub)
+    _register_typescript_check(sub)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    expected = getattr(args, "expect_contract", None)
+    if expected is not None and expected != CONTRACT_VERSION:
+        # Checked before anything runs: a skill text written for another contract would misread
+        # this tool's output, so nothing it asks for is done.
+        sys.stderr.write(
+            f"document_repo: contract skew: the skill text expects tool contract "
+            f"{expected}, this tool ({__version__}) has {CONTRACT_VERSION}. "
+            "Run /reload-plugins (or restart) so the skill and the tool come from one version\n"
+        )
+        return 3
+    if getattr(args, "version", False):
+        emit(version_info())
+        return 0
     if not getattr(args, "func", None):
         parser.print_help(sys.stderr)
         return 2

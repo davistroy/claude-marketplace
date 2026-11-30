@@ -7,6 +7,10 @@ the mapping is exact; for anything else it is a best effort, and the caller gets
 Lines are counted the way git and editors count them: a line ends at "\\n" (a CRLF ending loses
 its "\\r"), and nothing else. ``str.splitlines`` also breaks at a form feed, NEL and U+2028, which
 would put the model's line numbers (taken from the file as an editor shows it) out of step.
+
+The old side is normally the model's ``meta.source_commit``. After a squash or rebase merge that
+commit is gone, so ``remap`` can be given the explorer's ``manifest.json`` for the same commit
+instead: each file's old text is then read by the blob id recorded there (see ``manifest.py``).
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .fsutil import write_bytes_atomic
+from .manifest import Entry, blob_text, entries_of, require_matches_commit, validate_manifest
 from .schema import MAX_SNIPPET_LINES, validate
 from .verify import git_show, toplevel
 
@@ -98,14 +103,41 @@ def _commit(repo: Path, ref: str, unknown: str) -> str:
     return proc.stdout.decode("ascii", "replace").strip()
 
 
+def _manifest_base(top: Path, model: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Entry]:
+    """The manifest's entries, once it is shown to be valid, to describe the model's commit, and
+    to equal that commit's tree while the commit is here (``manifest.require_matches_commit``)."""
+    errors = validate_manifest(manifest)
+    if errors:
+        raise RemapError("manifest is invalid:\n" + "\n".join(errors))
+    source = str(model["meta"]["source_commit"]).lower()
+    if manifest["source_commit"] != source:
+        raise RemapError(
+            f"the manifest describes {manifest['source_commit']}, but meta.source_commit is "
+            f"{model['meta']['source_commit']!r}: give the manifest built with this model"
+        )
+    try:
+        require_matches_commit(top, manifest)
+    except ValueError as exc:
+        raise RemapError(str(exc)) from None
+    return entries_of(manifest)
+
+
 def remap_model(
-    model: dict[str, Any], repo: Path, new_ref: str
+    model: dict[str, Any],
+    repo: Path,
+    new_ref: str,
+    manifest: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Return a copy of ``model`` whose line numbers refer to ``new_ref``, and any warnings.
 
     File paths in the model are relative to the top of the work tree that contains ``repo``, as in
     ``verify``. Raises RemapError for a model that fails ``schema.validate``, a ``repo`` outside a
     work tree, a ``meta.source_commit`` that is not a commit in it, or an unknown ``new_ref``.
+
+    With ``manifest`` (the ``manifest.json`` built with this model), the old side of each file is
+    the blob the manifest records, and ``meta.source_commit`` need not exist: it must only equal
+    the manifest's ``source_commit``. A file the manifest does not list, or whose blob is not in
+    the object store, keeps its numbers and gets a warning, as a file missing at the commit does.
     """
     errors = validate(model)
     if errors:
@@ -114,7 +146,14 @@ def remap_model(
     if top is None:
         raise RemapError(f"{repo} is not inside a git work tree")
     source = model["meta"]["source_commit"]
-    old_sha = _commit(top, source, f"meta.source_commit {source!r} is not a commit in {top}")
+    base: dict[str, Entry] | None = None
+    if manifest is None:
+        old_sha = _commit(top, source, f"meta.source_commit {source!r} is not a commit in {top}")
+        old_label = old_sha[:12]
+    else:
+        base = _manifest_base(top, model, manifest)
+        old_sha = source
+        old_label = f"{str(source)[:12]} (by its manifest)"
     new_sha = _commit(top, new_ref, f"unknown ref {new_ref!r}")
     out = copy.deepcopy(model)
     warnings: list[str] = []
@@ -124,12 +163,26 @@ def remap_model(
         if message not in warnings:
             warnings.append(message)
 
+    def old_text(path: str) -> str | None:
+        if base is None:
+            return git_show(top, old_sha, path)
+        entry = base.get(path)
+        if entry is None or entry.kind != "file":
+            return None
+        text = blob_text(top, entry.oid, path)
+        if text is None:
+            warn(
+                f"{path}: its recorded blob {entry.oid} is missing from the object store (or is "
+                "not UTF-8 text), so its old lines cannot be read: re-analyse its module"
+            )
+        return text
+
     def lookup(path: str) -> tuple[list[int], list[str]] | None:
         if path not in cache:
-            before, after = git_show(top, old_sha, path), git_show(top, new_sha, path)
+            before, after = old_text(path), git_show(top, new_sha, path)
             if before is None or after is None:
                 warn(
-                    f"{path}: not found, or not UTF-8 text, at {old_sha[:12]} or {new_sha[:12]}; "
+                    f"{path}: not found, or not UTF-8 text, at {old_label} or {new_sha[:12]}; "
                     "line numbers left unchanged"
                 )
                 cache[path] = None
@@ -147,7 +200,7 @@ def remap_model(
             return line
         mapping = found[0]
         if line > len(mapping):
-            warn(f"{path}: line {line} is past the end of the file at {old_sha[:12]}")
+            warn(f"{path}: line {line} is past the end of the file at {old_label}")
             if not mapping:
                 return line
             line = len(mapping)
