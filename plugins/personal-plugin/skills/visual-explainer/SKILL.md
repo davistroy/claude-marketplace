@@ -169,11 +169,17 @@ interpreter's own site-packages.
 **Step 2: Check Dependencies**
 
 ```bash
-python -I -S "$TOOL" --version
+python -I -S "$TOOL" --check-deps
 ```
 
-This imports the whole CLI, so a missing package fails here with its name.
-Required packages:
+It prints `{"required": {...}, "optional": {...}}`, one `true`/`false` per
+module, and exits 0 when every required module imports, 3 when one is missing
+(2 means the interpreter was refused). The launcher loads site-packages only
+after checking the interpreter, so never check with an import one-liner in `-c` mode,
+which runs any `.pth` file in a repository's own `.venv` first. Module names
+differ from package names: `dotenv` is `python-dotenv`, `google.genai` is
+`google-genai`, `PIL` is `pillow`, `bs4` is `beautifulsoup4`, `docx` is
+`python-docx`. Required packages:
 - Core: `google-genai`, `anthropic`, `httpx`, `python-dotenv`, `pydantic`, `aiofiles`, `rich`, `pillow`
 - Optional (format-specific): `python-docx` (DOCX), `pypdf` (PDF), `beautifulsoup4` (URLs)
 

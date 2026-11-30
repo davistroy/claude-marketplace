@@ -48,16 +48,12 @@ Shell state does not persist between Bash calls: write the printed path literall
 Check for required Python packages and install any that are missing:
 
 ```bash
-# Check which packages are missing
-python -I -c "import lxml" 2>/dev/null || echo "lxml: MISSING"
-python -I -c "import networkx" 2>/dev/null || echo "networkx: MISSING"
-python -I -c "import yaml" 2>/dev/null || echo "pyyaml: MISSING"
-python -I -c "import pygraphviz" 2>/dev/null || echo "pygraphviz: MISSING (requires Graphviz)"
+python -I -S "$TOOL" --check-deps
 ```
 
-`-I` keeps the working directory off the import path, as the tool's launcher does. It also hides the user site, so a package installed with `pip install --user` reads as missing: install into the interpreter's own site-packages instead.
+It prints `{"required": {"lxml": ..., "networkx": ..., "yaml": ...}, "optional": {"pygraphviz": ...}}`. The launcher checks the interpreter first and only then loads site-packages, so a repository's own `.venv` cannot run code during the check. A plain import one-liner (Python's `-c` mode, even with `-I`) loads site-packages, and any `.pth` file in them, before anything is checked: never check dependencies that way. Exit 0 means every required module imports, 3 means one is missing, 2 means the interpreter was refused. `-I` hides the user site, so a package installed with `pip install --user` reads as missing: install into the interpreter's own site-packages instead (`yaml` is the `pyyaml` package).
 
-**If any packages are missing (except pygraphviz), ask the user:**
+**If any required module is `false`, ask the user:**
 > "The following Python packages are missing: [list]. Install them now with `pip install [packages]`?"
 
 If user approves:

@@ -162,3 +162,110 @@ def test_allowed_entries_are_exact_and_go_stale(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(cpi, "ALLOWED", ((rel, "no such line", "stale"),))
     errors = cpi.check(root)
     assert any("stale ALLOWED entry" in e for e in errors)
+
+
+#: Round-1 review F5: forms the first version missed. Each must fail.
+_MORE_BAD = {
+    "heredoc-no-args": "```bash\npython3 <<EOF\nprint(1)\nEOF\n```\n",
+    "redirect-no-args": "```bash\npython3 < x.py\n```\n",
+    "pipe-no-args": "```bash\necho 'print(1)' | python3\n```\n",
+    "free-threaded": "```bash\npython3.13t -c 'print(1)'\n```\n",
+    "pypy3": "```bash\npypy3 -m json.tool x\n```\n",
+    "py-launcher": "```powershell\npy -3 -m json.tool x\n```\n",
+    "env-i": "```bash\nenv -i HOME=/x python3 -c 1\n```\n",
+    "env-var": "```bash\nenv FOO=1 python3 -m x\n```\n",
+    "sudo-E": "```bash\nsudo -E python3 -m x\n```\n",
+    "sudo-u": "```bash\nsudo -u bob python3 -m x\n```\n",
+    "xargs": "```bash\nls | xargs -n1 python3 -c 1\n```\n",
+    "nice": "```bash\nnice -n 5 python3 -m x\n```\n",
+    "timeout": "```bash\ntimeout 30 python3 -m x\n```\n",
+    "uv-run": "```bash\nuv run --with rich python -m x\n```\n",
+    "exec": "```bash\nexec python3 -m x\n```\n",
+    "command": "```bash\ncommand python3 -m x\n```\n",
+    "bash-c": '```bash\nbash -c "python3 -m x"\n```\n',
+    "sh-c": "```bash\nsh -c 'cd /tmp && python3 -c 1'\n```\n",
+    "double-quoted-name": '```bash\n"python3" -m x\n```\n',
+    "single-quoted-name": "```bash\n'python3' -m x\n```\n",
+    "escaped-name": "```bash\n\\python3 -m x\n```\n",
+    "if": "```bash\nif python3 -c 'import x'; then echo ok; fi\n```\n",
+    "bang": "```bash\n! python3 -c 'import x'\n```\n",
+    "brace": "```bash\n{ python3 -c 1; }\n```\n",
+    "then": "```bash\nif true; then python3 -c 1; fi\n```\n",
+    "do": "```bash\nfor f in a; do python3 -c 1; done\n```\n",
+    "and": "```bash\ntrue && python3 -c 1\n```\n",
+    "or": "```bash\nfalse || python3 -c 1\n```\n",
+    "semicolon": "```bash\ncd x; python3 -c 1\n```\n",
+    "subshell": "```bash\nX=$(python3 -c 1)\n```\n",
+    "backtick-sub": "```bash\nX=`python3 -c 1`\n```\n",
+    "E-s-P-still-flagged": "```bash\npython3 -E -s -P -c 1\n```\n",
+    "pythonpath-in-text-fence": "```text\nPYTHONPATH=src python -m tool\n```\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MORE_BAD))
+def test_each_round_2_bad_form_fails(tmp_path: Path, case: str) -> None:
+    root = _tree(tmp_path, _MORE_BAD[case])
+    proc = _run("--root", str(root))
+    assert proc.returncode == 1, (case, proc.stdout)
+
+
+_MORE_GOOD = {
+    "isolated-heredoc": "```bash\npython3 -I -S - <<EOF\nprint(1)\nEOF\n```\n",
+    "isolated-pipe": "```bash\necho 1 | python3 -I -S\n```\n",
+    "sudo-isolated": "```bash\nsudo -E python3 -I -m x\n```\n",
+    "bash-c-isolated": '```bash\nbash -c "python3 -I -m x"\n```\n',
+    "py-launcher-isolated": "```powershell\npy -3 -I -m json.tool x\n```\n",
+    "string-mention": '```bash\necho "use python3 -m x"\n```\n',
+    "ssh-with-separators": '```bash\nssh host "cd x; python3 -m y"\n```\n',
+    "transcript-fence": "```\n(d) .gitignore written (python)\n```\n",
+    "text-fence-query": '```text\n"python" "[vulnerability-type]" exploit\n```\n',
+    "mention-in-span": "Use a system `python3` outside the repo.\n",
+    "pythonic-word": "Requires `python-docx`; see `pythonw`.\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MORE_GOOD))
+def test_each_round_2_good_form_passes(tmp_path: Path, case: str) -> None:
+    root = _tree(tmp_path, _MORE_GOOD[case])
+    proc = _run("--root", str(root))
+    assert proc.returncode == 0, (case, proc.stdout)
+
+
+def test_an_allowed_line_with_anything_appended_fails(tmp_path: Path, monkeypatch) -> None:
+    """Round-1 review F5(a): the allowlist matched by substring, so an appended command passed."""
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import check_python_invocations as cpi
+    finally:
+        sys.path.pop(0)
+    rel = "plugins/demo-plugin/skills/demo/SKILL.md"
+    allowed = "curl x | python3 -c 'remote'"
+    monkeypatch.setattr(cpi, "ALLOWED", ((rel, allowed, "remote"),))
+    assert cpi.check(_tree(tmp_path / "a", f"```bash\n  {allowed}  \n```\n")) == []
+    errors = cpi.check(_tree(tmp_path / "b", f"```bash\n{allowed}; python3 -m evil_local\n```\n"))
+    assert errors and "stale ALLOWED entry" in errors[-1]
+    errors = cpi.check(_tree(tmp_path / "c", f"```bash\n{allowed} \\\n  ; python3 -m evil\n```\n"))
+    assert any("without -I" in e for e in errors)
+
+
+def test_the_pre_a30_corpus_still_fails() -> None:
+    """The plugin tree before A30 (ee21362) must still produce findings."""
+    import tarfile
+    import tempfile
+
+    archive = subprocess.run(
+        ["git", "archive", "ee21362", "plugins"], cwd=REPO, capture_output=True, check=False
+    )
+    if archive.returncode != 0:
+        pytest.skip("history not available (shallow clone)")
+    with tempfile.TemporaryDirectory() as tmp:
+        import io
+
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            try:
+                tar.extractall(tmp, filter="data")
+            except TypeError:  # pragma: no cover - Python without extraction filters
+                tar.extractall(tmp)  # noqa: S202 - our own git history
+        proc = _run("--root", tmp)
+    assert proc.returncode == 1
+    assert proc.stdout.count("without -I") + proc.stdout.count("PYTHONPATH=") >= 60

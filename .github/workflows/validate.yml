@@ -258,11 +258,11 @@ jobs:
 
       - name: Ruff lint check
         run: |
-          ruff check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ --output-format=github
+          ruff check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/check_python_invocations.py --output-format=github
 
       - name: Ruff format check
         run: |
-          ruff format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/
+          ruff format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/check_python_invocations.py
 
   lint-markdown:
     name: Lint Markdown

@@ -33,14 +33,29 @@ Notion MCP is not connected. Please verify:
 3. Your Notion API key has access to the Voice Captures database
 ```
 
-### 2. python-docx Package
+### 2. Document Generator and python-docx
+The generator is bundled in this plugin and found from this skill's own
+directory, never by searching the home directory. Put the base directory the
+loader printed for this skill (the "Base directory for this skill" line above
+this text) in place of `<skill dir>`:
 ```bash
-python -I -c "import docx; print('python-docx: OK')" 2>/dev/null || echo "python-docx: MISSING"
+SKILL_DIR="<skill dir>"
+test -f "$SKILL_DIR/SKILL.md" || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/summarize-feedback}"
+test -n "$SKILL_DIR" && test -f "$SKILL_DIR/SKILL.md" || { echo "cannot find this skill's directory: stop"; exit 1; }
+TOOL="$(cd "$SKILL_DIR/../.." && pwd -P)/tools/feedback-docx-generator/run.py"
+test -f "$TOOL" || { echo "feedback-docx-generator tool not found: stop"; exit 1; }
+printf 'TOOL=%s\n' "$TOOL"
+python -I -S "$TOOL" --check-deps
 ```
-If missing, ask the user to install: `pip install python-docx>=1.0`. `-I` keeps
-the current directory off the import path, as the generator's launcher does;
-it also hides the user site, so a `pip install --user` copy reads as missing.
-Install into the interpreter's own site-packages instead.
+Write the printed `TOOL` path literally in Step 5 (shell state does not persist
+between Bash calls). `--check-deps` prints `{"required": {"docx": ...}, ...}`
+and exits 0 when python-docx imports, 3 when it is missing (2: the interpreter
+was refused). The launcher loads site-packages only after checking that the
+interpreter is not a repository's own `.venv`; a plain import one-liner (Python's `-c`
+mode) would run that venv's `.pth` files first, so never check that way. If
+missing, ask the user to install: `pip install python-docx>=1.0`. `-I` hides
+the user site, so a `pip install --user` copy reads as missing; install into
+the interpreter's own site-packages instead.
 
 ## Step 1: Compute Date Range
 
@@ -241,23 +256,15 @@ Determine the output path:
 - Otherwise: `./output/Feedback_Summary_{Employee_Name}_{YYYY-MM-DD_HHMMSS}.docx`
   - Replace spaces in employee name with underscores
 
-Run the document generator. It is bundled in this plugin and found from this
-skill's own directory, never by searching the home directory; put the base
-directory the loader printed for this skill (the "Base directory for this
-skill" line above this text) in place of `<skill dir>`:
+Run the document generator with the `TOOL` path printed in Prerequisites:
 ```bash
-SKILL_DIR="<skill dir>"
-test -f "$SKILL_DIR/SKILL.md" || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/summarize-feedback}"
-test -n "$SKILL_DIR" && test -f "$SKILL_DIR/SKILL.md" || { echo "cannot find this skill's directory: stop"; exit 1; }
-TOOL="$(cd "$SKILL_DIR/../.." && pwd -P)/tools/feedback-docx-generator/run.py"
-test -f "$TOOL" || { echo "feedback-docx-generator tool not found: stop"; exit 1; }
 python -I -S "$TOOL" --input {temp_json_path} --output {output_path}
 ```
 
 Always start it as `python -I -S "$TOOL"` (ADR-0013): Python's `-m` mode puts
 the current directory first on the import path. `run.py` refuses an
-interpreter inside the current git work tree (a repo's `.venv`), and only then
-loads site-packages for python-docx.
+interpreter inside the current directory or its repository (a repo's `.venv`),
+and only then loads site-packages for python-docx.
 
 If the script fails, show the error and suggest running it directly for debugging.
 

@@ -123,7 +123,7 @@ Invoke the `frontend-design` skill. The design direction depends on the spec typ
 ### Step 6 — Test in Browser
 
 If browser automation tools are available:
-1. Start a local HTTP server (`python -I -m http.server --directory [path] [port]`)
+1. Start a local HTTP server (`python -I -S -m http.server --directory [path] [port]`)
 2. Navigate browser to the prototype
 3. Screenshot each view
 4. Test all navigation paths (click through, switch tabs, close tabs)
