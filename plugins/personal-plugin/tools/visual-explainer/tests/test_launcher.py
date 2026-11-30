@@ -169,6 +169,11 @@ def test_an_unresolvable_cwd_fails_closed_only_when_site_packages_would_load(hos
     if NEEDS_SITE:
         assert proc.returncode == 2, (proc.stdout, proc.stderr)
         assert "cannot be resolved" in proc.stderr
+    elif sys.platform == "win32":
+        # The simulation replaces os.getcwd, which ntpath.realpath(__file__) also calls, so the
+        # launcher cannot even find its own src. Windows refuses to delete a process's current
+        # directory, so the real case cannot occur there; the stdlib-tool branch is POSIX-only.
+        pytest.skip("an unresolvable cwd cannot occur on Windows")
     else:
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.startswith("usage: ")
