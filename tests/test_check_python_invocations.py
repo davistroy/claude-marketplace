@@ -269,3 +269,69 @@ def test_the_pre_a30_corpus_still_fails() -> None:
         proc = _run("--root", tmp)
     assert proc.returncode == 1
     assert proc.stdout.count("without -I") + proc.stdout.count("PYTHONPATH=") >= 60
+
+
+#: Second adversarial review F5: forms the round-2 parser still missed. Each must fail.
+_ROUND_4_BAD = {
+    "m-cluster-with-I": "```bash\npython3 -mIPython\n```\n",
+    "c-cluster-with-I": "```bash\npython3 -cI 'print(1)'\n```\n",
+    "env-by-path": "```bash\n/usr/bin/env python3 -c 1\n```\n",
+    "leading-redirect": "```bash\n2>/dev/null python3 -c 1\n```\n",
+    "split-redirect": "```bash\n2> /dev/null python3 -c 1\n```\n",
+    "escaped-quote": "```bash\necho don\\'t; python3 -c 1\n```\n",
+    "text-fence": "```text\npython3 -m json.tool x\n```\n",
+    "text-fence-prompt": "```text\n$ python3 -c 1\n```\n",
+    "console-prompt": "```console\n$ python3 -m x\n```\n",
+    "shell-session": "```shell-session\n> python3 -m x\n```\n",
+    "bash-session": "```bash-session\n$ python3 -m x\n```\n",
+    "markdown-fence": "```markdown\nRun `python3 -m x` now\n```\n",
+    "time-p": "```bash\ntime -p python3 -m x\n```\n",
+    "exec-a": "```bash\nexec -a name python3 -m x\n```\n",
+    "command-p": "```bash\ncommand -p python3 -m x\n```\n",
+    "stdbuf": "```bash\nstdbuf -oL python3 -m x\n```\n",
+    "caffeinate": "```bash\ncaffeinate -i python3 -m x\n```\n",
+    "arch": "```bash\narch -arch x86_64 python3 -m x\n```\n",
+    "pyenv-exec": "```bash\npyenv exec python3 -m x\n```\n",
+    "conda-run": "```bash\nconda run -n env python -m x\n```\n",
+    "uvx": "```bash\nuvx --from x python -m y\n```\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(_ROUND_4_BAD))
+def test_each_round_4_bad_form_fails(tmp_path: Path, case: str) -> None:
+    root = _tree(tmp_path, _ROUND_4_BAD[case])
+    proc = _run("--root", str(root))
+    assert proc.returncode == 1, (case, proc.stdout)
+
+
+_ROUND_4_GOOD = {
+    "I-then-m": "```bash\npython3 -Im json.tool x\n```\n",
+    "W-arg-then-I": "```bash\npython3 -W ignore -I -c 1\n```\n",
+    "attached-W-then-I": "```bash\npython3 -Wignore -I -c 1\n```\n",
+    "env-by-path-isolated": "```bash\n/usr/bin/env python3 -I -c 1\n```\n",
+    "redirect-isolated": "```bash\n2>/dev/null python3 -I -S -c 1\n```\n",
+    "text-fence-isolated": "```text\n$ python3 -I -S -c 1\n```\n",
+    "text-fence-output": "```text\nUsing python 3.12 from pyenv\n```\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(_ROUND_4_GOOD))
+def test_each_round_4_good_form_passes(tmp_path: Path, case: str) -> None:
+    root = _tree(tmp_path, _ROUND_4_GOOD[case])
+    proc = _run("--root", str(root))
+    assert proc.returncode == 0, (case, proc.stdout)
+
+
+def test_an_allowed_line_must_occur_once(tmp_path: Path, monkeypatch) -> None:
+    """Second review F6: the allowlist matches text, so a copy of the line elsewhere passed."""
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import check_python_invocations as cpi
+    finally:
+        sys.path.pop(0)
+    rel = "plugins/demo-plugin/skills/demo/SKILL.md"
+    allowed = "curl x | python3 -c 'remote'"
+    monkeypatch.setattr(cpi, "ALLOWED", ((rel, allowed, "remote"),))
+    body = f"```bash\n{allowed}\n```\n\nLater:\n\n```bash\n{allowed}\n```\n"
+    errors = cpi.check(_tree(tmp_path, body))
+    assert any("occurs 2 times" in e for e in errors), errors

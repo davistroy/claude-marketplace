@@ -49,11 +49,10 @@ python -I -S "$TOOL" --check-deps
 ```
 Write the printed `TOOL` path literally in Step 5 (shell state does not persist
 between Bash calls). `--check-deps` prints `{"required": {"docx": ...}, ...}`
-and exits 0 when python-docx imports, 3 when it is missing (2: the interpreter
-was refused). The launcher loads site-packages only after checking that the
+and exits 0 when python-docx imports, 3 when it is missing. **Exit 2 means stop.** The launcher refused this interpreter (it belongs to the directory tree being worked on). Show its stderr to the user and tell them to deactivate that virtual environment or run with a python3 installed outside the tree; do not run `pip` or any other Python from that interpreter. **Only after exit 3**, install the missing packages with the same interpreter that was checked: `python -I -m pip install <packages>`. The launcher loads site-packages only after checking that the
 interpreter is not a repository's own `.venv`; a plain import one-liner (Python's `-c`
 mode) would run that venv's `.pth` files first, so never check that way. If
-missing, ask the user to install: `pip install python-docx>=1.0`. `-I` hides
+missing (exit 3), ask the user to install: `python -I -m pip install "python-docx>=1.0"`. `-I` hides
 the user site, so a `pip install --user` copy reads as missing; install into
 the interpreter's own site-packages instead.
 

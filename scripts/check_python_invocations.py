@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail the build when plugin text runs Python in a way the current directory can hijack.
+r"""Fail the build when plugin text runs Python in a way the current directory can hijack.
 
 ADR-0013 / LAB_NOTEBOOK E074-E076 (A30). ``python -m x``, ``python -c ...``, ``python - <<EOF``,
 ``echo ... | python`` and ``python script.py`` put a directory the skill does not own on
@@ -13,32 +13,46 @@ forbidden outright: under ``-I`` it does nothing, so a line that sets it relies 
 
 What is scanned: ``plugins/*/skills/**/*.md``, ``plugins/*/agents/*.md``,
 ``plugins/*/references/**/*.md`` and ``plugins/*/commands/*.md``, minus ``archive/``
-directories (history, not instructions). Frontmatter and fenced ``python`` blocks (Python
-source, not shell) are skipped. Shell text is every line of any other fenced block (lines ending
-in ``\\`` are joined), every inline code span and every ``!`` injection; prose outside code is
-not shell.
+directories (history, not instructions). Frontmatter is skipped. Shell text is every line of a
+shell fence (``bash sh shell zsh console powershell ps1 pwsh``), of an untagged fence, and of a
+``yaml``, ``text``, ``txt``, ``plaintext``, ``markdown``, ``md``, ``shell-session`` or
+``bash-session`` fence (subagent prompts carry live commands in ``text`` fences), with a leading
+``$ `` or ``> `` prompt removed and lines ending in ``\`` joined; plus every inline code span and
+every ``!`` injection. Fences in other languages (``python``, ``json``, ``javascript``, ...) are
+source, not shell, and are skipped; prose outside code is not shell.
 
 How an invocation is found: the shell text is cut into simple commands at ``|``, ``||``, ``&&``,
-``;``, ``&``, ``(``, ``$(``, a backtick and a newline, outside quotes. Each command's leading
-``VAR=value`` assignments, shell keywords (``if then do else elif while until ! { time``) and
-wrappers with their options (``env``, ``sudo``, ``xargs``, ``nice``, ``timeout N``, ``nohup``,
-``exec``, ``command``, ``builtin``, ``uv run``, ``poetry run``) are skipped; the word left is the
-command. It is an invocation when, unquoted and without a leading ``\\`` or directory, it is
-``python``, ``python3``, ``python3.N``, ``python3.Nt``, ``pypy``, ``pypy3`` or ``py`` followed by
-a ``-3``-style version flag. The text after ``bash -c`` / ``sh -c`` / ``zsh -c`` is scanned the
-same way. Every invocation must carry ``-I`` among its leading flags (``-IS`` style clusters
-count), whatever follows: a script, ``-m``, ``-c``, a heredoc, a redirect, a pipe, or nothing.
-``--version`` and ``--help`` alone run no code and pass. A bare name alone in an inline code span
-(``python3``) is a mention, not a command. Known false positive, kept on purpose: ``-E -s -P``
-also keeps the current directory off the path but is flagged; write ``-I``.
+``;``, ``&``, ``(``, ``$(``, a backtick and a newline, outside quotes (a backslash escapes the
+next character, so ``don\'t`` opens no quote). Each command's leading ``VAR=value``
+assignments, redirections (``2>/dev/null``), shell keywords (``if then do else elif while until
+! { }``) and wrappers with their options are skipped: ``env``, ``sudo``, ``xargs``, ``nice``,
+``timeout N``, ``time``, ``nohup``, ``exec [-a X]``, ``command``, ``builtin``, ``stdbuf``,
+``caffeinate``, ``arch -arch X``, ``uvx``, ``uv run``, ``poetry run``, ``pyenv exec`` and ``conda
+run``, matched by base name (``/usr/bin/env`` is ``env``). The word left is the command. Its
+quotes, a leading ``\`` and any directory are removed, and it is an invocation when what is
+left is ``python``, ``python3``, ``python3.N``, ``python3.Nt``, ``pypy``, ``pypy3`` or ``py``
+followed by a ``-3``-style version flag. The text after ``bash -c`` / ``sh -c`` / ``zsh -c`` /
+``dash -c`` is scanned the same way. Every invocation must carry ``-I`` among its leading flags
+(``-IS`` style clusters count; a cluster is read letter by letter and ``m``/``c``/``W``/``X``
+take an argument, so ``-mIPython`` is not ``-I``), whatever follows: a script, ``-m``, ``-c``, a
+heredoc, a redirect, a pipe, or nothing. ``--version`` and ``--help`` alone run no code and
+pass. A bare name alone in an inline code span or a non-shell fence (``python3``, ``(python)``)
+is a mention, and a quoted name in a ``text``/``markdown`` fence is a search term. Known false
+positive, kept on purpose: ``-E -s -P`` also keeps the current directory off the path but is
+flagged; write ``-I``.
 
-Commands whose first word is ``ssh``, ``docker`` or ``kubectl`` run remotely and are out of
-scope: their current directory is not the user's, and ``-I`` would hide the remote user-site
-packages they rely on. Commands that run remotely without saying so (a list headed "SSH
+Out of scope (not detected): indirection such as ``$PY -c``, ``"$(command -v python3)"``,
+``eval``, ``find -exec python3``, ``parallel``, aliases and functions; indented (non-fenced)
+code blocks; Python started from inside Python (``subprocess.run(["python3", ...])``).
+
+Commands whose first word is ``ssh``, ``docker``, ``kubectl`` or ``podman`` run remotely and are
+out of scope: their current directory is not the user's, and ``-I`` would hide the remote
+user-site packages they rely on. Commands that run remotely without saying so (a list headed "SSH
 commands"), or that must run a repository's own script, are listed in ``ALLOWED`` with the whole
-line, compared after stripping surrounding whitespace only, and a reason; any edit to such a line
-makes it fail again until it is reviewed, and an ``ALLOWED`` entry that matches nothing is itself
-an error.
+line, compared after stripping surrounding whitespace only, and a reason. Each such line must
+occur exactly once in its file (the allowlist matches text, not position, so a copy would ride
+along); any edit to it makes it fail again until it is reviewed, and an ``ALLOWED`` entry that
+matches nothing is itself an error.
 
 Usage:
     python3 scripts/check_python_invocations.py                 # scan the plugin tree
@@ -95,13 +109,32 @@ _PYTHON_FENCES = {"python", "py", "python3", "pycon"}
 _SHELL_FENCES = {"bash", "sh", "shell", "zsh", "console", "powershell", "ps1", "pwsh"}
 #: Fences that may hold commands but also prose or transcripts: scanned, but a bare name with no
 #: arguments (``(python)``) is read as a mention.
-_MIXED_FENCES = {"", "yaml", "yml"}
+_MIXED_FENCES = {
+    "",
+    "markdown",
+    "md",
+    "yaml",
+    "yml",
+    "text",
+    "txt",
+    "plaintext",
+    "shell-session",
+    "bash-session",
+}
+#: Prose-heavy fences (search queries, output samples): a quoted name there (``"python"``) is a
+#: search term, not a command.
+_TEXT_FENCES = {"text", "txt", "plaintext", "markdown", "md"}
+#: A leading shell prompt in a transcript-style fence line.
+_PROMPT = re.compile(r"^(\s*)(?:\$|>)\s+")
+#: A leading redirection word (``2>/dev/null``, ``>out``, ``<in``); a bare operator takes the
+#: next word as its target.
+_REDIRECT = re.compile(r"\d*(?:[<>]{1,2}|&>{1,2})(&?\d+|-)?(\S*)")
 _INLINE = re.compile(r"`([^`\n]+)`")
 _INTERPRETER = re.compile(r"(?:python(?:3(?:\.\d+t?)?)?|pypy3?(?:\.\d+)?)")
 _PY_LAUNCHER_VERSION = re.compile(r"-\d+(?:\.\d+)?(?:-(?:32|64))?")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-_KEYWORDS = {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "time", "}"}
-_PLAIN_WRAPPERS = {"nohup", "exec", "command", "builtin"}
+_KEYWORDS = {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "}"}
+_PLAIN_WRAPPERS = {"nohup", "builtin"}
 #: wrapper -> options that take a separate argument
 _OPTION_WRAPPERS = {
     "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
@@ -109,10 +142,20 @@ _OPTION_WRAPPERS = {
     "xargs": {"-n", "-L", "-P", "-I", "-d", "-E", "-s", "-a", "-l", "-i"},
     "nice": {"-n"},
     "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "time": set(),
+    "exec": {"-a"},
+    "command": set(),
+    "stdbuf": {"-i", "-o", "-e"},
+    "caffeinate": {"-t", "-w"},
+    "arch": {"-arch"},
+    "uvx": {"--with", "--from", "--python", "-p"},
 }
+#: (runner, subcommand) -> options that take a separate argument
 _RUNNERS = {
-    "uv": {"--with", "--python", "-p", "--project", "--directory", "--from"},
-    "poetry": set(),
+    ("uv", "run"): {"--with", "--python", "-p", "--project", "--directory", "--from"},
+    ("poetry", "run"): set(),
+    ("pyenv", "exec"): set(),
+    ("conda", "run"): {"-n", "--name", "-p", "--prefix", "--cwd"},
 }
 _NAMES = re.compile(r"(?<![\w-])(?:python[\d.t]*|pypy[\d.]*|py)(?![\w-])|PYTHONPATH=")
 _REMOTE = {"ssh", "docker", "kubectl", "podman"}
@@ -132,22 +175,33 @@ class Finding:
 
 
 def _isolated(args: list[str]) -> bool | None:
-    """True when ``-I`` is among the leading flags, None when the call runs no code."""
+    """True when ``-I`` is among the leading flags, None when the call runs no code.
+
+    Each short-option cluster is read letter by letter: ``m`` and ``c`` end the options (their
+    argument follows), ``W`` and ``X`` take an argument (the rest of the cluster or the next word),
+    so ``-mIPython`` is ``-m IPython``, not ``-I``.
+    """
     if args and args[0] in _NO_CODE:
         return None
-    skip = False
-    for tok in args:
-        if skip:
-            skip = False
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if not tok.startswith("-") or tok in ("-", "--"):
+            return False
+        if tok.startswith("--"):
+            i += 1
             continue
-        if not tok.startswith("-") or tok in ("-", "-m", "-c", "--"):
-            return False
-        if re.fullmatch(r"-[A-Za-z]*I[A-Za-z]*", tok):
-            return True
-        if tok in ("-W", "-X"):
-            skip = True
-        elif re.fullmatch(r"-[A-Za-z]*[mc]", tok):  # a cluster ending in -m / -c
-            return False
+        letters = tok[1:]
+        for n, ch in enumerate(letters):
+            if ch == "I":
+                return True
+            if ch in "mc":
+                return False
+            if ch in "WX":
+                if n + 1 == len(letters):
+                    i += 1  # the argument is the next word
+                break
+        i += 1
     return False
 
 
@@ -165,6 +219,10 @@ def _split_commands(text: str) -> list[str]:
             if ch == quote:
                 quote = ""
             i += 1
+            continue
+        if ch == "\\" and i + 1 < len(text):  # an escaped character opens nothing
+            cur.append(text[i : i + 2])
+            i += 2
             continue
         if ch in "'\"":
             quote = ch
@@ -186,12 +244,18 @@ def _split_commands(text: str) -> list[str]:
 
 def _words(command: str) -> list[str]:
     """Whitespace-separated words, keeping quoted runs together (quotes left in place)."""
-    words, cur, quote = [], [], ""
+    words, cur, quote, escaped = [], [], "", False
     for ch in command:
-        if quote:
+        if escaped:
+            cur.append(ch)
+            escaped = False
+        elif quote:
             cur.append(ch)
             if ch == quote:
                 quote = ""
+        elif ch == "\\":
+            cur.append(ch)
+            escaped = True
         elif ch in "'\"":
             quote = ch
             cur.append(ch)
@@ -219,19 +283,27 @@ def _skip_options(words: list[str], i: int, with_arg: set[str]) -> int:
     return i
 
 
+def _base(word: str) -> str:
+    return re.split(r"[/\\]", _unquote(word))[-1]
+
+
 def _command_start(words: list[str]) -> int:
-    """Index of the command word after assignments, keywords and wrappers."""
+    """Index of the command word after assignments, redirections, keywords and wrappers."""
     i = 0
     while i < len(words):
         word = _unquote(words[i])
-        if _ASSIGNMENT.match(word) or word in _KEYWORDS or word in _PLAIN_WRAPPERS:
+        name = _base(words[i])
+        redirect = _REDIRECT.fullmatch(word)
+        if redirect:
+            i += 1 if redirect.group(2) or redirect.group(1) else 2
+        elif _ASSIGNMENT.match(word) or word in _KEYWORDS or name in _PLAIN_WRAPPERS:
             i += 1
-        elif word in _OPTION_WRAPPERS:
-            i = _skip_options(words, i + 1, _OPTION_WRAPPERS[word])
-            if word == "timeout" and i < len(words):
+        elif name in _OPTION_WRAPPERS:
+            i = _skip_options(words, i + 1, _OPTION_WRAPPERS[name])
+            if name == "timeout" and i < len(words):
                 i += 1  # the duration
-        elif word in _RUNNERS and i + 1 < len(words) and _unquote(words[i + 1]) == "run":
-            i = _skip_options(words, i + 2, _RUNNERS[word])
+        elif i + 1 < len(words) and (name, _unquote(words[i + 1])) in _RUNNERS:
+            i = _skip_options(words, i + 2, _RUNNERS[(name, _unquote(words[i + 1]))])
         else:
             return i
     return i
@@ -252,7 +324,7 @@ def _interpreter_args(words: list[str], start: int) -> list[str] | None:
     return None
 
 
-def _scan_shell(text: str, mention_ok: bool) -> list[str]:
+def _scan_shell(text: str, mention_ok: bool, quoted_ok: bool = False) -> list[str]:
     """Return a message per unisolated invocation in shell ``text``."""
     problems = []
     for command in _split_commands(text):
@@ -260,7 +332,7 @@ def _scan_shell(text: str, mention_ok: bool) -> list[str]:
         start = _command_start(words)
         if start >= len(words):
             continue
-        head = _unquote(words[start])
+        head = _base(words[start])
         if head in _REMOTE:
             continue
         if head in _SHELLS:
@@ -270,7 +342,7 @@ def _scan_shell(text: str, mention_ok: bool) -> list[str]:
                     break
             continue
         args = _interpreter_args(words, start)
-        if args is None:
+        if args is None or quoted_ok and words[start][:1] in "'\"":
             continue
         if not args and mention_ok and len(words) == 1:
             continue  # `python3` alone in an inline span or a mixed fence names the interpreter
@@ -327,7 +399,10 @@ def scan_text(rel: str, text: str) -> list[tuple[Finding, list[str]]]:
         if "PYTHONPATH=" in line:
             continue
         if lang is not None:
-            problems = _scan_shell(line, mention_ok=lang in _MIXED_FENCES)
+            line = _PROMPT.sub(r"\1", line, count=1)
+            problems = _scan_shell(
+                line, mention_ok=lang in _MIXED_FENCES, quoted_ok=lang in _TEXT_FENCES
+            )
         else:
             problems = []
             for m in _INLINE.finditer(line):
@@ -356,7 +431,16 @@ def check(root: Path, explicit: list[str] | None = None) -> list[str]:
         except ValueError:
             rel = path.as_posix()
         allowed = {a[1].strip(): n for n, a in enumerate(ALLOWED) if a[0] == rel}
-        for finding, physical in scan_text(rel, path.read_text(encoding="utf-8")):
+        text = path.read_text(encoding="utf-8")
+        stripped = [line.strip() for line in text.splitlines()]
+        for whole_line in allowed:
+            count = stripped.count(whole_line)
+            if count > 1:
+                # Text, not position, is allowed: a copy elsewhere in the file would ride along.
+                errors.append(
+                    f"{rel}: ALLOWED line occurs {count} times, must be once: {whole_line!r}"
+                )
+        for finding, physical in scan_text(rel, text):
             # Exempt only when every physical line of the finding that names an interpreter is
             # an ALLOWED line, compared whole after stripping surrounding whitespace.
             named = [p.strip() for p in physical if _NAMES.search(p)]

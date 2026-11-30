@@ -41,7 +41,7 @@ test -f "$TOOL" || { echo "bpmn2drawio tool not found: stop"; exit 1; }
 printf 'TOOL=%s\n' "$TOOL"
 ```
 
-Shell state does not persist between Bash calls: write the printed path literally wherever this file writes `$TOOL`. **Always run the tool as `python -I -S "$TOOL" ...`** (ADR-0013). Python's `-m` and `-c` modes put the current directory first on the import path, so a `json.py` or `bpmn2drawio/` in the working directory would run instead of the tool. `run.py` refuses an interpreter inside the current git work tree (a repo's `.venv`), and only then loads site-packages for lxml, networkx and PyYAML.
+Shell state does not persist between Bash calls: write the printed path literally wherever this file writes `$TOOL`. **Always run the tool as `python -I -S "$TOOL" ...`** (ADR-0013). Python's `-m` and `-c` modes put the current directory first on the import path, so a `json.py` or `bpmn2drawio/` in the working directory would run instead of the tool. `run.py` refuses an interpreter that belongs to the directory tree being worked on (a repo's `.venv`), and only then loads site-packages for lxml, networkx and PyYAML.
 
 ### Step 2: Check and Install Python Dependencies
 
@@ -51,14 +51,14 @@ Check for required Python packages and install any that are missing:
 python -I -S "$TOOL" --check-deps
 ```
 
-It prints `{"required": {"lxml": ..., "networkx": ..., "yaml": ...}, "optional": {"pygraphviz": ...}}`. The launcher checks the interpreter first and only then loads site-packages, so a repository's own `.venv` cannot run code during the check. A plain import one-liner (Python's `-c` mode, even with `-I`) loads site-packages, and any `.pth` file in them, before anything is checked: never check dependencies that way. Exit 0 means every required module imports, 3 means one is missing, 2 means the interpreter was refused. `-I` hides the user site, so a package installed with `pip install --user` reads as missing: install into the interpreter's own site-packages instead (`yaml` is the `pyyaml` package).
+It prints `{"required": {"lxml": ..., "networkx": ..., "yaml": ...}, "optional": {"pygraphviz": ...}}`. The launcher checks the interpreter first and only then loads site-packages, so a repository's own `.venv` cannot run code during the check. A plain import one-liner (Python's `-c` mode, even with `-I`) loads site-packages, and any `.pth` file in them, before anything is checked: never check dependencies that way. Exit 0 means every required module imports, 3 means one is missing. **Exit 2 means stop.** The launcher refused this interpreter (it belongs to the directory tree being worked on). Show its stderr to the user and tell them to deactivate that virtual environment or run with a python3 installed outside the tree; do not run `pip` or any other Python from that interpreter. **Only after exit 3**, install the missing packages with the same interpreter that was checked: `python -I -m pip install <packages>`. `-I` hides the user site, so a package installed with `pip install --user` reads as missing: install into the interpreter's own site-packages instead (`yaml` is the `pyyaml` package).
 
-**If any required module is `false`, ask the user:**
-> "The following Python packages are missing: [list]. Install them now with `pip install [packages]`?"
+**If any required module is `false` (exit 3), ask the user:**
+> "The following Python packages are missing: [list]. Install them now with `python -I -m pip install [packages]`?"
 
 If user approves:
 ```bash
-pip install lxml networkx pyyaml
+python -I -m pip install lxml networkx pyyaml
 ```
 
 **Note:** `pygraphviz` is handled separately in Step 3 because it requires Graphviz.
@@ -87,7 +87,7 @@ Installation instructions:
   Linux:   sudo apt install graphviz libgraphviz-dev
 
 After installing Graphviz, also install the Python bindings:
-  pip install pygraphviz
+  python -I -m pip install pygraphviz
 
 After installing, run the command again.
 
@@ -113,7 +113,7 @@ fi
 
 **After Graphviz is installed, install pygraphviz:**
 ```bash
-pip install pygraphviz
+python -I -m pip install pygraphviz
 ```
 
 ### Step 4: Analyze Source BPMN
@@ -195,7 +195,7 @@ Dependencies are checked and installed automatically during the conversion workf
 
 **Python packages:**
 ```bash
-pip install lxml networkx pyyaml pygraphviz
+python -I -m pip install lxml networkx pyyaml pygraphviz
 ```
 
 **Graphviz:**
@@ -224,9 +224,9 @@ Full tables of supported Events, Activities, Gateways, Flows, and Containers (po
 | Issue | Cause | Solution |
 |-------|-------|----------|
 | `ModuleNotFoundError: bpmn2drawio` | Tool started some other way than its launcher | Run `python -I -S "$TOOL" ...` with the `run.py` path from Step 1 |
-| `bpmn2drawio refuses to run: ... inside the git work tree` | The active Python is a venv inside the current repo | Deactivate it and use a Python installed outside the repo |
-| `ModuleNotFoundError: lxml` | Missing dependency, or installed with `pip install --user` (hidden under `-I`) | Run `pip install lxml` into the interpreter's own site-packages |
-| `ModuleNotFoundError: pygraphviz` | Graphviz not installed | Install Graphviz first, then `pip install pygraphviz` |
+| `bpmn2drawio refuses to run: ...` (exit 2) | The active Python belongs to the directory tree being worked on (a repo's or archive's venv) | Stop; do not run pip with it. Deactivate it and use a Python installed outside the repo |
+| `ModuleNotFoundError: lxml` | Missing dependency, or installed with `pip install --user` (hidden under `-I`) | Run `python -I -m pip install lxml` (the checked interpreter's own site-packages) |
+| `ModuleNotFoundError: pygraphviz` | Graphviz not installed | Install Graphviz first, then `python -I -m pip install pygraphviz` |
 | Empty output file | Invalid BPMN input | Check BPMN file validity |
 | Elements overlapping / stranded at (0,0) | `--layout=preserve` forced on a file with incomplete DI | Don't force `--layout=preserve` — use the default `--layout auto`, which already falls back to Graphviz for incomplete DI |
 | Wrong flow direction | Default is LR | Use `--direction=TB` for vertical |

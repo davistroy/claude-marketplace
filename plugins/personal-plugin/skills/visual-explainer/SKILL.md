@@ -160,8 +160,8 @@ Shell state does not persist between Bash calls: write the printed path
 literally wherever this file writes `$TOOL`. **Always run the tool as
 `python -I -S "$TOOL" ...`** (ADR-0013). Python's `-m` and `-c` modes put the
 current directory first on the import path, so a `json.py` in the user's repo
-would run instead of the tool. `run.py` refuses an interpreter that lives
-inside the current git work tree (a repo's `.venv`), and only then loads
+would run instead of the tool. `run.py` refuses an interpreter that belongs
+to the directory tree being worked on (a repo's `.venv`), and only then loads
 site-packages for the packages below. `-I` hides the user site, so packages
 installed with `pip install --user` are not seen; install them into the
 interpreter's own site-packages.
@@ -173,8 +173,8 @@ python -I -S "$TOOL" --check-deps
 ```
 
 It prints `{"required": {...}, "optional": {...}}`, one `true`/`false` per
-module, and exits 0 when every required module imports, 3 when one is missing
-(2 means the interpreter was refused). The launcher loads site-packages only
+module, and exits 0 when every required module imports, 3 when one is missing.
+**Exit 2 means stop.** The launcher refused this interpreter (it belongs to the directory tree being worked on). Show its stderr to the user and tell them to deactivate that virtual environment or run with a python3 installed outside the tree; do not run `pip` or any other Python from that interpreter. **Only after exit 3**, install the missing packages with the same interpreter that was checked: `python -I -m pip install <packages>`. The launcher loads site-packages only
 after checking the interpreter, so never check with an import one-liner in `-c` mode,
 which runs any `.pth` file in a repository's own `.venv` first. Module names
 differ from package names: `dotenv` is `python-dotenv`, `google.genai` is
@@ -183,10 +183,10 @@ differ from package names: `dotenv` is `python-dotenv`, `google.genai` is
 - Core: `google-genai`, `anthropic`, `httpx`, `python-dotenv`, `pydantic`, `aiofiles`, `rich`, `pillow`
 - Optional (format-specific): `python-docx` (DOCX), `pypdf` (PDF), `beautifulsoup4` (URLs)
 
-**If packages are missing, install them:**
+**If packages are missing (exit 3 only), install them with the checked interpreter:**
 ```bash
-pip install google-genai anthropic httpx python-dotenv pydantic aiofiles rich pillow
-pip install python-docx pypdf beautifulsoup4  # Optional, for specific formats
+python -I -m pip install google-genai anthropic httpx python-dotenv pydantic aiofiles rich pillow
+python -I -m pip install python-docx pypdf beautifulsoup4  # Optional, for specific formats
 ```
 
 ### Phase 2: API Key Setup (if needed)
