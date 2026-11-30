@@ -3,9 +3,14 @@
 
 Standalone script — no imports from the voice-capture src/ package.
 
-Usage:
-    python -m feedback_docx_generator --input data.json --output report.docx
-    cat data.json | python -m feedback_docx_generator --output report.docx
+Usage (through the isolated launcher beside ``src``, ADR-0013):
+    python -I -S <tool dir>/run.py --input data.json --output report.docx
+    cat data.json | python -I -S <tool dir>/run.py --output report.docx
+
+The launcher loads site-packages (python-docx) only after it has checked that
+the interpreter lives outside the current git work tree. Never use
+``python -m feedback_docx_generator``: ``-m`` puts the current directory first
+on the import path.
 """
 
 from __future__ import annotations

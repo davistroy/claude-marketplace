@@ -308,8 +308,8 @@ def write_explorer_data(
 
 
 #: The explorer app the skill installs. The tool always runs from the plugin's source tree
-#: (``PYTHONPATH=<plugin>/tools/document-repo/src``), so the template sits at a fixed place
-#: beside it. ``verify.is_exempt`` reads its file list from here.
+#: (``run.py`` puts ``<plugin>/tools/document-repo/src`` on the path), so the template sits at
+#: a fixed place beside it. ``verify.is_exempt`` reads its file list from here.
 TEMPLATE_DIR = Path(__file__).resolve().parents[4] / "skills/document-repo/templates/explorer"
 
 #: The directory inside the explorer that holds the model, its state and the run report. It is

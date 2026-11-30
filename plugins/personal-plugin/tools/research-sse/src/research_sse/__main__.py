@@ -1,7 +1,12 @@
 """CLI entry point: stdin (SSE) -> stdout (report text), verdict via exit status.
 
-    curl -N --no-buffer ... | python -m research_sse > report-body.md
-    STATUS=$?
+    curl -N --no-buffer ... | python3 -I -S <tool dir>/run.py > report-body.md
+    STATUS=${PIPESTATUS[1]}
+
+Skills always start it through the isolated launcher ``run.py`` beside ``src``
+(ADR-0013), never with ``python -m``: ``-m`` puts the current directory first
+on the import path. ``--exit-codes`` prints the contract below as JSON so a
+caller can check it before branching on it.
 
 Exit-status contract (this is what the shell leg branches on):
 
@@ -44,7 +49,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import IO
 
-from research_sse import __version__
+from research_sse import __version__, accumulator
 from research_sse.accumulator import EXIT_INTERNAL, Result, accumulate
 
 #: Prefix for the stderr metadata line. Stable — callers may grep for it.
@@ -83,8 +88,25 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="suppress the human-readable stderr summary (metadata line is kept)",
     )
+    parser.add_argument(
+        "--exit-codes",
+        action="store_true",
+        help=(
+            "print the exit-status contract as one JSON object (name -> code) and exit 0; "
+            "callers check it before they branch on the codes"
+        ),
+    )
     parser.add_argument("--version", action="version", version=f"research-sse {__version__}")
     return parser
+
+
+def exit_codes() -> dict[str, int]:
+    """The public ``EXIT_*`` constants, read from the accumulator itself, never restated."""
+    return {
+        name: value
+        for name, value in vars(accumulator).items()
+        if name.startswith("EXIT_") and type(value) is int
+    }
 
 
 def _emit(result: Result, *, as_json: bool, quiet: bool, stdout: IO[str], stderr: IO[str]) -> None:
@@ -118,6 +140,10 @@ def main(
     args = build_parser().parse_args(argv)
     out = stdout if stdout is not None else sys.stdout
     err = stderr if stderr is not None else sys.stderr
+
+    if args.exit_codes:
+        out.write(json.dumps(exit_codes(), sort_keys=True) + "\n")
+        return 0
 
     try:
         if args.input is not None:
