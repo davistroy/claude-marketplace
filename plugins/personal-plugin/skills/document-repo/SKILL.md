@@ -31,20 +31,27 @@ Parse the arguments first. The path argument defaults to the current
 directory. Flags are `--update` and `--phase comments|docs|explorer`. Do not
 combine `--phase` with `--update`. If both are given, ask which one to run.
 
-Run this once. Put the real path argument in place of `<path>`:
+This text is written against **tool contract 1**. The tool must come from
+the same plugin tree as this text, so it is found from this skill's own
+directory, never by searching. Run this once. Put the real path argument in
+place of `<path>`, and the base directory the loader printed for this skill
+(the "Base directory for this skill" line above this text) in place of
+`<skill dir>`:
 
 ```bash
-PLUGIN_DIR="${CLAUDE_PLUGIN_ROOT:-$(find ~ -path '*/plugins/personal-plugin' -type d 2>/dev/null | head -1)}"
+SKILL_DIR="<skill dir>"
+[ -f "$SKILL_DIR/SKILL.md" ] || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/document-repo}"
+[ -n "$SKILL_DIR" ] && [ -f "$SKILL_DIR/SKILL.md" ] || { echo "cannot find this skill's directory: stop"; exit 1; }
+PLUGIN_DIR="$(cd "$SKILL_DIR/../.." && pwd -P)"
 TOOL_SRC="$PLUGIN_DIR/tools/document-repo/src"
-SKILL_DIR="$PLUGIN_DIR/skills/document-repo"
+test -d "$TOOL_SRC/document_repo" || { echo "document_repo tool not found under $PLUGIN_DIR: stop"; exit 1; }
+PYTHONPATH="$TOOL_SRC" python3 -m document_repo --version --expect-contract 1 || { echo "version check failed (exit $?): stop"; exit 1; }
 TARGET="$(git -C "<path>" rev-parse --show-toplevel)"
 [ -n "$TARGET" ] || { echo "<path> is not inside a git repository"; exit 1; }
-test -d "$TOOL_SRC/document_repo" || { echo "document_repo tool not found under $PLUGIN_DIR"; exit 1; }
 mkdir -p "$TARGET/.document-repo"
 printf '*\n' > "$TARGET/.document-repo/.gitignore"
 RUN_DIR="$TARGET/.document-repo/run-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$RUN_DIR/modules" "$RUN_DIR/comments" "$RUN_DIR/docs"
-PYTHONPATH="$TOOL_SRC" python3 -m document_repo --version
 printf 'TARGET=%s\nTOOL_SRC=%s\nSKILL_DIR=%s\nRUN_DIR=%s\n' "$TARGET" "$TOOL_SRC" "$SKILL_DIR" "$RUN_DIR"
 ```
 
@@ -53,7 +60,22 @@ Shell state does not persist between Bash calls, and the timestamp in
 as literal paths in every later command and every agent prompt. This file
 writes `$TARGET` and the like for brevity only.
 
-If the version command fails, stop and report: Python 3.10+ is required.
+If the skill directory cannot be found, stop: never fall back to searching
+the home directory, which can pick a dev checkout or an older copy of the
+tool. The version command prints `{"tool", "version", "contract"}`. It exits
+3 when the tool's contract is not 1: this text and the tool come from
+different plugin versions (a session serves the version it loaded at
+start-up). Stop and tell the owner to run `/reload-plugins`, or restart, then
+run the skill again; never go on against another contract. Any other failure
+means Python 3.10+ is missing: stop and report it.
+
+**Tool output keys.** Every JSON object the tool prints has the key set this
+text or a reference states for it: `--version`, `explorer-status`, `verify`,
+`commit`, `backstop`, `changes`, `remap`, `build`, `keep-local` and `traps`.
+Before acting on one, list the keys it actually has. If it has a key this
+text does not name, stop and tell the owner that the tool and the skill text
+disagree, and to run `/reload-plugins`. Never read around an unknown key. (A
+`commit` that fails before committing prints only `status` and `detail`.)
 `.document-repo/.gitignore` holds `*`, so no run directory is ever tracked or
 dirties the tree. Each run gets a new directory. Never reuse an old one. It
 is not under `.git/` because agents may not write there.
@@ -165,7 +187,7 @@ for every agent, then:
    PYTHONPATH="$TOOL_SRC" python3 -m document_repo verify --repo "$TARGET" --before HEAD <file> <file> ...
    ```
 
-   For every result with `"ok": false`, restore the file with `git -C "$TARGET" checkout HEAD -- <path>`, take it out of the list, and record it with its `detail`. A module with an empty list has nothing to commit.
+   It prints a list of `{"path", "method", "ok", "detail"}`. For every result with `"ok": false`, restore the file with `git -C "$TARGET" checkout HEAD -- <path>`, take it out of the list, and record it with its `detail`. A module with an empty list has nothing to commit.
 3. **Snapshot the batch** as "Batch snapshot" in commit-protocol.md describes: one patch for the batch and one per module in `$RUN_DIR/hold/`.
 4. **Test the batch.** Run each command in `commands.json` that passed at baseline in under 5 minutes, with the fingerprint before and after. If the command wrote to the tree, follow the fingerprint rules. A regression is a command that passed at baseline and fails now. On a regression:
    1. Run the command once more. If it passes, it is flaky: record it and go on.
@@ -240,7 +262,7 @@ Skip this phase when `--phase` is `comments` or `explorer`. Follow
 Skip this phase when `--phase` is `comments` or `docs`.
 
 1. Remap to HEAD again: `PYTHONPATH="$TOOL_SRC" python3 -m document_repo remap --model "$RUN_DIR/model.json" --repo "$TARGET" --to HEAD`. After Phase 2 only Markdown changed, so no line moves. It matters with `--phase explorer`: the copied model points at an older commit, and comment-only edits since then move lines exactly. With `--phase explorer`, and only then, add `--manifest "$TARGET/explorer/data/manifest.json"` when that file exists: `remap` then reads the old files by the blob ids it records, so a `source_commit` that a squash or rebase merge removed still maps. A warning there means code changed in other ways, or a recorded blob is gone. Report it and suggest `--update`. Exit 2 means the model is invalid, its `source_commit` is not in history (and no manifest was given), or the manifest is invalid or was built with another model: stop and offer a full run.
-2. Build: `PYTHONPATH="$TOOL_SRC" python3 -m document_repo build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET"`. Never leave out `--repo`: it writes `explorer/data/manifest.json`, the blob id of every file at the model's `source_commit`, which lets `--update` run after a squash or rebase merge. It prints the new `state.json`, which then holds `manifest_hash`. Exit 1 lists validation errors. With `--phase explorer`, the committed model fails today's schema, so offer a full run. Otherwise it is a bug: stop and report. Exit 2 means the model or template could not be read or written, or `explorer/` holds what a build does not write: report stderr and stop. If stderr says the explorer "looks like a build that stopped partway" (an earlier `build` in this run exited 2 or was interrupted), run the `git clean` the message gives with `git -C "$TARGET"` (`-fdqx` when `explorer/` is kept local: its files are ignored, and a plain clean skips them), then `git -C "$TARGET" checkout HEAD -- explorer` if HEAD has an `explorer/` (a first run's does not), and build once more. Any other refusal names files that are not the build's: stop and report.
+2. Build: `PYTHONPATH="$TOOL_SRC" python3 -m document_repo build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET"`. Never leave out `--repo`: it writes `explorer/data/manifest.json`, the blob id of every file at the model's `source_commit`, which lets `--update` run after a squash or rebase merge. It prints the new `state.json`, `{"source_commit", "schema_version", "model_hash", "generated_at", "manifest_hash"}`. Exit 1 lists validation errors. With `--phase explorer`, the committed model fails today's schema, so offer a full run. Otherwise it is a bug: stop and report. Exit 2 means the model or template could not be read or written, or `explorer/` holds what a build does not write: report stderr and stop. If stderr says the explorer "looks like a build that stopped partway" (an earlier `build` in this run exited 2 or was interrupted), run the `git clean` the message gives with `git -C "$TARGET"` (`-fdqx` when `explorer/` is kept local: its files are ignored, and a plain clean skips them), then `git -C "$TARGET" checkout HEAD -- explorer` if HEAD has an `explorer/` (a first run's does not), and build once more. Any other refusal names files that are not the build's: stop and report.
 3. No-network check: `grep -rIlE "https?://" "$TARGET/explorer" --exclude-dir=vendor --exclude=model.json --exclude=model.js` must print nothing. The model files are left out because they hold text from the repo. The page's Content-Security-Policy blocks every request they could name.
 4. **Browser check.** The Chrome extension refuses `file://` pages, so serve the explorer on the loopback address only. Start this with Bash `run_in_background: true`. It prints the port and stops by itself after 10 minutes:
 

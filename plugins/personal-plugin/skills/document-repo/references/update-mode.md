@@ -31,18 +31,20 @@ Every command below uses `$TARGET`, `$TOOL_SRC`, `$SKILL_DIR` and `$RUN_DIR` for
    | Message contains | Meaning and action |
    |------------------|--------------------|
    | `is not in this repository's history` | An explorer without a manifest, and its `source_commit` was rebased or squashed away. Tell the user and offer a full run. |
-   | `does not match the manifest_hash`, `describes commit`, `manifest.json is invalid` | `manifest.json` and `state.json` do not belong together (a merge took them from different sides, or someone edited one). explorer-contract.md says how to recover; otherwise offer a full run. |
+   | `does not match the manifest_hash`, `describes commit`, or `is invalid` after a `manifest.json` path | `manifest.json` and `state.json` do not belong together (a merge took them from different sides, or someone edited one). explorer-contract.md says how to recover; otherwise offer a full run. |
    | `no source_commit`, `not a full commit hash`, a missing `state.json` or `model.json` | The state cannot drive an update. Offer a full run. |
    | `working tree is not clean` | Commit or stash, then run again. |
    | `repo must be the top level` | Pass the directory from `git rev-parse --show-toplevel`. |
    | `assume-unchanged`, `skip-worktree`, or `differs from HEAD although git status reports a clean tree` | Git is hiding edits to a file. The message gives the git command that clears it. Run it, then run `changes` again. |
    | `attributes outside any commit` | An attributes file no commit holds (`.git/info/attributes`, an untracked, flagged or edited `.gitattributes`, a per-user one) would decide how files are read. Show the user the file it names; run again once it is committed, restored or removed. |
 
+   The report has exactly the keys below. A key not in this table means the tool and this text come from different versions: stop, as "Tool output keys" in SKILL.md says.
+
    | Report key | Meaning |
    |------------|---------|
    | `since`, `head` | The two full commit hashes compared. `since` may no longer exist (a squash merge); it is a label then. |
    | `anchor` | `manifest` when the base was `manifest.json`, `commit` when it was `source_commit` |
-   | `changed_files` | `{status, path}` per changed file, using git's status letter and, for a rename, the new path. With `anchor` `manifest`, a rename is a `D` of the old path and an `A` of the new one, and `T` is a change between file, symlink and submodule. It leaves out comment-only edits, Markdown files and the explorer output (the files a build writes, in an explorer a build made: see commit-protocol.md). |
+   | `changed_files` | `{"status", "path"}` per changed file, using git's status letter and, for a rename, the new path. With `anchor` `manifest`, a rename is a `D` of the old path and an `A` of the new one, and `T` is a change between file, symlink and submodule. It leaves out comment-only edits, Markdown files and the explorer output (the files a build writes, in an explorer a build made: see commit-protocol.md). |
    | `comment_only_files` | Files edited in comments only, proven by the verifier. They are not changes. |
    | `removed_files` | Deleted paths |
    | `affected_modules` | Every module that owns a changed path. Modules that share a path are all listed. A rename lists the module it left and the one it entered. |

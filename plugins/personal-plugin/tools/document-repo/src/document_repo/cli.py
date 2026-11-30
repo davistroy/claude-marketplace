@@ -2,7 +2,8 @@
 
 Each subcommand is a thin wrapper: parse arguments, call one library
 function, print JSON. Exit codes: 0 success, 1 a check failed (for example a
-file changed in more than its comments), 2 bad input.
+file changed in more than its comments), 2 bad input, 3 the contract the caller
+expects (``--expect-contract``) is not this tool's.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import CONTRACT_VERSION, __version__
 
 
 def emit(obj: Any, out: Path | None = None) -> None:
@@ -566,11 +567,26 @@ def _register_traps(sub: Any) -> None:
     p.set_defaults(func=_cmd_traps)
 
 
+def version_info() -> dict[str, Any]:
+    """What ``--version`` prints: the tool, the plugin build it ships in, and its contract."""
+    return {"tool": "document_repo", "version": __version__, "contract": CONTRACT_VERSION}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="document_repo", description="Helpers for the document-repo skill."
     )
-    parser.add_argument("--version", action="version", version=f"document_repo {__version__}")
+    parser.add_argument(
+        "--version",
+        action="store_true",
+        help='print {"tool", "version", "contract"} as JSON and exit',
+    )
+    parser.add_argument(
+        "--expect-contract",
+        type=int,
+        metavar="N",
+        help=f"exit 3 unless this tool's contract version is N (it is {CONTRACT_VERSION})",
+    )
     sub = parser.add_subparsers(dest="cmd", metavar="<command>")
     # SUBCOMMANDS — each later task adds one `_register_<name>(sub)` call here, in task order.
     _register_inventory(sub)
@@ -592,6 +608,19 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    expected = getattr(args, "expect_contract", None)
+    if expected is not None and expected != CONTRACT_VERSION:
+        # Checked before anything runs: a skill text written for another contract would misread
+        # this tool's output, so nothing it asks for is done.
+        sys.stderr.write(
+            f"document_repo: contract skew: the skill text expects tool contract "
+            f"{expected}, this tool ({__version__}) has {CONTRACT_VERSION}. "
+            "Run /reload-plugins (or restart) so the skill and the tool come from one version\n"
+        )
+        return 3
+    if getattr(args, "version", False):
+        emit(version_info())
+        return 0
     if not getattr(args, "func", None):
         parser.print_help(sys.stderr)
         return 2

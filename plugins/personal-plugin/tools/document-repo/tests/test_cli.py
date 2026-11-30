@@ -9,17 +9,50 @@ from pathlib import Path
 import pytest
 
 import document_repo.cli as cli
-from document_repo import __version__
+from document_repo import CONTRACT_VERSION, __version__, _plugin_version
 from document_repo.cli import emit, load_json, main
 
 TOOL_SRC = Path(__file__).resolve().parents[1] / "src"
 
 
-def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exc:
-        main(["--version"])
-    assert exc.value.code == 0
-    assert __version__ in capsys.readouterr().out
+PLUGIN_JSON = Path(__file__).resolve().parents[3] / ".claude-plugin" / "plugin.json"
+
+
+def test_version_flag_prints_json(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--version"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info == {"tool": "document_repo", "version": __version__, "contract": CONTRACT_VERSION}
+
+
+def test_version_tracks_the_plugin_version() -> None:
+    # Derived from the file, never a copy: a bump of plugin.json moves the tool's version too.
+    assert __version__ == json.loads(PLUGIN_JSON.read_text())["version"]
+    assert __version__ != "0.1.0"
+
+
+@pytest.mark.parametrize("content", [None, "{broken", "[]", '{"version": ""}', '{"version": 3}'])
+def test_plugin_version_is_unknown_when_unreadable(tmp_path: Path, content: str | None) -> None:
+    path = tmp_path / "plugin.json"
+    if content is not None:
+        path.write_text(content)
+    assert _plugin_version(path) == "unknown"
+
+
+def test_expect_contract_matching_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--version", "--expect-contract", str(CONTRACT_VERSION)]) == 0
+    assert json.loads(capsys.readouterr().out)["contract"] == CONTRACT_VERSION
+
+
+@pytest.mark.parametrize("other", [CONTRACT_VERSION - 1, CONTRACT_VERSION + 1, 0])
+def test_expect_contract_mismatch_exits_3_before_running_anything(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], other: int
+) -> None:
+    out = tmp_path / "inv.json"
+    argv = ["--expect-contract", str(other), "inventory", str(tmp_path), "--out", str(out)]
+    assert main(argv) == 3
+    cap = capsys.readouterr()
+    assert "contract skew" in cap.err and "/reload-plugins" in cap.err and cap.out == ""
+    assert not out.exists()
 
 
 def test_no_subcommand_prints_help_and_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
@@ -35,7 +68,7 @@ def test_module_entry_runs() -> None:
         env={**os.environ, "PYTHONPATH": str(TOOL_SRC)},
     )
     assert proc.returncode == 0
-    assert __version__ in proc.stdout
+    assert json.loads(proc.stdout)["version"] == __version__
 
 
 def test_emit_stdout_writes_pretty_json(capsys: pytest.CaptureFixture[str]) -> None:
