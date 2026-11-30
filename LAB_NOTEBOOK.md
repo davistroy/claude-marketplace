@@ -105,6 +105,7 @@ Track follow-ups that emerge from experiments. Move to Completed when done.
 |---|--------|---------|-------------|
 | A25 | **Decide whether the bump-exemption's distribution consequence needs stating.** `EXEMPT_EXACT`/`EXEMPT_GLOBS` in `check_version_bump.py` correctly exempt CHANGELOG/LICENSE/README/tests/examples from a version bump -- and because propagation is keyed on the version string, those paths therefore **never reach an installed cache**. Demonstrated live: bpmn-plugin 4.4.0 is installed with a 194-line CHANGELOG against the repo's 214 and `claude plugin update` says "already at the latest version". Harmless for four of the five classes; `examples/**` is user-facing. | 2026-07-30 | E064 |
 | A27 | **Run document-repo acceptance (plan Task 15) on open-brain and retire** in throwaway clones with push disabled; check criteria 1-6 incl. comprehension >= 9/10 and `--update`; confirm the `mcp__claude-in-chrome` allowed-tools grant works at run time. Also: prove Windows support of the tool on the Windows laptop and re-add windows-latest to the CI job. | 2026-11-23 | E070 |
+| A30 | **Repo-wide: stop running bundled tools as `PYTHONPATH=... python -m <pkg>`.** It puts the cwd (often a target repo) first on `sys.path`, ahead of the tool and the stdlib, so a planted package or `json.py` there runs and can forge output. Found in E073 for document-repo (fixed there with an isolated `python3 -I run.py` launcher). Same pattern in CLAUDE.md "Bundled Python Tools", ADR 0002, task-sync, visual-explainer and others. | 2026-11-30 | E073 |
 | — | The canonical backlog is the GitHub issues list (A2/A12), now **9 open**. **Traps that recur:** a comma-separated `Closes #A, #B, #C` in a PR body closes only its leading entries -- write the keyword before each number, or verify the close set after every merge (E064); `gh issue view <n>` silently resolves PR numbers; an artifact identified by a *label* rather than its *content* has now bitten four times (#226 version string, #232 cache path, #235 plan path, and bpmn-plugin's 4.4.0 cache in E064) -- verify content, never the identifier; `bws secret list` prints plaintext; any injection linter must **replay the pre-pass, not grep**; and a Definition-of-Done row must be **derived from the gate it mirrors**. | — | E043 |
 
 ### Completed
@@ -1596,3 +1597,34 @@ The banner carries the Rule 4 bidirectional pointer: v13's outcome, its merge SH
 **H-GATE done:** `Document Repo Tests (ubuntu-latest)` added to main's required checks (17 contexts now).
 
 **Status: A29 closed.** Merged as `bd720d0` (PR #267, squash), all 26 checks green; branch deleted. Open follow-ups stay in E071's Short-term list (QA-01, H-SKEW, SEC-04, DA-H2, SR-02, QA-03, PERF-01..03).
+
+---
+
+### Entry 073 — Short-term arch-review items: DA-H2, H-SKEW, QA-01 [fix] [skill]
+
+**Date:** 2026-11-30 · **Environment:** branch `fix/document-repo-short-term` off main `2597ed5` · **Duration:** ~4 h
+
+**Objective:** Close three Short-term items from E071: DA-H2 (`--update` breaks after a squash merge), H-SKEW (no tool version handshake), QA-01 (guard tables untested; 16/29 mutants survived).
+**Hypothesis:** A path → blob-oid manifest makes `--update` independent of the docs-branch SHA, because squash and rebase keep the blobs. A contract version plus key-set contract test stops skill/tool drift. Table-parametrized tests kill all table mutants. **Rollback Plan:** branch only, nothing pushed.
+
+**Design choices (before code):** manifest stored beside the model (`explorer/data/`, not `state.json`: 64 KiB cap), closed schema, fail closed per file when a blob is missing; v1 runs keep the `source_commit` path. Tool resolved from the served skill dir, never `find ~`; skew preflight copies task-sync. Mutation check by a small stdlib script, no new dependency.
+
+**Round 1 (implementer):** `b9d9e1c` DA-H2 (manifest `explorer/data/manifest.json`, `manifest_hash` in state, `changes`/`remap --manifest`, real squash+gc+fresh-clone test), `44f98dd` H-SKEW (contract 1, `--version --expect-contract`, tool resolved from the loader's skill base dir, key-set contract test parses the references), `e3a3051` QA-01 (tables tested against expected sets from their outside sources; mutants 73/215 survived → 0 that can change a result). 3107 tests, 99.75%.
+
+**Round 1 adversarial review:**
+- **Critical (pre-existing, found now):** `python3 -m document_repo` puts the cwd (usually the target repo) at `sys.path[0]`, ahead of PYTHONPATH and the stdlib. A target with a top-level `document_repo/` or `json.py` replaced the verifier: `--expect-contract 1` exited 0 and `verify` returned forged `ok: true`. Every one of ~28 call sites in the skill text was exposed.
+- Manifest mode dropped every `explorer/*` path, so a target-owned code file under `explorer/` was not reported (v1 reports it as `A`).
+- A forged manifest oid plus a recomputed `manifest_hash` hid a change even while `source_commit` was reachable: no cross-check.
+- Held: malformed/duplicate-key manifests, mode/type changes, missing blobs, QA-01 equivalence claims.
+
+**Round 2:** fix agent dispatched: isolated launcher `python3 -I run.py` at every call site, Setup parses `contract == 1`, `is_exempt` filter in manifest mode, manifest must equal `ls-tree source_commit` when reachable.
+
+**Round 2 (fix agent):** `dc62e1a` isolated launcher `run.py` at every call site, `typescript-check` subcommand, Setup parses the version JSON, contract bumped 1 → 2 (an old skill text must stop against the new tool); `cd92277` manifest keeps target files under `explorer/`, and must equal `ls-tree source_commit` while reachable; `5adc00e` `remap --manifest` takes only the vouched manifest, parsed once.
+
+**Round 2 adversarial review:** `-I` keeps site-packages, so a `.pth` in an active target venv ran before `run.py` and forged `verify` (full false pass). And a `source_commit` naming an existing blob read as "commit gone", so a forged manifest was trusted. The version gate accepted `2.0`, duplicate keys and a wrong tool name. The cwd fix, `explorer/` parity and shallow/partial clones held.
+
+**Round 3 (me):** every call is `python3 -I -S`; `run.py` refuses an interpreter whose executable/prefix is inside the cwd's git work tree; a non-commit `source_commit` is refused; the gate checks types, duplicates and the tool name. Reviewer PoCs p2 (venv) and p4(b) (blob anchor) now fail closed.
+
+**Result: DA-H2, H-SKEW, QA-01 closed.** 7 commits `b9d9e1c..HEAD`; 3136 tests (was 2375), coverage 99.75%, mypy/ruff clean. Version 11.12.0.
+
+**Accepted residuals:** after the docs commit is gone (or repointed to another real commit), a hand-edited `manifest.json` with a recomputed `manifest_hash` can narrow `--update`'s scope (stale docs, never an unverified code commit: per-commit `verify` is separate); `explorer/data` diffs need review. pyenv/asdf shims that pick an interpreter outside the repo are the owner's own install. Repo-wide `python -m` exposure logged as A30.
