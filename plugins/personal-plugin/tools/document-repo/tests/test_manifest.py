@@ -643,14 +643,41 @@ def test_cli_remap_refuses_a_bad_manifest(make_repo, git, tmp_path, capsys) -> N
     model = tmp_path / "base.json"
     model.write_bytes((repo / "explorer/data/model.json").read_bytes())
     argv = ["remap", "--model", str(model), "--repo", str(repo), "--manifest"]
+    # Not the file state.json vouches for: another name, or no state.json beside it.
     bad = tmp_path / "bad.json"
     bad.write_text("{}")
     assert main([*argv, str(bad)]) == 2
-    assert "is invalid" in capsys.readouterr().err
-    other = record_manifest(repo, "HEAD")  # the explorer commit, not the model's
-    (tmp_path / "other.json").write_bytes(manifest_bytes(other))
-    assert main([*argv, str(tmp_path / "other.json")]) == 2
+    assert "the manifest.json beside the state.json" in capsys.readouterr().err
+    loose = tmp_path / "loose" / MANIFEST_FILE
+    loose.parent.mkdir()
+    loose.write_bytes((repo / "explorer/data" / MANIFEST_FILE).read_bytes())
+    assert main([*argv, str(loose)]) == 2
+    assert "state.json" in capsys.readouterr().err
+    # A state.json without manifest_hash vouches for no manifest.
+    (loose.parent / "state.json").write_text(json.dumps({"source_commit": _head(git, repo)}))
+    assert main([*argv, str(loose)]) == 2
+    assert "vouches for no manifest" in capsys.readouterr().err
+    # Edited after the build: the hash in state.json no longer matches.
+    real = repo / "explorer" / "data" / MANIFEST_FILE
+    real.write_text(real.read_text().replace('"100644"', '"100755"'))
+    assert main([*argv, str(real)]) == 2
+    assert "does not match the manifest_hash" in capsys.readouterr().err
+    git(repo, "checkout", "--", "explorer")
+    # Vouched for, but built with another model.
+    other = _model("e" * 40)
+    model.write_text(json.dumps(other))
+    assert main([*argv, str(real)]) == 2
     assert "give the manifest built with this model" in capsys.readouterr().err
+
+
+def test_cli_remap_reads_the_vouched_manifest(make_repo, git, tmp_path, capsys) -> None:
+    repo = _built(make_repo, git, tmp_path, capsys)
+    model = tmp_path / "base.json"
+    model.write_bytes((repo / "explorer/data/model.json").read_bytes())
+    real = repo / "explorer" / "data" / MANIFEST_FILE
+    argv = ["remap", "--model", str(model), "--repo", str(repo), "--manifest", str(real)]
+    assert main(argv) == 0, capsys.readouterr().err
+    assert json.loads(capsys.readouterr().out) == {"warnings": []}
 
 
 def test_remap_model_rejects_an_invalid_manifest(make_repo, git) -> None:
@@ -870,3 +897,38 @@ def test_after_the_squash_the_manifest_alone_is_the_base(squashed, git, capsys) 
     clone, docs_sha, _ = squashed
     assert not _present(clone, git, docs_sha)
     assert _changes(clone, capsys)["anchor"] == "manifest"
+
+
+@pytest.mark.parametrize("crlf", [False, True])
+def test_load_manifest_reads_and_parses_once(tmp_path, monkeypatch, crlf: bool) -> None:
+    data, state = _data_dir(tmp_path, _valid())
+    path = data / MANIFEST_FILE
+    if crlf:  # the canonical-hash fallback: still one read and one parse
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    reads: list[Path] = []
+    parses: list[str] = []
+    real_read, real_parse = Path.read_bytes, manifest_mod.parse_manifest
+
+    def counting_read(self: Path) -> bytes:
+        reads.append(self)
+        return real_read(self)
+
+    def counting_parse(raw: bytes, where: str) -> dict[str, Any]:
+        parses.append(where)
+        return real_parse(raw, where)
+
+    monkeypatch.setattr(Path, "read_bytes", counting_read)
+    monkeypatch.setattr(manifest_mod, "parse_manifest", counting_parse)
+    assert load_manifest(data, state) == _valid()
+    assert reads == [path] and len(parses) == 1
+
+
+def test_load_manifest_refuses_an_unparseable_file_that_does_not_match(tmp_path) -> None:
+    data, state = _data_dir(tmp_path, _valid())
+    (data / MANIFEST_FILE).write_bytes(b"{not json")
+    with pytest.raises(ValueError, match="missing or does not match"):
+        load_manifest(data, state)
+    (data / MANIFEST_FILE).unlink()
+    (data / MANIFEST_FILE).symlink_to(tmp_path)
+    with pytest.raises(ValueError, match="missing or does not match"):
+        load_manifest(data, state)

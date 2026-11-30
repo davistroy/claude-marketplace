@@ -215,8 +215,8 @@ def parse_manifest(data: bytes, where: str) -> dict[str, Any]:
     return dict(manifest)
 
 
-def read_manifest_file(path: Path) -> dict[str, Any]:
-    """Read and validate a manifest file: a regular file (no symlink) under the size cap."""
+def _read_capped(path: Path) -> bytes:
+    """The bytes of ``path``: a regular file (no symlink) under the size cap, or ``ValueError``."""
     try:
         st = path.lstat()
     except OSError as exc:
@@ -226,10 +226,18 @@ def read_manifest_file(path: Path) -> dict[str, Any]:
     if st.st_size > MANIFEST_SIZE_CAP:
         raise ValueError(f"{path} is over {MANIFEST_SIZE_CAP} bytes, so it is not a manifest")
     try:
-        data = path.read_bytes()
+        return path.read_bytes()
     except OSError as exc:
         raise ValueError(f"{path}: {exc}") from None
-    return parse_manifest(data, str(path))
+
+
+def read_manifest_file(path: Path) -> dict[str, Any]:
+    """Read and validate a manifest file: a regular file (no symlink) under the size cap."""
+    return parse_manifest(_read_capped(path), str(path))
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def manifest_matches(path: Path, digest: str) -> bool:
@@ -237,38 +245,50 @@ def manifest_matches(path: Path, digest: str) -> bool:
 
     The second form keeps a CRLF checkout or a hook that re-indents JSON ours, as for
     ``model.json``. Never raises; a file that is missing, a symlink, too big or unparseable does
-    not match.
+    not match. The file is read once, and parsed only when the raw bytes do not match.
     """
     try:
-        st = path.lstat()
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MANIFEST_SIZE_CAP:
-            return False
-        data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() == digest:
+        data = _read_capped(path)
+        if _sha256(data) == digest:
             return True
         canonical = manifest_bytes(json.loads(data.decode("utf-8")))
-    except (OSError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         return False
-    return hashlib.sha256(canonical).hexdigest() == digest
+    return _sha256(canonical) == digest
 
 
 def load_manifest(data_dir: Path, state: dict[str, Any]) -> dict[str, Any] | None:
     """The manifest ``state`` vouches for, or None for a state written before manifests.
 
     ``ValueError`` (fail closed) when ``state`` names a manifest that is missing, does not match
-    its ``manifest_hash``, is invalid, or describes another commit than ``state`` does.
+    its ``manifest_hash``, is invalid, or describes another commit than ``state`` does. The file
+    is read once and parsed once (a manifest can run to megabytes): the raw bytes are hashed,
+    then the strict parse serves both the canonical-hash fallback and the result.
     """
     digest = state.get("manifest_hash")
     if digest is None:
         return None
     path = data_dir / MANIFEST_FILE
-    if not isinstance(digest, str) or not manifest_matches(path, digest):
-        raise ValueError(
-            f"{path} is missing or does not match the manifest_hash in state.json (a merge that "
-            "took the two files from different sides?): restore explorer/data from one side, or "
-            "run a full rebuild"
-        )
-    manifest = read_manifest_file(path)
+    mismatch = ValueError(
+        f"{path} is missing or does not match the manifest_hash in state.json (a merge that "
+        "took the two files from different sides?): restore explorer/data from one side, or "
+        "run a full rebuild"
+    )
+    if not isinstance(digest, str):
+        raise mismatch
+    try:
+        data = _read_capped(path)
+    except ValueError:
+        raise mismatch from None
+    if _sha256(data) == digest:
+        manifest = parse_manifest(data, str(path))
+    else:
+        try:
+            manifest = parse_manifest(data, str(path))
+        except ValueError:
+            raise mismatch from None
+        if _sha256(manifest_bytes(manifest)) != digest:
+            raise mismatch
     since = state.get("source_commit")
     if not isinstance(since, str) or manifest["source_commit"] != since.lower():
         raise ValueError(

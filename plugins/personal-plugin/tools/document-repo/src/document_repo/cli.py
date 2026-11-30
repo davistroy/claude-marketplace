@@ -209,8 +209,28 @@ def _register_build(sub: Any) -> None:
     p.set_defaults(func=_cmd_build)
 
 
+def _vouched_manifest(path: Path) -> dict[str, Any]:
+    """The manifest at ``path``, only as the ``state.json`` beside it vouches for it.
+
+    The same rule as ``changes`` (``manifest.load_manifest``): a manifest file on its own proves
+    nothing, since anyone can write one. ``ValueError`` for another file name, a missing or
+    unreadable ``state.json``, a state without ``manifest_hash``, or a manifest it does not match.
+    """
+    from .manifest import MANIFEST_FILE, load_manifest
+
+    if path.name != MANIFEST_FILE:
+        raise ValueError(
+            f"--manifest must be the {MANIFEST_FILE} beside the state.json that vouches for it "
+            f"(explorer/data/{MANIFEST_FILE}), not {path}"
+        )
+    state = _load_input(path.parent / "state.json")
+    manifest = load_manifest(path.parent, state) if isinstance(state, dict) else None
+    if manifest is None:
+        raise ValueError(f"{path.parent / 'state.json'} vouches for no manifest")
+    return manifest
+
+
 def _cmd_remap(args: argparse.Namespace) -> int:
-    from .manifest import read_manifest_file
     from .remap import RemapError, remap_model, write_model
 
     try:
@@ -219,8 +239,8 @@ def _cmd_remap(args: argparse.Namespace) -> int:
         sys.stderr.write(f"remap: {args.model}: {exc}\n")
         return 2
     try:
-        manifest = read_manifest_file(args.manifest) if args.manifest else None
-    except ValueError as exc:
+        manifest = _vouched_manifest(args.manifest) if args.manifest else None
+    except (ValueError, OSError) as exc:
         sys.stderr.write(f"remap: {exc}\n")
         return 2
     try:
@@ -241,8 +261,9 @@ def _register_remap(sub: Any) -> None:
     p.add_argument(
         "--manifest",
         type=Path,
-        help="the manifest.json built with this model: read the old files by blob id, so a "
-        "source_commit a squash merge removed still maps",
+        help="explorer/data/manifest.json built with this model, vouched for by the state.json "
+        "beside it: read the old files by blob id, so a source_commit a squash merge removed "
+        "still maps",
     )
     p.set_defaults(func=_cmd_remap)
 
