@@ -138,11 +138,11 @@ Planning pipeline: `/ultra-plan` → `/create-plan` / `/plan-improvements` → `
 
 ## Current Baseline
 
-*Verified 2026-07-31 against `origin/main` @ `0f81cd5` -- plan v14 merged (PR #247, 25/25 items, 24/24 checks green).*
+*Verified 2026-07-31 against `origin/main` @ `0f81cd5` -- plan v14 merged (PR #247, 25/25 items, 24/24 checks green). Versions row re-verified 2026-11-30 at `origin/main` `2b173f7`; required checks now 17 contexts incl. `Document Repo Tests (ubuntu-latest)`; document-repo 3136 tests / 99.75%.*
 
 | Item | State |
 |---|---|
-| Versions | marketplace **3.3.0** - personal-plugin **11.11.1** (11.11.0 = E070 document-repo, merged 7a13689; 11.11.1 = A28 dependency CVEs) - bpmn-plugin **4.4.0** - slide-gen **1.5.0**. 11.9.0 -> 11.10.0 and 1.4.0 -> 1.5.0 both from plan v14; bpmn-plugin deliberately NOT bumped (0 files changed, D45). **Caveat unchanged:** bpmn-plugin's installed 4.4.0 differs in CONTENT from the repo's 4.4.0 -- CHANGELOG.md is bump-exempt, and exempt-from-bump also means never-reaches-an-installed-user (A25). |
+| Versions | marketplace **3.3.0** - personal-plugin **11.12.0** (11.11.0 = E070 document-repo, merged 7a13689; 11.11.1 = A28 dependency CVEs; 11.11.2 = A29, bd720d0; 11.12.0 = E073 DA-H2/H-SKEW/QA-01, d16d784; installed locally 2026-11-30) - bpmn-plugin **4.4.0** - slide-gen **1.5.0**. 11.9.0 -> 11.10.0 and 1.4.0 -> 1.5.0 both from plan v14; bpmn-plugin deliberately NOT bumped (0 files changed, D45). **Caveat unchanged:** bpmn-plugin's installed 4.4.0 differs in CONTENT from the repo's 4.4.0 -- CHANGELOG.md is bump-exempt, and exempt-from-bump also means never-reaches-an-installed-user (A25). |
 | Surfaces | 23 commands · 40 skills (personal 29 / slide-gen 9 / bpmn 2) · 3 implementer agents in `.claude/agents/` · 10 agents in `plugins/personal-plugin/agents/` (9 arch-review domain + `sre-operator`, fleet ops) |
 | Bundled tools | visual-explainer **913 tests / 93.38%** - bpmn2drawio 642 / 92.79% - feedback-docx 69 / 96.95% - task-sync 480 / 96.30% - **research-sse 87 / 99.06% (NEW, E068)**. All bare-`mypy` clean (D33) and ruff clean. `research-sse` is stdlib-only by design -- it parses a stream curl already fetched -- which is what makes its whole suite runnable offline with no key. Its CI job is **NON-required** for now (#245). |
 | Evals | **48** `.eval.md` specs; structural + coverage linter in CI (`check_eval_mapping.py`, ADR-0009/D32); LLM-judge runner deliberately deferred. **`description-triggers` run under Opus 5 on 2026-07-30: 13/14 pass** (S4 fails to cross-plugin preemption, #227). The eval defines no harness — see #228 |
