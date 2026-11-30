@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - `bpmn-to-drawio` now runs the converter through an isolated launcher, `python -I -S <plugin>/tools/bpmn2drawio/run.py` (A30, ADR-0013). `PYTHONPATH=... python -m bpmn2drawio` put the current directory ahead of the standard library, so a `json.py` or `bpmn2drawio/` there ran instead of the tool. The launcher refuses to start without `-I -S`, refuses an interpreter inside the current git work tree (a repo's `.venv`), and only then loads site-packages for lxml, networkx and PyYAML. bpmn-plugin carries its own copy of the shared launcher text (ADR-0004).
-- The skill finds the tool from its own directory, and the dependency checks run as `python -I -c "import ..."`.
+- The skill finds the tool from its own directory.
+- The launcher's interpreter check no longer runs `git` and compares by file identity, so git failures, a fake `git` on `PATH` or a differently cased path cannot let an in-repo venv's `.pth` run; it refuses an interpreter under the current directory too. The dependency check is `python -I -S "$TOOL" --check-deps` (lxml, networkx, yaml required; pygraphviz optional), which checks the interpreter before loading site-packages; `python -I -c "import lxml"` did not.
 
 ### Note
 - `-I` hides the user site: packages installed with `pip install --user` are not seen. Install them into the interpreter's own site-packages.

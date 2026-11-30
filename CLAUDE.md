@@ -236,7 +236,7 @@ TOOL="$(cd "$SKILL_DIR/../.." && pwd -P)/tools/my-tool/run.py"
 python3 -I -S "$TOOL" <arguments>   # keep the skill's interpreter name (python or python3)
 ```
 
-**`run.py`** — one canonical text, one copy per tool (bpmn-plugin keeps its own, ADR-0004), byte-identical except the marked constants block `PACKAGE` / `NEEDS_SITE`; `tests/test_tool_launchers.py` holds the copies equal and checks the constants against `src/` and `pyproject.toml`. It exits 2 unless started with both `-I` and `-S`, exits 2 when the interpreter (executable, its directory, its venv, or a prefix) is inside the cwd's git work tree, and only then, if `NEEDS_SITE` is true, runs `site.main()` so site-packages and their `.pth` files load only from an interpreter proven to be outside the repo. Then it puts its own `src` first and runs the package as `__main__`.
+**`run.py`** — one canonical text, one copy per tool (bpmn-plugin keeps its own, ADR-0004), byte-identical except the marked constants block `PACKAGE` / `NEEDS_SITE` / `REQUIRES` / `OPTIONAL`; `tests/test_tool_launchers.py` holds the copies equal and checks the constants against `src/` and `pyproject.toml`. It exits 2 unless started with both `-I` and `-S`, and exits 2 when the interpreter (executable as given and resolved, its directory, its venv, or a prefix) lies under the cwd or the nearest ancestor holding `.git` — decided in pure Python by `os.path.samestat`, no `git` process, so `PATH`, `GIT_DIR`, `safe.directory` and case-insensitive paths cannot switch it off. Only then, if `NEEDS_SITE` is true, it runs `site.main()` so site-packages and their `.pth` files load only from an interpreter proven to be outside the repo. Then it puts its own `src` first and runs the package as `__main__`. If the cwd cannot be resolved, `NEEDS_SITE` tools refuse. Trade-off: an interpreter under the cwd is refused even outside git (a pyenv Python under `~` when run from `~`).
 
 **`NEEDS_SITE`** — `True` exactly when the tool's `pyproject.toml` has runtime `dependencies` (visual-explainer, feedback-docx-generator, bpmn2drawio); `False` for stdlib-only tools (task-sync, research-sse, document-repo), which never load site-packages.
 
@@ -256,13 +256,13 @@ tools/[tool-name]/
   tests/test_launcher.py   # planted json.py / package, flags, in-repo venv refusal
 ```
 
-**Dependency check pattern** (packages live in site-packages, so `-I` without `-S`):
+**Dependency check pattern** — through the launcher, never `python -I -c "import x"` (that loads site-packages, and an activated in-repo venv's `.pth`, before anything is checked):
 ```bash
-python -I -c "import package_name" 2>/dev/null || echo "package_name: MISSING"
-# Prompt user before installing
+python -I -S "$TOOL" --check-deps   # {"required": {mod: bool}, "optional": {mod: bool}}
+# exit 0 all required import, 3 one is missing, 2 interpreter refused; prompt before installing
 ```
 
-**Every other local Python a skill, agent, reference or command runs carries `-I`** (add `-S` when it needs only the stdlib), and `PYTHONPATH=` is forbidden; `scripts/check_python_invocations.py` enforces both in CI (`Validate Plugins (official CLI)`) and the pre-commit hook. Commands that run remotely (`ssh`, `docker exec/run`) are out of scope.
+**Every other local Python a skill, agent, reference or command runs carries `-I`** (add `-S` when it needs only the stdlib), and `PYTHONPATH=` is forbidden; `scripts/check_python_invocations.py` enforces both in CI (`Validate Plugins (official CLI)`) and the pre-commit hook. Commands that run remotely (`ssh`, `docker exec/run`) are out of scope. So are code paths that deliberately run the user's own interpreter with third-party packages (slide-gen `build-cfa-deck`'s python-pptx injection and build script, `explain-project`'s external `doc_builder`): they carry `-I` but no launcher, so an activated hostile venv's `.pth` still runs there (ADR-0013 point 7).
 
 ## Adding New Plugins
 
