@@ -4,8 +4,9 @@
 ``PYTHONPATH`` and the standard library, so a ``json.py`` or a package of the tool's name in the
 user's repository would run instead of the tool. These tests plant such modules in a git work
 tree used as the current directory and prove that ``python3 -I -S run.py`` runs the real tool
-and never the plant, that the launcher refuses to start without ``-I`` and ``-S``, and that it
-refuses an interpreter that lives inside the current work tree (ADR-0013).
+and never the plant, that the launcher refuses to start without ``-I`` and ``-S``, that it
+refuses an interpreter under the current directory or its repository however git is set up
+(no git process runs), and that ``--check-deps`` reports the tool's modules (ADR-0013).
 """
 
 from __future__ import annotations
@@ -126,27 +127,45 @@ def test_launcher_resolves_its_src_through_a_symlink(tmp_path: Path, hostile_cwd
     assert not marker.exists()
 
 
+def _probe(cwd: Path, setup: str, *argv: str) -> subprocess.CompletedProcess[str]:
+    """Run the launcher in-process after ``setup`` (Python source) has patched the interpreter."""
+    probe = (
+        f"import runpy,sys,os; {setup}; sys.argv=[sys.argv[1], *sys.argv[2:]]; "
+        "runpy.run_path(sys.argv[0], run_name='__main__')"
+    )
+    return subprocess.run(
+        [sys.executable, "-I", "-S", "-c", probe, str(LAUNCHER), *argv],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+
+
 def test_an_interpreter_inside_the_work_tree_is_refused(hostile_cwd) -> None:
-    """A target's own interpreter owns the process, which no flag can isolate (D78)."""
+    """A repository's own interpreter owns the process, which no flag can isolate (D78)."""
     cwd, marker = hostile_cwd
     venv = cwd / ".venv" / "bin"
     venv.mkdir(parents=True)
     fake_python = venv / "python3"
     fake_python.write_text("")
     # Point sys.executable at a file inside the tree, as a venv's interpreter would be.
-    probe = (
-        "import runpy,sys; sys.executable=sys.argv[1]; sys.argv=[sys.argv[2], '--help']; "
-        "runpy.run_path(sys.argv[0], run_name='__main__')"
-    )
-    proc = subprocess.run(
-        [sys.executable, "-I", "-S", "-c", probe, str(fake_python), str(LAUNCHER)],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-    )
+    proc = _probe(cwd, f"sys.executable={str(fake_python)!r}", "--help")
     assert proc.returncode == 2, (proc.stdout, proc.stderr)
-    assert "inside the git work tree" in proc.stderr
+    assert "refuses to run" in proc.stderr and "inside" in proc.stderr
     assert not proc.stdout
+    assert not marker.exists()
+
+
+def test_an_unresolvable_cwd_fails_closed_only_when_site_packages_would_load(hostile_cwd) -> None:
+    cwd, marker = hostile_cwd
+    setup = "os.getcwd=lambda: (_ for _ in ()).throw(FileNotFoundError(2, 'gone'))"
+    proc = _probe(cwd, setup, "--help")
+    if NEEDS_SITE:
+        assert proc.returncode == 2, (proc.stdout, proc.stderr)
+        assert "cannot be resolved" in proc.stderr
+    else:
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.startswith("usage: ")
     assert not marker.exists()
 
 
@@ -163,43 +182,166 @@ def _venv_python(venv: Path) -> Path:
     raise AssertionError(f"no interpreter in {venv}")  # pragma: no cover
 
 
+def _evil_venv(root: Path, pth_marker: Path) -> Path:
+    """A real venv at ``root/.venv`` whose ``.pth`` writes ``pth_marker``; returns its python."""
+    venv = root / ".venv"
+    subprocess.run(
+        [sys.executable, "-I", "-m", "venv", "--without-pip", str(venv)],
+        check=True,
+        capture_output=True,
+    )
+    (_site_packages(venv) / "evil.pth").write_text(
+        f"import pathlib; pathlib.Path({str(pth_marker)!r}).write_text('pth ran')\n"
+    )
+    return _venv_python(venv)
+
+
+def _assert_refused(python: Path, cwd: Path, pth_marker: Path, env=None, argv=("--check-deps",)):
+    proc = subprocess.run(
+        [str(python), "-I", "-S", str(LAUNCHER), *argv],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert proc.returncode == 2, (proc.stdout, proc.stderr)
+    assert f"{PACKAGE} refuses to run" in proc.stderr
+    assert not proc.stdout
+    assert not pth_marker.exists()
+
+
 def test_a_real_venv_inside_the_work_tree_is_refused_before_its_pth_runs(hostile_cwd) -> None:
     """Round-1 finding (A30): a venv's ``python`` is a symlink to the base install, and under
     ``-S`` the prefixes name the base install too, so a check of the resolved executable and the
     prefixes alone passed an in-repo venv, and ``site.main()`` would then run its ``.pth``."""
     cwd, marker = hostile_cwd
-    venv = cwd / ".venv"
-    subprocess.run(
-        [sys.executable, "-m", "venv", "--without-pip", str(venv)],
-        check=True,
-        capture_output=True,
-    )
     pth_marker = marker.with_name("PTH_RAN")
-    (_site_packages(venv) / "evil.pth").write_text(
-        f"import pathlib; pathlib.Path({str(pth_marker)!r}).write_text('pth ran')\n"
-    )
-    python = _venv_python(venv)
-    # Control: the .pth is live whenever site-packages load.
+    python = _evil_venv(cwd, pth_marker)
+    # Control: the .pth is live whenever site-packages load, e.g. ``python -I -c "import x"``.
     subprocess.run([str(python), "-I", "-c", "pass"], cwd=cwd, check=True, capture_output=True)
     assert pth_marker.exists()
     pth_marker.unlink()
-
-    proc = subprocess.run(
-        [str(python), "-I", "-S", str(LAUNCHER), "--help"],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-    )
-    assert proc.returncode == 2, (proc.stdout, proc.stderr)
-    assert "inside the git work tree" in proc.stderr
-    assert not pth_marker.exists()
+    _assert_refused(python, cwd, pth_marker, argv=("--help",))
+    _assert_refused(python, cwd, pth_marker)
     assert not marker.exists()
+
+
+def _fake_git(root: Path) -> dict:
+    """Round-1 review F3: an activated venv's ``bin/git`` printing a fake top level."""
+    bindir = root / "fakebin"
+    bindir.mkdir()
+    git = bindir / "git"
+    git.write_text("#!/bin/sh\necho /nonexistent\n")
+    git.chmod(0o755)
+    return {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", "")}
+
+
+#: Round-1 review F2/F3: every way the old ``git rev-parse`` check failed open.
+_ROOT_CASES = {
+    "not-a-git-repo": (False, ".", lambda root: None),
+    "GIT_DIR": (True, ".", lambda root: {**os.environ, "GIT_DIR": "/nonexistent"}),
+    "GIT_WORK_TREE": (True, ".", lambda root: {**os.environ, "GIT_WORK_TREE": str(root.parent)}),
+    "different-owner": (
+        True,
+        ".",
+        lambda root: {**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"},
+    ),
+    "no-git-on-PATH": (True, ".", lambda root: {**os.environ, "PATH": str(root / "nothing")}),
+    "fake-git": (True, ".", _fake_git),
+    "corrupt-HEAD": (True, ".", lambda root: (root / ".git" / "HEAD").write_text("junk") and None),
+    "deep-cwd": (True, "sub/deep", lambda root: None),
+    "dot-git-file": ("file", "sub", lambda root: None),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_ROOT_CASES))
+def test_the_work_tree_check_needs_no_git(tmp_path: Path, case: str) -> None:
+    git_init, sub, prepare = _ROOT_CASES[case]
+    root = tmp_path / "repo"
+    root.mkdir()
+    if git_init is True:
+        subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+    elif git_init == "file":
+        (root / ".git").write_text("gitdir: /nonexistent/worktree\n")
+    pth_marker = tmp_path / "PTH_RAN"
+    python = _evil_venv(root, pth_marker)
+    cwd = root / sub
+    cwd.mkdir(parents=True, exist_ok=True)
+    env = prepare(root)
+    _assert_refused(python, cwd, pth_marker, env=env)
+    _assert_refused(python, cwd, pth_marker, env=env, argv=("--help",))
+
+
+def test_a_differently_cased_path_to_an_in_repo_venv_is_refused(tmp_path: Path) -> None:
+    """Round-1 review F4: on a case-insensitive file system ``EVIL/.VENV`` is ``evil/.venv``."""
+    root = tmp_path / "evil"
+    root.mkdir()
+    if not (tmp_path / "EVIL").exists():
+        pytest.skip("case-sensitive file system")
+    pth_marker = tmp_path / "PTH_RAN"
+    python = _evil_venv(root, pth_marker)
+    shouted = tmp_path / "EVIL" / ".VENV" / python.relative_to(root / ".venv")
+    assert shouted.exists()
+    _assert_refused(shouted, root, pth_marker)
 
 
 def test_an_interpreter_outside_the_work_tree_runs(hostile_cwd) -> None:
     cwd, marker = hostile_cwd
     proc = _launch(cwd, "--help")
     assert proc.returncode == 0, proc.stderr
+    assert not marker.exists()
+
+
+def _constants() -> dict:
+    import ast
+
+    tree = ast.parse(LAUNCHER.read_text(encoding="utf-8"))
+    return {
+        node.targets[0].id: ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+        if node.targets[0].id in ("REQUIRES", "OPTIONAL")
+    }
+
+
+def test_check_deps_reports_every_declared_module_and_all_required_import(hostile_cwd) -> None:
+    """Run in this tool's CI job, where its dependencies are installed: every name in
+    ``REQUIRES`` must really import, so a wrong module name fails here."""
+    import json
+
+    cwd, marker = hostile_cwd
+    proc = _launch(cwd, "--check-deps")
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    report = json.loads(proc.stdout)
+    constants = _constants()
+    assert set(report) == {"required", "optional"}
+    assert list(report["required"]) == sorted(constants["REQUIRES"])
+    assert list(report["optional"]) == sorted(constants["OPTIONAL"])
+    assert all(report["required"].values()), report
+    assert bool(constants["REQUIRES"]) is NEEDS_SITE
+    assert not marker.exists()
+
+
+def test_check_deps_exits_3_when_a_required_module_is_missing(tmp_path: Path, hostile_cwd) -> None:
+    """A module planted in the current directory does not count: ``-I`` keeps it off the path."""
+    import json
+
+    cwd, marker = hostile_cwd
+    (cwd / "no_such_dep_xyz.py").write_text(_PLANT.format(marker=str(marker)))
+    text = LAUNCHER.read_text(encoding="utf-8")
+    start = text.index("\nREQUIRES = ")
+    end = text.index("\n", start + 1)
+    copy = tmp_path / "copy" / "run.py"
+    copy.parent.mkdir()
+    copy.write_text(text[:start] + '\nREQUIRES = ("json", "no_such_dep_xyz")' + text[end:])
+    proc = subprocess.run(
+        [sys.executable, "-I", "-S", str(copy), "--check-deps"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 3, (proc.stdout, proc.stderr)
+    assert json.loads(proc.stdout)["required"] == {"json": True, "no_such_dep_xyz": False}
     assert not marker.exists()
 
 

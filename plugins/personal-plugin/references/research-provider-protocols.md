@@ -35,7 +35,11 @@ EXIT_CODES=$(python3 -I -S "$TOOL" --exit-codes) \
 printf '%s' "$EXIT_CODES" | python3 -I -S -c 'import json, sys
 want = {"EXIT_OK": 0, "EXIT_REFUSAL": 4, "EXIT_INCOMPLETE": 5,
         "EXIT_STREAM_ERROR": 6, "EXIT_NO_STREAM": 7, "EXIT_EMPTY_OUTPUT": 8}
-got = json.load(sys.stdin)
+def pairs(items):
+    if len({k for k, _ in items}) != len(items):
+        raise SystemExit("research-sse exit contract has a duplicate key")
+    return dict(items)
+got = json.load(sys.stdin, object_pairs_hook=pairs)
 drift = {k: (v, got.get(k)) for k, v in want.items() if type(got.get(k)) is not int or got.get(k) != v}
 raise SystemExit("research-sse exit contract drifted (want, got): %r" % drift if drift else 0)' \
   || { echo "Anthropic request aborted: research-sse preflight failed"; exit 1; }

@@ -77,8 +77,10 @@ def test_preflight_passes_against_the_real_tool(tmp_path: Path) -> None:
         [0, 4, 5, 6, 7, 8],
         "",
         "not json",
+        # Round-1 review: a duplicate key was accepted, the last value winning.
+        '{"EXIT_REFUSAL": 9, ' + json.dumps(exit_codes())[1:],
     ],
-    ids=["drift", "string", "float", "bool", "missing", "list", "empty", "garbage"],
+    ids=["drift", "string", "float", "bool", "missing", "list", "empty", "garbage", "duplicate"],
 )
 def test_preflight_fails_closed_on_forged_output(tmp_path: Path, forged) -> None:
     _, preflight = _preflight()

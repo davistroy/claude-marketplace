@@ -254,7 +254,7 @@ def test_an_interpreter_inside_the_work_tree_is_refused(tmp_path: Path) -> None:
         text=True,
     )
     assert proc.returncode == 2, (proc.stdout, proc.stderr)
-    assert "inside the git work tree" in proc.stderr
+    assert "refuses to run" in proc.stderr and "is inside" in proc.stderr
     assert not proc.stdout
     outside = subprocess.run(
         [sys.executable, "-I", "-S", str(LAUNCHER), "--version"],
