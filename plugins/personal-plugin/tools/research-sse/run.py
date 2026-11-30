@@ -17,12 +17,16 @@ code. So the launcher must be started with ``-S`` as well, and it works in this 
 
 1. Python 3.10 or newer, else exit 2.
 2. Refuse (exit 2) unless both ``-I`` and ``-S`` are in effect.
-3. Refuse (exit 2) an interpreter that lives under the current directory or under the nearest
-   ancestor of it that holds a ``.git`` entry (the repository root). The candidates are the
-   executable as given and resolved, its directory, the virtual environment ``site`` would read
-   (a ``pyvenv.cfg`` beside the executable or one level up, and ``__PYVENV_LAUNCHER__`` on macOS)
-   and the four ``sys`` prefixes. "Under" is decided by file identity (``os.path.samestat`` over
-   each candidate's ancestors), so symlinks and a case-insensitive file system cannot dodge it.
+3. Refuse (exit 2) an interpreter that belongs to the directory tree being worked on. Inside a
+   repository (the nearest ancestor of the current directory with a ``.git`` entry) every
+   candidate counts: the executable as given and resolved, its directory, the virtual
+   environment ``site`` would read (a ``pyvenv.cfg`` beside the executable or one level up, and
+   ``__PYVENV_LAUNCHER__`` on macOS) and the four ``sys`` prefixes. Outside any repository only
+   a virtual environment under the current directory counts (an unpacked archive that ships one:
+   the ``pyvenv.cfg`` folder, or a prefix that differs from the base prefix), so a base install
+   under the home folder still runs when the current directory is ``~`` or ``/``. "Under" is
+   decided by file identity (``os.path.samestat`` over each candidate's ancestors), so symlinks
+   and a case-insensitive file system cannot dodge it.
    No ``git`` process runs, so ``PATH``, ``GIT_DIR``, ``safe.directory`` or a broken ``.git``
    cannot switch the check off. When the current directory cannot be resolved, a tool that
    needs site-packages refuses (exit 2); a standard-library tool goes on, since it never loads
@@ -77,16 +81,14 @@ def _ancestors(path: str) -> "list[str]":
         out.append(parent)
 
 
-def _roots() -> "list[tuple[str, os.stat_result]]":
-    """The current directory and its repository root, as (path, stat). Raises OSError."""
+def _root() -> "tuple[str, os.stat_result, bool]":
+    """(path, stat, is_repository): the nearest ancestor of the current directory holding a
+    ``.git`` entry, else the current directory itself. Raises OSError."""
     cwd = os.path.realpath(os.getcwd())
-    roots = [(cwd, os.stat(cwd))]
     for directory in _ancestors(cwd):
         if os.path.lexists(os.path.join(directory, ".git")):
-            if directory != cwd:
-                roots.append((directory, os.stat(directory)))
-            break
-    return roots
+            return directory, os.stat(directory), True
+    return cwd, os.stat(cwd), False
 
 
 def _interpreter_paths() -> "list[tuple[str, str]]":
@@ -111,6 +113,20 @@ def _interpreter_paths() -> "list[tuple[str, str]]":
     return [(label, value) for label, value in found if value]
 
 
+def _venv_roots() -> "list[tuple[str, str]]":
+    """Only the virtual environments among ``_interpreter_paths()``: the ``pyvenv.cfg`` folders
+    ``site`` would read, and a prefix that differs from the base prefix."""
+    roots = [
+        (label, value) for label, value in _interpreter_paths() if label == "virtual environment"
+    ]
+    base = getattr(sys, "base_prefix", "")
+    for label in ("prefix", "exec_prefix"):
+        value = getattr(sys, label, "")
+        if value and value != base:
+            roots.append((label, value))
+    return roots
+
+
 def _under(path: str, root: os.stat_result) -> bool:
     for candidate in {*_ancestors(os.path.abspath(path)), *_ancestors(os.path.realpath(path))}:
         try:
@@ -124,7 +140,7 @@ def _under(path: str, root: os.stat_result) -> bool:
 def _interpreter_problem() -> "str | None":
     """Why this interpreter must not run here, or None when it may."""
     try:
-        roots = _roots()
+        root, root_stat, in_repository = _root()
     except OSError as exc:
         if NEEDS_SITE:
             return (
@@ -132,13 +148,14 @@ def _interpreter_problem() -> "str | None":
                 "cannot be checked"
             )
         return None
-    for label, value in _interpreter_paths():
-        for root, root_stat in roots:
-            if _under(value, root_stat):
-                return (
-                    f"the Python {label} {value} is inside {root} "
-                    "(the current directory or its repository)"
-                )
+    # In a repository, nothing the interpreter loads may come from it. Outside one (an unpacked
+    # archive), only a virtual environment under the current directory is refused, so a base
+    # install under the home folder still runs from ``~``.
+    candidates = _interpreter_paths() if in_repository else _venv_roots()
+    where = "the repository" if in_repository else "the current directory (no repository)"
+    for label, value in candidates:
+        if _under(value, root_stat):
+            return f"the Python {label} {value} is inside {root}, {where}"
     return None
 
 

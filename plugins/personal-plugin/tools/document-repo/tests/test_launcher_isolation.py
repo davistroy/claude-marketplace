@@ -182,11 +182,11 @@ def _venv_python(venv: Path) -> Path:
     raise AssertionError(f"no interpreter in {venv}")  # pragma: no cover
 
 
-def _evil_venv(root: Path, pth_marker: Path) -> Path:
+def _evil_venv(root: Path, pth_marker: Path, *options: str) -> Path:
     """A real venv at ``root/.venv`` whose ``.pth`` writes ``pth_marker``; returns its python."""
     venv = root / ".venv"
     subprocess.run(
-        [sys.executable, "-I", "-m", "venv", "--without-pip", str(venv)],
+        [sys.executable, "-I", "-m", "venv", "--without-pip", *options, str(venv)],
         check=True,
         capture_output=True,
     )
@@ -270,6 +270,53 @@ def test_the_work_tree_check_needs_no_git(tmp_path: Path, case: str) -> None:
     env = prepare(root)
     _assert_refused(python, cwd, pth_marker, env=env)
     _assert_refused(python, cwd, pth_marker, env=env, argv=("--help",))
+
+
+def test_a_copied_venv_in_a_non_git_cwd_is_refused(tmp_path: Path) -> None:
+    """Round 3: outside git only virtual environments under the cwd count. ``--copies`` makes the
+    venv's executable a real file, so its resolved path stays in the venv; still refused."""
+    root = tmp_path / "unpacked"
+    root.mkdir()
+    pth_marker = tmp_path / "PTH_RAN"
+    python = _evil_venv(root, pth_marker, "--copies")
+    _assert_refused(python, root, pth_marker)
+    _assert_refused(python, root, pth_marker, argv=("--help",))
+
+
+def test_a_base_install_under_a_non_git_cwd_runs(tmp_path: Path) -> None:
+    """Round 3: a Python installed under the home folder (pyenv, uv) runs when the cwd is ``~``.
+    Simulated by pointing ``sys.executable`` at a file under a non-git cwd with no pyvenv.cfg."""
+    home = tmp_path / "home"
+    fake = home / ".pyenv" / "versions" / "3.12.0" / "bin" / "python3"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("")
+    proc = _probe(home, f"sys.executable={str(fake)!r}", "--help")
+    # Not refused. (With the faked executable, site.main() no longer finds this test run's own
+    # venv, so a tool that needs packages may fail to import them; that is not a refusal.)
+    assert proc.returncode != 2 and "refuses to run" not in proc.stderr, proc.stderr
+    if not NEEDS_SITE:
+        assert proc.returncode == 0 and proc.stdout.startswith("usage: "), proc.stderr
+    # The same interpreter inside a repository is refused.
+    subprocess.run(["git", "init", "-q", str(home)], check=True, capture_output=True)
+    proc = _probe(home, f"sys.executable={str(fake)!r}", "--help")
+    assert proc.returncode == 2 and "the repository" in proc.stderr, proc.stderr
+
+
+def test_a_normal_interpreter_runs_from_the_file_system_root() -> None:
+    """Round 3: from ``/`` (no ``.git`` above it) a base install is not refused. A venv would
+    be, since every venv lies under ``/``; so run the base interpreter behind this one."""
+    base = getattr(sys, "_base_executable", "") or sys.executable
+    root = Path(Path.cwd().anchor)
+    if (root / ".git").exists():  # pragma: no cover - a repository at the file-system root
+        pytest.skip("the file-system root is a git work tree")
+    proc = subprocess.run(
+        [base, "-I", "-S", str(LAUNCHER), "--check-deps"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode in (0, 3), (proc.stdout, proc.stderr)
+    assert "refuses to run" not in proc.stderr
 
 
 def test_a_differently_cased_path_to_an_in_repo_venv_is_refused(tmp_path: Path) -> None:
