@@ -1628,3 +1628,5 @@ The banner carries the Rule 4 bidirectional pointer: v13's outcome, its merge SH
 **Result: DA-H2, H-SKEW, QA-01 closed.** 7 commits `b9d9e1c..HEAD`; 3136 tests (was 2375), coverage 99.75%, mypy/ruff clean. Version 11.12.0.
 
 **Accepted residuals:** after the docs commit is gone (or repointed to another real commit), a hand-edited `manifest.json` with a recomputed `manifest_hash` can narrow `--update`'s scope (stale docs, never an unverified code commit: per-commit `verify` is separate); `explorer/data` diffs need review. pyenv/asdf shims that pick an interpreter outside the repo are the owner's own install. Repo-wide `python -m` exposure logged as A30.
+
+**Status: merged.** PR #268 squash-merged as `d16d784`, all 26 checks green; branch deleted. Local install updated 11.10.0 → 11.12.0 (`claude plugin update`); a restart or `/reload-plugins` is needed because the skill now requires contract 2. Open follow-ups: SEC-04, SR-02, QA-03, PERF-01..03, DA-H3 and other Medium items, A30.
