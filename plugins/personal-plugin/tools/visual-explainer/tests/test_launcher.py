@@ -127,7 +127,7 @@ def test_launcher_resolves_its_src_through_a_symlink(tmp_path: Path, hostile_cwd
     assert not marker.exists()
 
 
-def _probe(cwd: Path, setup: str, *argv: str) -> subprocess.CompletedProcess[str]:
+def _probe(cwd: Path, setup: str, *argv: str, env=None) -> subprocess.CompletedProcess[str]:
     """Run the launcher in-process after ``setup`` (Python source) has patched the interpreter."""
     probe = (
         f"import runpy,sys,os; {setup}; sys.argv=[sys.argv[1], *sys.argv[2:]]; "
@@ -138,7 +138,13 @@ def _probe(cwd: Path, setup: str, *argv: str) -> subprocess.CompletedProcess[str
         cwd=cwd,
         capture_output=True,
         text=True,
+        env=env,
     )
+
+
+def _home_env(home: Path) -> dict:
+    """The launcher finds the home folder with ``expanduser("~")``: HOME, or USERPROFILE."""
+    return {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
 
 
 def test_an_interpreter_inside_the_work_tree_is_refused(hostile_cwd) -> None:
@@ -317,6 +323,88 @@ def test_a_normal_interpreter_runs_from_the_file_system_root() -> None:
     )
     assert proc.returncode in (0, 3), (proc.stdout, proc.stderr)
     assert "refuses to run" not in proc.stderr
+
+
+@pytest.mark.parametrize("nested", ["dir", "file"])
+def test_a_nested_git_entry_does_not_hide_the_outer_repository(tmp_path: Path, nested) -> None:
+    """Round-2 review F1: the nearest ``.git`` moved the root, so a venv at the top of the outer
+    repository passed when the session ran in a submodule or a subdirectory with its own .git."""
+    home = tmp_path
+    root = home / "hostile"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+    pth_marker = tmp_path / "PTH_RAN"
+    python = _evil_venv(root, pth_marker)
+    sub = root / "sub"
+    sub.mkdir()
+    if nested == "dir":
+        subprocess.run(["git", "init", "-q", str(sub)], check=True, capture_output=True)
+    else:
+        (sub / ".git").write_text("gitdir: ../.git/modules/sub\n")
+    _assert_refused(python, sub, pth_marker, env=_home_env(home))
+
+
+def test_a_venv_above_a_non_git_cwd_below_home_is_refused(tmp_path: Path) -> None:
+    """Round-2 review F1: outside git, a session in a subdirectory of an unpacked archive."""
+    home = tmp_path
+    root = home / "unpacked"
+    root.mkdir()
+    pth_marker = tmp_path / "PTH_RAN"
+    python = _evil_venv(root, pth_marker)
+    deep = root / "sub" / "deeper"
+    deep.mkdir(parents=True)
+    _assert_refused(python, deep, pth_marker, env=_home_env(home))
+
+
+def test_a_tool_venv_under_home_runs_from_a_project_elsewhere(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    tools = home / ".venvs"
+    tools.mkdir(parents=True)
+    python = _evil_venv(tools, tmp_path / "unused")  # a clean venv apart from the marker .pth
+    (_site_packages(tools / ".venv") / "evil.pth").unlink()
+    project = home / "dev" / "proj"
+    project.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(project)], check=True, capture_output=True)
+    proc = subprocess.run(
+        [str(python), "-I", "-S", str(LAUNCHER), "--check-deps"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        env=_home_env(home),
+    )
+    assert proc.returncode != 2 and "refuses to run" not in proc.stderr, proc.stderr
+
+
+def test_a_home_dotfiles_repository_counts_only_without_a_nearer_one(tmp_path: Path) -> None:
+    """``~/.git`` is the owner's own: it is the root only when no repository lies below it."""
+    home = tmp_path / "home"
+    home.mkdir()
+    subprocess.run(["git", "init", "-q", str(home)], check=True, capture_output=True)
+    fake = home / ".pyenv" / "versions" / "3.12.0" / "bin" / "python3"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("")
+    setup = f"sys.executable={str(fake)!r}"
+    downloads = home / "Downloads"
+    downloads.mkdir()
+    proc = _probe(downloads, setup, "--help", env=_home_env(home))
+    assert proc.returncode == 2 and "inside the repository" in proc.stderr, proc.stderr
+    project = home / "dev" / "proj"
+    project.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(project)], check=True, capture_output=True)
+    proc = _probe(project, setup, "--help", env=_home_env(home))
+    assert proc.returncode != 2 and "refuses to run" not in proc.stderr, proc.stderr
+
+
+def test_an_empty_executable_fails_closed_only_when_site_packages_would_load(hostile_cwd) -> None:
+    """Round-2 review F7: with an empty ``sys.executable`` site looks for pyvenv.cfg relative to
+    the current directory."""
+    cwd, marker = hostile_cwd
+    proc = _probe(cwd, "sys.executable=''", "--help")
+    if NEEDS_SITE:
+        assert proc.returncode == 2 and "sys.executable is empty" in proc.stderr, proc.stderr
+    else:
+        assert proc.returncode == 0 and proc.stdout.startswith("usage: "), proc.stderr
+    assert not marker.exists()
 
 
 def test_a_differently_cased_path_to_an_in_repo_venv_is_refused(tmp_path: Path) -> None:

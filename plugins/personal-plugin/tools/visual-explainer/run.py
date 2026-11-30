@@ -17,20 +17,34 @@ code. So the launcher must be started with ``-S`` as well, and it works in this 
 
 1. Python 3.10 or newer, else exit 2.
 2. Refuse (exit 2) unless both ``-I`` and ``-S`` are in effect.
-3. Refuse (exit 2) an interpreter that belongs to the directory tree being worked on. Inside a
-   repository (the nearest ancestor of the current directory with a ``.git`` entry) every
-   candidate counts: the executable as given and resolved, its directory, the virtual
-   environment ``site`` would read (a ``pyvenv.cfg`` beside the executable or one level up, and
-   ``__PYVENV_LAUNCHER__`` on macOS) and the four ``sys`` prefixes. Outside any repository only
-   a virtual environment under the current directory counts (an unpacked archive that ships one:
-   the ``pyvenv.cfg`` folder, or a prefix that differs from the base prefix), so a base install
-   under the home folder still runs when the current directory is ``~`` or ``/``. "Under" is
-   decided by file identity (``os.path.samestat`` over each candidate's ancestors), so symlinks
-   and a case-insensitive file system cannot dodge it.
-   No ``git`` process runs, so ``PATH``, ``GIT_DIR``, ``safe.directory`` or a broken ``.git``
-   cannot switch the check off. When the current directory cannot be resolved, a tool that
-   needs site-packages refuses (exit 2); a standard-library tool goes on, since it never loads
-   site-packages.
+3. Refuse (exit 2) an interpreter that belongs to the directory tree being worked on. Two rules,
+   both decided by file identity (``os.path.samestat`` over each candidate's ancestors, so
+   symlinks and a case-insensitive file system cannot dodge them) and without running ``git``
+   (so ``PATH``, ``GIT_DIR``, ``safe.directory`` or a broken ``.git`` cannot switch them off):
+
+   a. Repository rule. Every ancestor of the current directory that holds a ``.git`` entry is
+      a root; the walk stops below the home folder (when the current directory is under it) and
+      goes to ``/`` otherwise. A nested ``.git`` (a submodule, a monorepo subdirectory) does not
+      hide an outer repository. When no root is found below the home folder and the home folder
+      itself holds ``.git``, the home folder is the root (the owner's own dotfiles repository; a
+      repository cannot plant ``~/.git``). Nothing the interpreter loads may lie under a root:
+      the executable as given and resolved, its directory, the virtual environment ``site``
+      would read (a ``pyvenv.cfg`` beside the executable or one level up, and
+      ``__PYVENV_LAUNCHER__`` on macOS) and the four ``sys`` prefixes.
+   b. Virtual-environment rule. A virtual environment (the ``pyvenv.cfg`` folder, or a prefix
+      that differs from the base prefix) may not lie under the current directory or under any
+      of its ancestors strictly below the home folder: an unpacked archive that ships one, even
+      when the session runs in a subdirectory. A base install under the current directory runs,
+      so a pyenv or uv Python under ``~`` works from ``~`` or ``/``; a tool venv under ``~`` works
+      from a project directory elsewhere.
+
+   This is defence in depth, not a guarantee: an activated hostile venv can make ``bin/python``
+   a script that runs its own code and then ``exec``s a clean Python, which no check inside
+   Python can see. What the launcher guarantees is isolation from the current directory,
+   ``PYTHONPATH`` and the user site. Standalone or conda installs outside git are not detected.
+   When the current directory cannot be resolved, or ``sys.executable`` is empty (``site``
+   would then look for ``pyvenv.cfg`` relative to the current directory), a tool that needs
+   site-packages refuses; a standard-library tool goes on, since it never loads site-packages.
 4. Only then, when ``NEEDS_SITE`` is true, run ``site.main()``, so site-packages and their
    ``.pth`` files load only from an interpreter already shown to be outside the repository.
    ``-I`` keeps the user site off, so packages installed with ``pip install --user`` are not
@@ -81,14 +95,31 @@ def _ancestors(path: str) -> "list[str]":
         out.append(parent)
 
 
-def _root() -> "tuple[str, os.stat_result, bool]":
-    """(path, stat, is_repository): the nearest ancestor of the current directory holding a
-    ``.git`` entry, else the current directory itself. Raises OSError."""
+def _scopes() -> "tuple[list[tuple[str, os.stat_result]], list[tuple[str, os.stat_result]]]":
+    """(repository roots, virtual-environment scopes), each as (path, stat). Raises OSError."""
     cwd = os.path.realpath(os.getcwd())
-    for directory in _ancestors(cwd):
-        if os.path.lexists(os.path.join(directory, ".git")):
-            return directory, os.stat(directory), True
-    return cwd, os.stat(cwd), False
+    chain = _ancestors(cwd)
+    stats = [os.stat(d) for d in chain]
+    try:
+        home_stat = os.stat(os.path.realpath(os.path.expanduser("~")))
+    except OSError:
+        home_stat = None
+    home_at = next(
+        (i for i, st in enumerate(stats) if home_stat and os.path.samestat(st, home_stat)), None
+    )
+    below = range(len(chain)) if home_at is None else range(home_at)
+
+    def has_git(i: int) -> bool:
+        return os.path.lexists(os.path.join(chain[i], ".git"))
+
+    repos = [i for i in below if has_git(i)]
+    if not repos and home_at is not None and has_git(home_at):
+        repos = [home_at]  # the owner's own dotfiles repository
+    venv_scope = {0} if home_at is None else {0, *below}
+    return (
+        [(chain[i], stats[i]) for i in repos],
+        [(chain[i], stats[i]) for i in sorted(venv_scope)],
+    )
 
 
 def _interpreter_paths() -> "list[tuple[str, str]]":
@@ -137,34 +168,44 @@ def _under(path: str, root: os.stat_result) -> bool:
     return False
 
 
+_ADVICE = (
+    "; deactivate that virtual environment, or run with a python3 that lives outside this "
+    "directory tree"
+)
+
+
 def _interpreter_problem() -> "str | None":
     """Why this interpreter must not run here, or None when it may."""
+    if NEEDS_SITE and not sys.executable:
+        return (
+            "sys.executable is empty, so site would look for pyvenv.cfg relative to the current "
+            "directory; run it with a python3 started by its path"
+        )
     try:
-        root, root_stat, in_repository = _root()
+        repos, venv_scope = _scopes()
     except OSError as exc:
         if NEEDS_SITE:
             return (
-                f"the current directory cannot be resolved ({exc}), so the interpreter "
-                "cannot be checked"
+                f"the current directory cannot be resolved ({exc}), so the interpreter cannot "
+                "be checked; run it from a directory that exists and can be read"
             )
         return None
-    # In a repository, nothing the interpreter loads may come from it. Outside one (an unpacked
-    # archive), only a virtual environment under the current directory is refused, so a base
-    # install under the home folder still runs from ``~``.
-    candidates = _interpreter_paths() if in_repository else _venv_roots()
-    where = "the repository" if in_repository else "the current directory (no repository)"
-    for label, value in candidates:
-        if _under(value, root_stat):
-            return f"the Python {label} {value} is inside {root}, {where}"
+    everything = _interpreter_paths()
+    for root, root_stat in repos:
+        for label, value in everything:
+            if _under(value, root_stat):
+                return f"the Python {label} {value} is inside the repository {root}{_ADVICE}"
+    venvs = _venv_roots()
+    for root, root_stat in venv_scope:
+        for label, value in venvs:
+            if _under(value, root_stat):
+                return f"the Python {label} {value} is a virtual environment inside {root}{_ADVICE}"
     return None
 
 
 _problem = _interpreter_problem()
 if _problem:
-    sys.stderr.write(
-        f"{PACKAGE} refuses to run: {_problem}. Deactivate that virtual environment, or "
-        "run with a python3 that lives outside the repository\n"
-    )
+    sys.stderr.write(f"{PACKAGE} refuses to run: {_problem}\n")
     sys.exit(EXIT_REFUSED)
 
 if NEEDS_SITE:
