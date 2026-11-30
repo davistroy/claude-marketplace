@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v11.13.0] - 2026-11-30
+
+### Security
+- Every bundled tool now starts through an isolated launcher, `python3 -I -S <tool>/run.py` (A30, ADR-0013). Skills ran tools as `PYTHONPATH=... python -m <package>` and ran `python -c` checks and `python3 - <<PY` scripts; those modes put the current directory (the user's or a target repo) ahead of the standard library, so a planted `json.py` or a package with the tool's name ran instead of the tool. One canonical `run.py` per tool (task-sync, research-sse, visual-explainer, feedback-docx-generator, document-repo) refuses to start without `-I -S`, refuses an interpreter inside the current git work tree (a repo's `.venv`, D78), and only then loads site-packages for the tools that need them.
+- The launcher's work-tree check now also covers a venv whose `python` is a symlink to a base install: under `-S` the old check (resolved executable and prefixes only) passed an in-repo venv, and `site.main()` would then have run its `.pth` files. document-repo's `run.py` moves to the shared text (its skill contract is unchanged).
+- Every other local Python in the skills, agents and references carries `-I` (`-I -S` for stdlib-only snippets): dependency checks, the task-sync version-skew preflight, research-topic's JSON parsing, `explain-project` (`python -I -m doc_builder`), `spec-to-prototype` (`python -I -m http.server`), `new-project`, `brain-entry`, `unlock` and the `software-engineer` agent. Remote commands (`ssh`, `docker exec`) are unchanged.
+- task-sync, summarize-feedback and the research protocols find the plugin from the skill's own directory, never with `find ~ ... | head -1`.
+
+### Added
+- `research-sse --exit-codes` prints the exit-status contract as JSON, read from the accumulator itself. The research-topic preflight reads it through the launcher instead of importing the module with `-c` and `PYTHONPATH`, which cannot work under `-I`. The skill passes the resolved plugin directory to its subagents as `[PLUGIN_DIR]`.
+
+### Fixed
+- `visual-explainer`: the skill called an `analyze` subcommand and `--output-json`, neither of which exists (exit 2). Phase 4 now runs `--dry-run` (analysis plus plan, no images), Phase 7 and resume run the flags directly, and the dependency check is `--version`. The PDF dependency is `pypdf`, not `PyPDF2`.
+
+### Note
+- `-I` hides the user site: packages installed with `pip install --user` are not seen by the tools or the dependency checks. Install them into the interpreter's own site-packages.
+
+## [bpmn-plugin v4.5.0] - 2026-11-30
+
+### Security
+- `bpmn-to-drawio` now runs the converter through an isolated launcher, `python -I -S <plugin>/tools/bpmn2drawio/run.py` (A30, ADR-0013). `PYTHONPATH=... python -m bpmn2drawio` put the current directory ahead of the standard library, so a `json.py` or `bpmn2drawio/` there ran instead of the tool. The launcher refuses to start without `-I -S`, refuses an interpreter inside the current git work tree (a repo's `.venv`), and only then loads site-packages for lxml, networkx and PyYAML. bpmn-plugin carries its own copy of the shared launcher text (ADR-0004).
+- The skill finds the tool from its own directory, and the dependency checks run as `python -I -c "import ..."`.
+
+### Note
+- `-I` hides the user site: packages installed with `pip install --user` are not seen. Install them into the interpreter's own site-packages.
+
+## [slide-gen v1.5.1] - 2026-11-30
+
+### Security
+- `build-cfa-deck`: every local `python3` (the python-pptx check injection, layout listing, build script and output check) runs with `-I`, so a `.py` file in the working directory cannot shadow a module (A30, ADR-0013). `-I` hides the user site, so a python-pptx installed there reads as not installed; install it into the interpreter's own site-packages.
+
 ## [personal-plugin v11.12.0] - 2026-11-30
 
 ### Changed
