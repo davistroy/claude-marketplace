@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .fsutil import write_bytes_atomic
-from .manifest import Entry, blob_text, entries_of, validate_manifest
+from .manifest import Entry, blob_text, entries_of, require_matches_commit, validate_manifest
 from .schema import MAX_SNIPPET_LINES, validate
 from .verify import git_show, toplevel
 
@@ -103,8 +103,9 @@ def _commit(repo: Path, ref: str, unknown: str) -> str:
     return proc.stdout.decode("ascii", "replace").strip()
 
 
-def _manifest_base(model: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Entry]:
-    """The manifest's entries, once it is shown to be valid and to describe the model's commit."""
+def _manifest_base(top: Path, model: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Entry]:
+    """The manifest's entries, once it is shown to be valid, to describe the model's commit, and
+    to equal that commit's tree while the commit is here (``manifest.require_matches_commit``)."""
     errors = validate_manifest(manifest)
     if errors:
         raise RemapError("manifest is invalid:\n" + "\n".join(errors))
@@ -114,6 +115,10 @@ def _manifest_base(model: dict[str, Any], manifest: dict[str, Any]) -> dict[str,
             f"the manifest describes {manifest['source_commit']}, but meta.source_commit is "
             f"{model['meta']['source_commit']!r}: give the manifest built with this model"
         )
+    try:
+        require_matches_commit(top, manifest)
+    except ValueError as exc:
+        raise RemapError(str(exc)) from None
     return entries_of(manifest)
 
 
@@ -146,7 +151,7 @@ def remap_model(
         old_sha = _commit(top, source, f"meta.source_commit {source!r} is not a commit in {top}")
         old_label = old_sha[:12]
     else:
-        base = _manifest_base(model, manifest)
+        base = _manifest_base(top, model, manifest)
         old_sha = source
         old_label = f"{str(source)[:12]} (by its manifest)"
     new_sha = _commit(top, new_ref, f"unknown ref {new_ref!r}")

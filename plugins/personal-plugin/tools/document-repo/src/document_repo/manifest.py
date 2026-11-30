@@ -5,15 +5,19 @@ docs branch's own, and a squash or rebase merge leaves it on no branch: a fresh 
 it, and the machine that made it loses it when git prunes unreachable objects. An update that
 needs the commit then cannot run.
 
-The manifest records, for every tracked entry of that commit outside ``explorer/``, its path,
-mode and object id. A squash or rebase merge carries the same blobs (the merged tree holds the
+The manifest records, for every tracked entry of that commit except the files a build writes
+under ``explorer/`` (``verify.is_explorer_output_name``), its path, mode and object id. A target's
+own file under ``explorer/`` is recorded like any other, so ``changes`` judges it as ``verify``
+does. A squash or rebase merge carries the same blobs (the merged tree holds the
 commented files byte for byte), so the ids stay valid after the commit is gone. ``changes``
 compares HEAD's tree with the manifest, the comment-only proof reads the old side by blob id, and
 ``remap`` maps lines from blob to blob. ``source_commit`` stays for display and links.
 
 The file is validated strictly before any of that: a closed key set, a full commit hash, every
 id a full object name of the same length, every mode one git writes, and every path a safe
-relative POSIX path, sorted and unique. ``build`` writes it and records its sha256 in
+relative POSIX path, sorted and unique. While ``source_commit`` is still in the repository the
+manifest must equal its tree (``require_matches_commit``): the manifest stands in for the commit
+only when the commit is gone. ``build`` writes it and records its sha256 in
 ``state.json`` (``manifest_hash``), which ``load_manifest`` checks, so the manifest is owned and
 vouched for exactly like ``model.json``.
 """
@@ -30,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .inventory import OUTPUT_DIR
+from .verify import is_explorer_output_name
 
 MANIFEST_FILE = "manifest.json"
 MANIFEST_VERSION = 1
@@ -74,13 +78,12 @@ def resolve_commit(top: Path, ref: str) -> str | None:
     return proc.stdout.decode("ascii", "replace").strip().lower()
 
 
-def _under_explorer(path: str) -> bool:
-    """True for a path inside the root ``explorer/`` directory: the skill's own output."""
-    return path.startswith(f"{OUTPUT_DIR}/")
+def tree_entries(top: Path, commit: str, *, build_output: bool = False) -> dict[str, Entry]:
+    """Every leaf of ``commit``'s tree, as ``{path: Entry}``.
 
-
-def tree_entries(top: Path, commit: str) -> dict[str, Entry]:
-    """Every leaf of ``commit``'s tree outside ``explorer/``, as ``{path: Entry}``.
+    The files a build writes under ``explorer/`` are left out unless ``build_output``: they
+    change with every build and are judged by ``verify.is_exempt`` where they matter. Every
+    other path under ``explorer/`` is the target's and is kept.
 
     Paths are decoded with ``surrogateescape``, so a name that is not UTF-8 survives the round
     trip to JSON (written with ``ensure_ascii``) and back to git. Raises ``ValueError`` when git
@@ -103,7 +106,7 @@ def tree_entries(top: Path, commit: str) -> dict[str, Entry]:
         if MODES.get(mode) != kind or not _OID.fullmatch(oid):
             raise ValueError(f"unexpected git ls-tree entry: {record[:200]!r}")
         path = name.decode("utf-8", "surrogateescape")
-        if not _under_explorer(path):
+        if build_output or not is_explorer_output_name(path):
             entries[path] = Entry(mode, oid)
     return entries
 
@@ -170,8 +173,8 @@ def validate_manifest(manifest: Any) -> list[str]:
             errors.append(f"{where}: expected exactly the keys {sorted(ENTRY_KEYS)}")
             continue
         path, mode, oid = entry["path"], entry["mode"], entry["oid"]
-        if not isinstance(path, str) or not _safe_path(path) or _under_explorer(path):
-            errors.append(f"{where}: unsafe or explorer path {path!r}")
+        if not isinstance(path, str) or not _safe_path(path) or is_explorer_output_name(path):
+            errors.append(f"{where}: unsafe path, or a file the build writes: {path!r}")
             continue
         if previous is not None and path <= previous:
             errors.append(f"{where}: {path!r} is not sorted after {previous!r}, or repeats it")
@@ -273,6 +276,32 @@ def load_manifest(data_dir: Path, state: dict[str, Any]) -> dict[str, Any] | Non
             f"{since!r}: restore explorer/data from one side, or run a full rebuild"
         )
     return manifest
+
+
+def require_matches_commit(top: Path, manifest: dict[str, Any]) -> None:
+    """Refuse a manifest whose ``source_commit`` is here but whose entries are not its tree.
+
+    The manifest is trusted in place of the commit only when the commit is gone (a squash or
+    rebase merge). While the commit can be read, its tree is the truth, and a manifest that
+    differs from it (an edited oid with ``manifest_hash`` recomputed, say) is refused, never
+    preferred. ``ValueError`` names up to five differing paths; a commit whose tree git cannot
+    list is refused too.
+    """
+    commit = resolve_commit(top, manifest["source_commit"])
+    if commit is None:
+        return
+    actual = tree_entries(top, commit)
+    recorded = entries_of(manifest)
+    if recorded != actual:
+        differ = sorted(
+            p for p in recorded.keys() | actual.keys() if recorded.get(p) != actual.get(p)
+        )
+        shown = ", ".join(differ[:5]) + (" ..." if len(differ) > 5 else "")
+        raise ValueError(
+            f"the manifest does not match the tree of source_commit {commit} ({shown}): it was "
+            "edited or built from another tree; restore explorer/data from git, or run a full "
+            "rebuild"
+        )
 
 
 def blob_present(top: Path, oid: str) -> bool:

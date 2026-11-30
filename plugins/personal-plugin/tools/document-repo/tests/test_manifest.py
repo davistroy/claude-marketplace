@@ -178,6 +178,16 @@ def test_a_v1_explorer_after_a_squash_merge_still_refuses(squashed, git, capsys)
 # --- the v1 fallback: no manifest, the commit is the base -------------------------------------
 
 
+#: A commit this repository never had: the manifest is then the only base, as after a squash
+#: merge, so a test can hand it entries no real tree holds.
+GONE = "f" * 40
+
+
+def _gone(manifest: dict[str, Any]) -> dict[str, Any]:
+    manifest["source_commit"] = GONE
+    return manifest
+
+
 def test_without_a_manifest_the_commit_is_the_base(make_repo, git, commit_files) -> None:
     repo = make_repo({"a.py": "x = 1\n", "b.py": "y = 1\n"})
     since = _head(git, repo)
@@ -227,11 +237,11 @@ def test_manifest_changes_report_adds_deletes_and_type_changes(
 def test_a_missing_recorded_blob_is_never_comment_only(make_repo, git, commit_files) -> None:
     repo = make_repo({"a.py": "x = 1\n", "notes.txt": "n\n"})
     since = _head(git, repo)
-    manifest = record_manifest(repo, since)
+    manifest = _gone(record_manifest(repo, since))
     for entry in manifest["entries"]:
         entry["oid"] = "e" * 40  # objects this repository never had
     report = compute_changes(
-        repo, {"source_commit": since}, {"modules": [{"id": "r", "path": "."}]}, manifest
+        repo, {"source_commit": GONE}, {"modules": [{"id": "r", "path": "."}]}, manifest
     )
     assert report["missing_blobs"] == ["a.py", "notes.txt"]
     assert report["comment_only_files"] == [] and report["affected_modules"] == ["r"]
@@ -258,10 +268,10 @@ def test_a_submodule_entry_is_never_read(make_repo, git, commit_files) -> None:
 def test_a_changed_path_that_is_not_utf8_is_refused(make_repo, git) -> None:
     repo = make_repo({"a.py": "x = 1\n"})
     since = _head(git, repo)
-    manifest = record_manifest(repo, since)
+    manifest = _gone(record_manifest(repo, since))
     manifest["entries"].insert(0, {"path": "\udcff.py", "mode": "100644", "oid": "e" * 40})
     with pytest.raises(ValueError, match="not valid UTF-8"):
-        compute_changes(repo, {"source_commit": since}, {"modules": []}, manifest)
+        compute_changes(repo, {"source_commit": GONE}, {"modules": []}, manifest)
 
 
 # --- recording and validating ------------------------------------------------------------------
@@ -327,17 +337,17 @@ def _mutate(change: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
         (_mutate(lambda m: m.update(entries={})), "entries must be a list"),
         (_mutate(lambda m: m["entries"].append([])), "expected exactly the keys"),
         (_mutate(lambda m: m["entries"][0].update(x=1)), "expected exactly the keys"),
-        (_mutate(lambda m: m["entries"][0].update(path="/a.py")), "unsafe or explorer path"),
-        (_mutate(lambda m: m["entries"][0].update(path="../a.py")), "unsafe or explorer path"),
-        (_mutate(lambda m: m["entries"][0].update(path="a//b")), "unsafe or explorer path"),
-        (_mutate(lambda m: m["entries"][0].update(path="./a")), "unsafe or explorer path"),
-        (_mutate(lambda m: m["entries"][0].update(path="a\\b")), "unsafe or explorer path"),
-        (_mutate(lambda m: m["entries"][0].update(path="a\0b")), "unsafe or explorer path"),
-        (_mutate(lambda m: m["entries"][0].update(path="")), "unsafe or explorer path"),
-        (_mutate(lambda m: m["entries"][0].update(path=3)), "unsafe or explorer path"),
+        (_mutate(lambda m: m["entries"][0].update(path="/a.py")), "unsafe path"),
+        (_mutate(lambda m: m["entries"][0].update(path="../a.py")), "unsafe path"),
+        (_mutate(lambda m: m["entries"][0].update(path="a//b")), "unsafe path"),
+        (_mutate(lambda m: m["entries"][0].update(path="./a")), "unsafe path"),
+        (_mutate(lambda m: m["entries"][0].update(path="a\\b")), "unsafe path"),
+        (_mutate(lambda m: m["entries"][0].update(path="a\0b")), "unsafe path"),
+        (_mutate(lambda m: m["entries"][0].update(path="")), "unsafe path"),
+        (_mutate(lambda m: m["entries"][0].update(path=3)), "unsafe path"),
         (
             _mutate(lambda m: m["entries"][0].update(path="explorer/app.js")),
-            "unsafe or explorer path",
+            "unsafe path",
         ),
         (_mutate(lambda m: m["entries"][0].update(path="z.py")), "is not sorted"),
         (_mutate(lambda m: m["entries"][1].update(path="a.py")), "is not sorted"),
@@ -651,23 +661,21 @@ def test_remap_model_rejects_an_invalid_manifest(make_repo, git) -> None:
 
 def test_remap_with_a_manifest_warns_on_a_missing_blob_and_an_unlisted_file(make_repo, git) -> None:
     repo = make_repo({ROUTES_PATH: ROUTES})
-    head = _head(git, repo)
-    manifest = record_manifest(repo, head)
+    manifest = _gone(record_manifest(repo, _head(git, repo)))
     manifest["entries"][0]["oid"] = "e" * 40
-    model, warnings = remap_model(_model(head), repo, "HEAD", manifest)
+    model, warnings = remap_model(_model(GONE), repo, "HEAD", manifest)
     assert any("missing from the object store" in w for w in warnings), warnings
     assert model["modules"][1]["interface"][0]["line"] == 12  # unchanged
     manifest["entries"] = []
-    _, warnings = remap_model(_model(head), repo, "HEAD", manifest)
+    _, warnings = remap_model(_model(GONE), repo, "HEAD", manifest)
     assert any("not found" in w and "by its manifest" in w for w in warnings), warnings
 
 
 def test_remap_with_a_manifest_does_not_read_a_symlink_entry(make_repo, git) -> None:
     repo = make_repo({ROUTES_PATH: ROUTES})
-    head = _head(git, repo)
-    manifest = record_manifest(repo, head)
+    manifest = _gone(record_manifest(repo, _head(git, repo)))
     manifest["entries"][0]["mode"] = "120000"
-    _, warnings = remap_model(_model(head), repo, "HEAD", manifest)
+    _, warnings = remap_model(_model(GONE), repo, "HEAD", manifest)
     assert any("not found" in w for w in warnings), warnings
 
 
@@ -737,3 +745,128 @@ def test_a_retargeted_symlink_named_like_code_is_a_change(make_repo, git, commit
     )
     assert report["changed_files"] == [{"status": "M", "path": "link.py"}]
     assert report["comment_only_files"] == []
+
+
+# --- review fixes: target code under explorer/, and a manifest its commit contradicts ----------
+
+
+def _to_v1(repo: Path) -> None:
+    """Turn a manifest-era build into a v1 one: no manifest, no ``manifest_hash``."""
+    data = repo / "explorer" / "data"
+    state = json.loads((data / "state.json").read_text())
+    del state["manifest_hash"]
+    (data / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+    (data / MANIFEST_FILE).unlink()
+
+
+def _changes(repo: Path, capsys) -> dict[str, Any]:
+    code = main(["changes", "--repo", str(repo)])
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    return json.loads(out.out)
+
+
+def test_target_code_under_explorer_is_reported_like_v1(make_repo, git, commit_files, capsys):
+    """Review PoC 1: a target-owned file under explorer/ is a change in both modes."""
+    repo = make_repo({ROUTES_PATH: ROUTES})
+    _build(repo, _model(_head(git, repo)), repo.parent, capsys)
+    commit_files(repo, {}, "explorer")
+    # build refuses an explorer/ holding files it does not write, so target code there can only
+    # arrive after a build, as here: a generator, and a loader beside the build's data files.
+    commit_files(
+        repo,
+        {"explorer/tools/gen.py": "def f():\n    return 1\n", "explorer/data/loader.js": "x;\n"},
+        "add code under explorer/",
+    )
+    assert build.is_our_explorer(repo / "explorer")
+    manifest_mode = _changes(repo, capsys)
+    assert manifest_mode["anchor"] == "manifest"
+    expected = [
+        {"status": "A", "path": "explorer/data/loader.js"},
+        {"status": "A", "path": "explorer/tools/gen.py"},
+    ]
+    assert manifest_mode["changed_files"] == expected
+    assert manifest_mode["unmapped_files"] == ["explorer/data/loader.js", "explorer/tools/gen.py"]
+    _to_v1(repo)
+    commit_files(repo, {}, "v1")
+    v1 = _changes(repo, capsys)
+    assert v1["anchor"] == "commit"
+    for key in ("changed_files", "unmapped_files", "affected_modules", "removed_files"):
+        assert v1[key] == manifest_mode[key], key
+
+
+def test_a_manifest_records_target_files_under_explorer(make_repo, git) -> None:
+    repo = make_repo({"a.py": "x\n", "explorer/tools/gen.py": "y\n", "explorer/app.js": "z\n"})
+    manifest = record_manifest(repo, "HEAD")
+    assert [e["path"] for e in manifest["entries"]] == ["a.py", "explorer/tools/gen.py"]
+    assert validate_manifest(manifest) == []
+    every = tree_entries(repo, _head(git, repo), build_output=True)
+    assert "explorer/app.js" in every
+
+
+def test_the_build_output_still_never_counts(make_repo, git, commit_files, capsys) -> None:
+    repo = make_repo({ROUTES_PATH: ROUTES})
+    _build(repo, _model(_head(git, repo)), repo.parent, capsys)
+    commit_files(repo, {}, "explorer")
+    # A rebuild rewrites the build's own files: never a change, in either mode.
+    _build(repo, _model(_head(git, repo)), repo.parent, capsys)
+    commit_files(repo, {}, "rebuild")
+    report = _changes(repo, capsys)
+    assert report["anchor"] == "manifest" and report["changed_files"] == []
+
+
+def _forge(repo: Path, git, path: str, oid: str) -> None:
+    """Point the manifest's entry for ``path`` at ``oid`` and re-vouch for it in state.json."""
+    data = repo / "explorer" / "data"
+    manifest = json.loads((data / MANIFEST_FILE).read_text())
+    for entry in manifest["entries"]:
+        if entry["path"] == path:
+            entry["oid"] = oid
+    raw = manifest_bytes(manifest)
+    (data / MANIFEST_FILE).write_bytes(raw)
+    state = json.loads((data / "state.json").read_text())
+    state["manifest_hash"] = _sha(raw)
+    (data / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+
+
+def test_a_forged_manifest_is_refused_while_its_commit_exists(
+    make_repo, git, commit_files, tmp_path, capsys
+) -> None:
+    """Review PoC 3(b): the oid of HEAD's changed file, with manifest_hash recomputed."""
+    repo = _built(make_repo, git, tmp_path, capsys)
+    commit_files(repo, {ROUTES_PATH: ROUTES.replace("return row", "return None")}, "code change")
+    assert _changes(repo, capsys)["changed_files"] == [{"status": "M", "path": ROUTES_PATH}]
+    _forge(repo, git, ROUTES_PATH, git(repo, "rev-parse", f"HEAD:{ROUTES_PATH}").strip())
+    commit_files(repo, {}, "forge")
+    assert build.is_our_explorer(repo / "explorer")  # the forgery is internally consistent
+    assert main(["changes", "--repo", str(repo)]) == 2
+    err = capsys.readouterr().err
+    assert "does not match the tree of source_commit" in err and ROUTES_PATH in err
+
+
+def test_a_manifest_listing_a_path_its_commit_lacks_is_refused(make_repo, git) -> None:
+    repo = make_repo({"a.py": "x = 1\n"})
+    since = _head(git, repo)
+    manifest = record_manifest(repo, since)
+    manifest["entries"].append({"path": "b.py", "mode": "100644", "oid": "e" * 40})
+    with pytest.raises(ValueError, match="does not match the tree of source_commit"):
+        compute_changes(repo, {"source_commit": since}, {"modules": []}, manifest)
+    manifest["entries"] = []
+    with pytest.raises(ValueError, match="does not match the tree of source_commit"):
+        compute_changes(repo, {"source_commit": since}, {"modules": []}, manifest)
+
+
+def test_remap_refuses_a_manifest_its_commit_contradicts(make_repo, git) -> None:
+    repo = make_repo({ROUTES_PATH: ROUTES})
+    head = _head(git, repo)
+    manifest = record_manifest(repo, head)
+    manifest["entries"][0]["oid"] = "e" * 40
+    with pytest.raises(RemapError, match="does not match the tree of source_commit"):
+        remap_model(_model(head), repo, "HEAD", manifest)
+
+
+def test_after_the_squash_the_manifest_alone_is_the_base(squashed, git, capsys) -> None:
+    """With the commit gone there is nothing to compare against, and the manifest path runs."""
+    clone, docs_sha, _ = squashed
+    assert not _present(clone, git, docs_sha)
+    assert _changes(clone, capsys)["anchor"] == "manifest"

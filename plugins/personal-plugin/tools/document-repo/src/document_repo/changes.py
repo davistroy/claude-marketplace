@@ -39,7 +39,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .languages import detect
-from .manifest import Entry, blob_present, entries_of, tree_entries
+from .manifest import Entry, blob_present, entries_of, require_matches_commit, tree_entries
 from .verify import is_exempt, toplevel, verify_blob_ids, verify_file
 
 #: A SHA-1 or SHA-256 object name. ``HEAD`` or a branch would diff a commit against itself (or
@@ -344,7 +344,8 @@ def compute_changes(
     that is not the top of a git work tree, a working tree that is not clean (a submodule's
     included), or an edited source file whose work-tree bytes cannot be shown to be HEAD's (it is
     flagged assume-unchanged or skip-worktree, or differs from HEAD although git says it does not).
-    With a manifest, the commit need not exist; a manifest for another commit is refused.
+    With a manifest, the commit need not exist; a manifest for another commit is refused, and so
+    is one that differs from the tree of its commit while that commit is still here.
     """
     modules = _modules(model)
     since = _source_commit(state)
@@ -352,14 +353,18 @@ def compute_changes(
     if manifest is not None:
         if manifest.get("source_commit") != since:
             raise ValueError(f"the manifest describes another commit than source_commit {since}")
+        require_matches_commit(top, manifest)
         base = entries_of(manifest)
     elif _git(top, "cat-file", "-e", f"{since}^{{commit}}").returncode != 0:
         raise ValueError(f"source_commit {since} is not in this repository's history")
     else:
-        base = tree_entries(top, since)
+        base = tree_entries(top, since, build_output=True)
     _require_clean(top)
     head = _git_out(top, "rev-parse", "HEAD").decode("ascii").strip()
-    current = tree_entries(top, head)
+    # Every path, the build's own files included: ``_ignored`` (``verify.is_exempt``) drops those
+    # only while the explorer is ours, exactly as for a commit base. A manifest never lists them,
+    # so with a foreign explorer they show as added: reported, never silently dropped.
+    current = tree_entries(top, head, build_output=True)
     if manifest is not None:
         records = _manifest_records(base, current)
     else:

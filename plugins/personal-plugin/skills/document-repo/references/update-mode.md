@@ -32,7 +32,8 @@ Every command below uses `$TARGET`, `$TOOL`, `$SKILL_DIR` and `$RUN_DIR` for bre
    |------------------|--------------------|
    | `is not in this repository's history` | An explorer without a manifest, and its `source_commit` was rebased or squashed away. Tell the user and offer a full run. |
    | `does not match the manifest_hash`, `describes commit`, or `is invalid` after a `manifest.json` path | `manifest.json` and `state.json` do not belong together (a merge took them from different sides, or someone edited one). explorer-contract.md says how to recover; otherwise offer a full run. |
-   | `no source_commit`, `not a full commit hash`, a missing `state.json` or `model.json` | The state cannot drive an update. Offer a full run. |
+   | `does not match the tree of source_commit` | `source_commit` is still in the history, and `manifest.json` disagrees with its tree: the manifest was edited or comes from another tree. The manifest is trusted only once the commit is gone, never over it. Do not edit it back by hand: restore `explorer/data` from git, or offer a full run. `remap --manifest` refuses the same way. |
+| `no source_commit`, `not a full commit hash`, a missing `state.json` or `model.json` | The state cannot drive an update. Offer a full run. |
    | `working tree is not clean` | Commit or stash, then run again. |
    | `repo must be the top level` | Pass the directory from `git rev-parse --show-toplevel`. |
    | `assume-unchanged`, `skip-worktree`, or `differs from HEAD although git status reports a clean tree` | Git is hiding edits to a file. The message gives the git command that clears it. Run it, then run `changes` again. |
