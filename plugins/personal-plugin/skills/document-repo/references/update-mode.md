@@ -4,7 +4,7 @@ Use when Phase 0's `explorer-status` prints `ours` and the code changed after th
 
 The inputs are in `$TARGET/explorer/data/`: `state.json` (`source_commit`, the commit the docs describe), `model.json` (the base model) and `manifest.json` (every documented file at that commit, by blob id). If `state.json` or `model.json` is missing, there is nothing to update from: offer a full run. The manifest is what lets an update run after the docs branch was squash- or rebase-merged: the commit is then gone, but the merged tree holds the same blobs. An explorer built before manifests has none (its `state.json` has no `manifest_hash`) and needs `source_commit` in the history. If Phase 0 says `foreign` after a merge that took `model.json` and `state.json` from different sides, explorer-contract.md says how to recover.
 
-Every command below uses `$TARGET`, `$TOOL_SRC`, `$SKILL_DIR` and `$RUN_DIR` for brevity. Shell variables do not persist between Bash calls, so set each one again at the top of every command, or write the literal paths. Step 1 prints `RUN_DIR`: use that literal path from then on, because the timestamp in it cannot be rebuilt.
+Every command below uses `$TARGET`, `$TOOL`, `$SKILL_DIR` and `$RUN_DIR` for brevity. Shell variables do not persist between Bash calls, so set each one again at the top of every command, or write the literal paths. Step 1 prints `RUN_DIR`: use that literal path from then on, because the timestamp in it cannot be rebuilt.
 
 ## Steps
 
@@ -23,7 +23,7 @@ Every command below uses `$TARGET`, `$TOOL_SRC`, `$SKILL_DIR` and `$RUN_DIR` for
 3. **Find the changes.**
 
    ```bash
-   PYTHONPATH="$TOOL_SRC" python3 -m document_repo changes --repo "$TARGET" > "$RUN_DIR/changes.json"
+   python3 -I "$TOOL" changes --repo "$TARGET" > "$RUN_DIR/changes.json"
    ```
 
    `--repo` must be the top level of the git work tree. `--explorer-dir` defaults to `<repo>/explorer`. When `state.json` has `manifest_hash`, `changes` compares HEAD's tree with `manifest.json` and never needs `source_commit` to exist; otherwise it diffs `source_commit..HEAD`. Exit 0 prints the report below. Exit 2 means the tool refused to answer; stderr says why.
@@ -69,8 +69,8 @@ Every command below uses `$TARGET`, `$TOOL_SRC`, `$SKILL_DIR` and `$RUN_DIR` for
 
    ```bash
    cp "$TARGET/explorer/data/model.json" "$RUN_DIR/base-model.json"
-   PYTHONPATH="$TOOL_SRC" python3 -m document_repo remap --model "$RUN_DIR/base-model.json" --repo "$TARGET" --to HEAD --manifest "$TARGET/explorer/data/manifest.json"
-   PYTHONPATH="$TOOL_SRC" python3 -m document_repo assemble --run-dir "$RUN_DIR" --repo "$TARGET" --base-model "$RUN_DIR/base-model.json"
+   python3 -I "$TOOL" remap --model "$RUN_DIR/base-model.json" --repo "$TARGET" --to HEAD --manifest "$TARGET/explorer/data/manifest.json"
+   python3 -I "$TOOL" assemble --run-dir "$RUN_DIR" --repo "$TARGET" --base-model "$RUN_DIR/base-model.json"
    ```
 
    Leave out `--manifest` when `changes.json` says `anchor` `commit` (no manifest): `remap` then reads `source_commit` itself. With it, the old side of each file is the blob the manifest records, so the squashed-away commit is not needed. `remap` rewrites its model in place and prints `{"warnings": [...]}`. Put the warnings in the report. A warning that names a file in an affected module means a flow step points at code that changed beyond added lines, so its numbers are approximate. Treat that as a reason to run synthesis. A warning that a recorded blob is missing means that file's numbers were left as they were: its module is in `affected_modules` and is re-analysed. `remap` exits 2 on an invalid base model, for example one with another `schema_version`, or a manifest built with another model; offer a full run. `assemble` exits 1 and lists validation errors, as in a full run. Fix the module records or `system.json`, then run it again.
@@ -93,8 +93,8 @@ Every command below uses `$TARGET`, `$TOOL_SRC`, `$SKILL_DIR` and `$RUN_DIR` for
 12. **Explorer** (Phase 4). Remap the assembled model to HEAD, then build. After step 10 only Markdown has changed, so no line moves; when step 10 was skipped, this remap is the one that counts:
 
     ```bash
-    PYTHONPATH="$TOOL_SRC" python3 -m document_repo remap --model "$RUN_DIR/model.json" --repo "$TARGET" --to HEAD
-    PYTHONPATH="$TOOL_SRC" python3 -m document_repo build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET"
+    python3 -I "$TOOL" remap --model "$RUN_DIR/model.json" --repo "$TARGET" --to HEAD
+    python3 -I "$TOOL" build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET"
     ```
 
     The step-12 `remap` takes no `--manifest`: this model was assembled in this run, at a commit that exists. `build` writes a new `state.json` whose `source_commit` is that commit and a new `manifest.json` for it, so the next update starts from here, even after a squash merge. Then run the no-network check, commit `explorer/` through the commit protocol (skip the commit when the explorer is kept local, as Phase 4 steps 6 and 7 in SKILL.md say), and finish as in a full run, final backstop included.

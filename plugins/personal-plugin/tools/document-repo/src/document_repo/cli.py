@@ -567,6 +567,22 @@ def _register_traps(sub: Any) -> None:
     p.set_defaults(func=_cmd_traps)
 
 
+def _cmd_typescript_check(args: argparse.Namespace) -> int:
+    from .verify import typescript_available
+
+    emit({"typescript_available": typescript_available(args.repo)})
+    return 0
+
+
+def _register_typescript_check(sub: Any) -> None:
+    p = sub.add_parser(
+        "typescript-check",
+        help="say whether the TypeScript printer the JS/TS verifier needs can run",
+    )
+    p.add_argument("--repo", type=Path, required=True, help="top level of the git work tree")
+    p.set_defaults(func=_cmd_typescript_check)
+
+
 def version_info() -> dict[str, Any]:
     """What ``--version`` prints: the tool, the plugin build it ships in, and its contract."""
     return {"tool": "document_repo", "version": __version__, "contract": CONTRACT_VERSION}
@@ -602,6 +618,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_explorer_status(sub)
     _register_keep_local(sub)
     _register_traps(sub)
+    _register_typescript_check(sub)
     return parser
 
 

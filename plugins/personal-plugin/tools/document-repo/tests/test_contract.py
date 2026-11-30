@@ -253,3 +253,10 @@ def test_the_history_fragment_is_what_changes_prints(make_repo, git, capsys) -> 
 def test_a_missing_anchor_fails_loudly(check: Callable[[], object]) -> None:
     with pytest.raises((ValueError, StopIteration)):
         check()
+
+
+def test_typescript_check_keys(make_repo, capsys) -> None:
+    repo = make_repo({"a.ts": "export const x = 1;\n"})
+    out = _run(capsys, ["typescript-check", "--repo", str(repo)])
+    assert set(out) == documented("SKILL.md", "typescript-check --repo")
+    assert isinstance(out["typescript_available"], bool)

@@ -26,10 +26,10 @@ If the file already has a header comment or docstring, leave it alone and do not
 
 After the method passes, shared guards run on every language.
 
-Check a file with the command in your prompt, which has `{TOOL_SRC}` and `{TARGET}` already filled in. Your shell has no `$TOOL_SRC` or `$TARGET`. The file path is relative to the git top level.
+Check a file with the command in your prompt, which has `{TOOL}` and `{TARGET}` already filled in. Your shell has no `$TOOL` or `$TARGET`. The file path is relative to the git top level.
 
 ```bash
-PYTHONPATH="{TOOL_SRC}" python3 -m document_repo verify --repo "{TARGET}" --before HEAD src/api/routes.py
+python3 -I "{TOOL}" verify --repo "{TARGET}" --before HEAD src/api/routes.py
 ```
 
 The output is a JSON list with `path`, `method`, `ok` and `detail`. Exit code 0 means every file is `ok`; 1 means at least one failed. `detail` names the broken rule. Read it before you retry.
