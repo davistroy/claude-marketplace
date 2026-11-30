@@ -4,6 +4,7 @@
 **Completed:** 2026-07-31
 **Based On:** `/ultra-plan` over the 5-issue remainder (#200, #199, #238, #216, #198), LAB_NOTEBOOK E067. Phase 1 dispatched **6 parallel Explore agents** clustered by shared code path. **Every cluster returned corrections**, two of them by reading the shipped Claude Code binary rather than inferring from prose. This plan encodes the *investigated* shape of each item, not the filed text — in several cases the investigated shape is the opposite of the filed one. Prior plan (close-the-loop + hygiene, 18/19 COMPLETE) archived at `docs/archive/IMPLEMENTATION_PLAN-v13.md`.
 **Total Phases:** 8
+**Archived notebook entries:** E051–E063 cited below are in `docs/archive/LAB_NOTEBOOK-E051-E063.md`.
 **Estimated Total Effort:** ~30 work sites across ~40 files — predominantly markdown behavior-surfaces, plus one new bundled Python tool with an offline fixture suite, one new CI gate, and one backward-compatible config change in `visual-explainer`
 
 ---

@@ -169,6 +169,8 @@ The SkillTool's `validateInput` — the gate every invocation (a model-issued Sk
 
 ## References
 
+> **Note (2026-11-30):** LAB_NOTEBOOK entries E051–E063 cited here are archived in [`docs/archive/LAB_NOTEBOOK-E051-E063.md`](../archive/LAB_NOTEBOOK-E051-E063.md); their decisions stay in the live Decision Log.
+
 - LAB_NOTEBOOK E060 — `/ultra-plan` over the 24-item backlog; the investigation that found #202's remedy inverted.
 - `IMPLEMENTATION_PLAN.md` Phase 5, item 5.1 — the work item this ADR documents; items 5.2–5.6 correct the remaining Phase 5 findings (`hooks:` shape, fictional-key deletion, enum corrections, `/schedule` fleet-skill usage, tier aliases) against the same doctrine.
 - ADR-0011 (dynamic-injection doctrine) — the precedent for both the probe method (decompile the pinned binary, don't infer from behavior) and the standard ("recovered by replay, not reasoning").

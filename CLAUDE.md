@@ -275,7 +275,7 @@ python -c "import package_name" 2>/dev/null || echo "package_name: MISSING"
 
 ## Key References
 
-- `LAB_NOTEBOOK.md` — Experiment log with decision tracking and action items. Older entries archived to `docs/archive/LAB_NOTEBOOK-E001-E016.md` and `-E017-E050.md`
+- `LAB_NOTEBOOK.md` — Experiment log with decision tracking and action items. Older entries archived to `docs/archive/LAB_NOTEBOOK-E001-E016.md`, `-E017-E050.md` and `-E051-E063.md`
 - `IMPLEMENTATION_PLAN.md` — The **one active** plan; superseded plans are archived to `docs/archive/IMPLEMENTATION_PLAN-v<N>.md` (v4–v12), never deleted. The plan is rewritten in place each cycle, so treat any date or scope in it as current, not historical
 - `CHANGELOG.md` — Version history across all plugins
 - `docs/adr/` — Accepted architecture decisions; `LAB_NOTEBOOK.md`'s Decision Log is the index
