@@ -23,6 +23,9 @@ dev = [
     "mypy>=1.8.0",
     # Test-only oracle for the YAML differential test (tests/test_yaml_differential.py).
     "pyyaml>=6.0",
+    # Headless-browser tests of the explorer (tests/test_explorer_browser.py). Pinned exactly:
+    # each release pins its own Chromium build. Then: python -m playwright install chromium.
+    "playwright==1.65.2",
 ]
 
 [tool.setuptools.packages.find]
@@ -37,6 +40,9 @@ python_files = ["test_*.py"]
 python_functions = ["test_*"]
 pythonpath = ["src"]
 addopts = "--cov=document_repo --cov-report=term-missing"
+markers = [
+    "browser: opens the built explorer in headless Chromium (Playwright); skips without it unless DOCUMENT_REPO_BROWSER=1",
+]
 
 [tool.coverage.run]
 source = ["src/document_repo"]

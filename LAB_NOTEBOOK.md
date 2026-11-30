@@ -743,3 +743,20 @@ The banner carries the Rule 4 bidirectional pointer: v13's outcome, its merge SH
 **PR #269 CI, run 1:** 24 of 26 checks green; Research SSE and Task Sync Tests (windows-latest) failed in one test, `test_an_unresolvable_cwd_fails_closed_only_when_site_packages_would_load` (stdlib branch). The test simulates a deleted cwd by replacing `os.getcwd`, and `ntpath.realpath(__file__)` also calls it on Windows, so the launcher could not find its own `src` (exit 1). Windows refuses to delete a process's current directory, so the real case cannot occur there: the stdlib branch now skips on win32 (all 6 copies). The NEEDS_SITE branch passed on Windows.
 
 **Status: merged.** PR #269 squash-merged as `619a4b9` after CI run 2 (26/26 green); branch deleted. Installed locally: personal-plugin 11.12.0 → 11.13.0, bpmn-plugin 4.1.0 → 4.5.0, slide-gen 1.1.0 → 1.5.1 (the old bpmn/slide-gen numbers show the Current Baseline row had recorded repo versions, not installed ones). A30 → C30.
+
+---
+
+### Entry 077 — QA-03: headless-browser test of the document-repo explorer [test] [ci] [security]
+
+**Date:** 2026-11-30 · **Environment:** branch `test/document-repo-explorer-browser` off main `619a4b9`
+
+**Objective:** Close QA-03 (E071). No test today renders the explorer in a real browser: `test_explorer_template.py` runs `app.js` under node `vm` with no `window.mermaid`, so Mermaid never draws, and CSP / zero-network are claimed, not tested. D75 found two XSS here.
+**Hypothesis:** A Playwright (Python) test in the existing `Document Repo Tests` job can load the built explorer from `file://` and from the SKILL.md loopback server, with hostile models and hostile Mermaid sources, and prove: no script runs, no CSP violation, no request leaves the explorer's own files, every diagram draws, clicking a node routes. Negative controls (CSP or the Mermaid `secure` list removed, escaping removed) must make it fail. **Rollback Plan:** branch only, nothing pushed.
+
+**Design choices (before code):**
+- Playwright for Python, pinned exactly, as a document-repo `dev` extra (the runtime stays stdlib-only). Chromium installed only in the `Document Repo Tests` job (`python -m playwright install --with-deps chromium`), not a new job: the job name is a required check.
+- Tests skip when Playwright or its browser is missing, EXCEPT when `DOCUMENT_REPO_BROWSER=1` (set only in that job), where they fail. So Python Compat does not need a browser, and CI cannot skip silently.
+- The loopback leg runs the exact server one-liner extracted from SKILL.md, so text drift breaks the test.
+- Hostile inputs reuse `hostile_model()` and add Mermaid sources: a KaTeX label with `<img onerror>`, `%%{init}%%` with `fontFamily`/`themeCSS` `@import url(...)`, front-matter `config:`, `securityLevel:"loose"`, `click ... href "javascript:"`, `classDef` with `url()`, a malformed diagram. Network is detected with a local beacon server plus Playwright request events.
+- Not in scope: the old Mermaid 11.4.1 negative fixture (needs git history; CI clones shallow), a Firefox leg (RI-2 stays unverified), axe-core (QA-13).
+- Monitoring: add document-repo to Dependabot pip so the Playwright pin is watched. Version: personal-plugin 11.13.1 (pyproject change).
