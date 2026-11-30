@@ -356,17 +356,23 @@ def lang_for(rel: str):
     return result
 
 
-def test_every_scoped_pattern_has_a_home_case() -> None:
-    """A pattern scoped to some languages must be exercised in one of them."""
+def test_every_pattern_has_a_home_case() -> None:
+    """Every pattern, the global group included, must be exercised where it applies (QA-01).
+
+    The global group used to be skipped here, and none of its patterns had a case. Each pattern
+    needs a ``SCOPED_HOME`` line in a language it covers, or an example of its own in
+    ``test_guard_tables.DIRECTIVE_EXAMPLES``, which checks every language it covers.
+    """
+    from test_guard_tables import DIRECTIVE_EXAMPLES
+
     for pattern, scope in guards_mod.DIRECTIVE_SCOPES:
-        if scope is None:
-            continue
         homes = [
             line
             for rel, line in SCOPED_HOME
-            if lang_for(rel).name in scope and pattern.search(line)
-        ]
-        assert homes, f"no home-language case for {pattern.pattern!r} scoped to {sorted(scope)}"
+            if (scope is None or lang_for(rel).name in scope) and pattern.search(line)
+        ] + [line for line in DIRECTIVE_EXAMPLES if pattern.search(line)]
+        where = "every language" if scope is None else sorted(scope)
+        assert homes, f"no home case for {pattern.pattern!r} ({where})"
 
 
 def test_scope_names_are_real_languages() -> None:

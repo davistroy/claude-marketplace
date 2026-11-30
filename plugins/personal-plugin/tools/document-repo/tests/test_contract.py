@@ -12,6 +12,7 @@ skill to match.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -144,7 +145,14 @@ def test_verify_keys(documented_repo, capsys) -> None:
     assert out and all(set(entry) == documented("SKILL.md", "It prints a list of") for entry in out)
 
 
-def test_commit_and_backstop_keys(documented_repo, capsys) -> None:
+def test_commit_and_backstop_keys(documented_repo, capsys, monkeypatch) -> None:
+    # The tool runs plain git: give it an identity and no global or system config, as
+    # test_commit.py does, so the developer's git setup plays no part.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.com")
     repo, base = documented_repo[0], documented_repo[1]
     (repo / "db" / "store.py").write_text("# Holds x.\nx = 1\n")
     argv = ["commit", "--repo", str(repo), "--verify-against", "HEAD", "-m", "docs", "--"]
