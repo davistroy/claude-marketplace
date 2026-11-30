@@ -307,7 +307,17 @@ def require_matches_commit(top: Path, manifest: dict[str, Any]) -> None:
     preferred. ``ValueError`` names up to five differing paths; a commit whose tree git cannot
     list is refused too.
     """
-    commit = resolve_commit(top, manifest["source_commit"])
+    sha = manifest["source_commit"]
+    kind = _git(top, "cat-file", "-t", sha)
+    if kind.returncode == 0 and kind.stdout.strip() != b"commit":
+        # An object that exists but is not a commit (a blob or tree id written in to make the
+        # commit look "gone") is refused, never read as a squash merge.
+        found = kind.stdout.decode("ascii", "replace").strip()
+        raise ValueError(
+            f"source_commit {sha} names a {found}, not a commit: restore explorer/data from git, "
+            "or run a full rebuild"
+        )
+    commit = resolve_commit(top, sha)
     if commit is None:
         return
     actual = tree_entries(top, commit)

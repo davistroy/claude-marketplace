@@ -11,7 +11,7 @@ Every commit the skill makes in the target goes through `document_repo commit`: 
 ## The command
 
 ```bash
-python3 -I "$TOOL" commit --repo "$TARGET" --verify-against HEAD \
+python3 -I -S "$TOOL" commit --repo "$TARGET" --verify-against HEAD \
   -m "docs(<module id>): add explanatory comments" \
   -m "Comment-only change, verified by document-repo verify." \
   -- <path> <path> ...
@@ -115,7 +115,7 @@ If the two values differ, the command wrote to the tree. Look at `git -C "$TARGE
 The per-commit checks cover each commit. The backstop covers the branch as a whole, the restore commits included. Paste the base sha from `$RUN_DIR/base.txt` as a literal:
 
 ```bash
-python3 -I "$TOOL" backstop --repo "$TARGET" --base <base sha>
+python3 -I -S "$TOOL" backstop --repo "$TARGET" --base <base sha>
 ```
 
 It verifies every path that differs from the base (Markdown and the explorer output excepted, as for `--no-content-check`) and lists `git status --porcelain -uall`. A committed path is judged from the commits themselves (the base blob against the HEAD blob), never from the work tree, so a flag that hides the work tree from `git status` cannot pass a committed change. A path flagged `assume-unchanged` or `skip-worktree`, or whose work-tree bytes are not HEAD's although `git status` is clean, fails; so does a path that differs from the base only in the work tree. Both blobs are read as git stores them (no line-ending conversion), so a committed LF to CRLF change fails. Attributes that no commit holds fail the run too, reported under the path `.gitattributes`: a `.git/info/attributes`, per-user or system attributes file with any rule, `attr.tree` or `GIT_ATTR_SOURCE`, and any `.gitattributes` in the repository (any case, ignored directories included) that is untracked, flagged `assume-unchanged` or `skip-worktree`, or differs from HEAD. They decide how git converts files, so they would decide what is judged. `commit --verify-against` refuses the same before it commits (`precheck`), and `verify` refuses each file under such an attribute file. It prints `{"ok", "base", "verify", "status"}`.

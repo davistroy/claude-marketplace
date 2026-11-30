@@ -6,7 +6,7 @@ Fill the `{placeholders}`, prepend the preamble, and pass each prompt to the Age
 |-------------|-------|
 | `{TARGET}` | Git top level of the repo being documented |
 | `{RUN_DIR}` | `$TARGET/.document-repo/run-<UTC timestamp>`, a new directory for every run. Create it with `modules/`, `comments/` and `docs/` inside before dispatching, so agents can write there. `$TARGET/.document-repo/.gitignore` holds `*`, so nothing in a run directory is tracked. |
-| `{SKILL_DIR}`, `{TOOL}` | The skill directory, and the launcher `tools/document-repo/run.py` in the plugin, always run as `python3 -I "{TOOL}"` |
+| `{SKILL_DIR}`, `{TOOL}` | The skill directory, and the launcher `tools/document-repo/run.py` in the plugin, always run as `python3 -I -S "{TOOL}"` |
 | `{id}`, `{path}`, `{files}` | One entry of `modules.final.json`: the module id, its path, and the files it owns |
 | `{all_module_ids}` | Every module id in `modules.final.json` |
 | `{entry_candidates_in_module}` | The inventory's `entry_candidates` whose path is in `{files}`, plus each manifest hint (`package.json`, `pyproject.toml`) whose target after `->` is in `{files}`. SKILL.md gives the full rule. |
@@ -62,7 +62,7 @@ Rules:
   module's own id. dependencies.external holds package names.
 
 When done, run:
-python3 -I -c "import json;d=json.load(open('{RUN_DIR}/modules/{id}.json'));assert d['module']['id']=='{id}'"
+python3 -I -S -c "import json;d=json.load(open('{RUN_DIR}/modules/{id}.json'));assert d['module']['id']=='{id}'"
 ```
 
 ## 2. Synthesizer (Phase 1, one agent, after all analysts)
@@ -112,7 +112,7 @@ Rules:
   root, such as README.md or docs/ARCHITECTURE.md.
 
 When done, run:
-python3 -I -c "import json;d=json.load(open('{RUN_DIR}/system.json'));assert set(d)=={'project','architecture','flows','glossary','paths','agent_notes'}"
+python3 -I -S -c "import json;d=json.load(open('{RUN_DIR}/system.json'));assert set(d)=={'project','architecture','flows','glossary','paths','agent_notes'}"
 ```
 
 `{UPDATE_LINE}` in an update run: `Update run: the base model is {BASE_MODEL}. Start from it and keep every statement that is still true. These modules changed since {SINCE}: {affected_modules}.`
@@ -136,7 +136,7 @@ or below it to old_string until it is unique. Never change or remove an
 existing line. Keep the file's line endings.
 
 After each file, run:
-python3 -I "{TOOL}" verify --repo "{TARGET}" --before HEAD <path>
+python3 -I -S "{TOOL}" verify --repo "{TARGET}" --before HEAD <path>
 Read "detail" in the JSON result. If "ok" is false, restore the file with
 git -C "{TARGET}" checkout HEAD -- <path> and try once more with fewer, simpler
 insertions that avoid the rule "detail" names. If it fails again, restore it
@@ -164,7 +164,7 @@ For each module id in {ids}, write the body of the `module` section for
 README" template, and the "Rules for every body" in
 {SKILL_DIR}/references/doc-templates.md.
 For each id, write the body to {RUN_DIR}/docs/<id>.md, then run:
-python3 -I "{TOOL}" upsert-section --repo "{TARGET}" --file "{TARGET}/<module.path>/README.md" --section module --content-file "{RUN_DIR}/docs/<id>.md"
+python3 -I -S "{TOOL}" upsert-section --repo "{TARGET}" --file "{TARGET}/<module.path>/README.md" --section module --content-file "{RUN_DIR}/docs/<id>.md"
 Skip the root module (path ".") and any module whose status is not_analyzed:
 the root README is written separately. If upsert-section exits 2, do not retry.
 Copy its message into your reply. Never edit README text outside the markers.

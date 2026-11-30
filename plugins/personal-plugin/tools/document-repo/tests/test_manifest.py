@@ -871,6 +871,19 @@ def test_a_forged_manifest_is_refused_while_its_commit_exists(
     assert "does not match the tree of source_commit" in err and ROUTES_PATH in err
 
 
+def test_a_source_commit_naming_a_non_commit_object_is_refused(make_repo, git) -> None:
+    """Round-2 review: a blob id as source_commit must not read as "commit gone"."""
+    repo = make_repo({"a.py": "x = 1\n"})
+    since = _head(git, repo)
+    manifest = record_manifest(repo, since)
+    blob = git(repo, "rev-parse", "HEAD:a.py").strip()
+    tree = git(repo, "rev-parse", "HEAD^{tree}").strip()
+    for oid, kind in ((blob, "blob"), (tree, "tree")):
+        manifest["source_commit"] = oid
+        with pytest.raises(ValueError, match=f"names a {kind}, not a commit"):
+            compute_changes(repo, {"source_commit": oid}, {"modules": []}, manifest)
+
+
 def test_a_manifest_listing_a_path_its_commit_lacks_is_refused(make_repo, git) -> None:
     repo = make_repo({"a.py": "x = 1\n"})
     since = _head(git, repo)

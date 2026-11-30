@@ -3,7 +3,7 @@
 Every generated block of documentation sits between two marker lines and is written with `upsert-section`:
 
 ```bash
-python3 -I "{TOOL}" upsert-section --repo "{TARGET}" --file <file> --section <name> --content-file <tmp.md>
+python3 -I -S "{TOOL}" upsert-section --repo "{TARGET}" --file <file> --section <name> --content-file <tmp.md>
 ```
 
 Run the command as written in your prompt, with `{TOOL}` already filled in. Do not rely on a `$TOOL` variable: a subagent's shell does not have it, and no shell keeps variables between Bash calls.

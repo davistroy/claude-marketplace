@@ -58,7 +58,7 @@ def hostile_cwd(tmp_path: Path) -> tuple[Path, Path]:
 def _launch(cwd: Path, *argv: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "PYTHONPATH": str(cwd), "PYTHONSTARTUP": str(cwd / "json.py")}
     return subprocess.run(
-        [sys.executable, "-I", str(LAUNCHER), *argv],
+        [sys.executable, "-I", "-S", str(LAUNCHER), *argv],
         cwd=cwd,
         capture_output=True,
         text=True,
@@ -119,7 +119,10 @@ def test_launcher_resolves_its_src_through_a_symlink(tmp_path: Path, hostile_cwd
     link.parent.mkdir()
     link.symlink_to(LAUNCHER)
     proc = subprocess.run(
-        [sys.executable, "-I", str(link), "--version"], cwd=cwd, capture_output=True, text=True
+        [sys.executable, "-I", "-S", str(link), "--version"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
     )
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout)["version"] == __version__
@@ -156,7 +159,7 @@ def test_every_python_the_skill_text_runs_is_isolated() -> None:
     bare = [
         f"{name}: {text[max(0, m.start() - 40) : m.end() + 40]!r}"
         for name, text in _skill_texts().items()
-        for m in re.finditer(r"(?<!```)\bpython3?\b(?!\s+-I\b)", text)
+        for m in re.finditer(r"(?<!```)\bpython3?\b(?!\s+-I\s+-S\b)", text)
     ]
     assert not bare, "\n".join(bare)
 
@@ -165,10 +168,10 @@ def test_every_tool_call_in_the_skill_text_goes_through_the_launcher() -> None:
     """Each command line that names a subcommand runs ``python3 -I "<launcher>"``."""
     texts = _skill_texts()
     calls = [
-        m.group(0) for text in texts.values() for m in re.finditer(r'python3 -I "[^"]+"', text)
+        m.group(0) for text in texts.values() for m in re.finditer(r'python3 -I -S "[^"]+"', text)
     ]
     assert len(calls) >= 25, calls
-    allowed = {'python3 -I "$TOOL"', 'python3 -I "{TOOL}"'}
+    allowed = {'python3 -I -S "$TOOL"', 'python3 -I -S "{TOOL}"'}
     assert set(calls) <= allowed, set(calls) - allowed
 
 
@@ -176,8 +179,9 @@ def test_setup_gates_the_version_output_in_the_shell() -> None:
     text = _skill_texts()["SKILL.md"]
     setup = text[text.index("## Setup") : text.index("## Agent dispatch")]
     assert 'TOOL="$PLUGIN_DIR/tools/document-repo/run.py"' in setup
-    assert f'python3 -I "$TOOL" --version --expect-contract {CONTRACT_VERSION}' in setup
-    assert f'd.get("contract")=={CONTRACT_VERSION}' in setup
+    assert f'python3 -I -S "$TOOL" --version --expect-contract {CONTRACT_VERSION}' in setup
+    assert f'd["contract"]=={CONTRACT_VERSION}' in setup
+    assert 'type(d["contract"]) is int' in setup and 'd["tool"]=="document_repo"' in setup
     assert 'set(d)=={"tool","version","contract"}' in setup
 
 
@@ -185,8 +189,8 @@ def test_setup_version_gate_fails_closed(tmp_path: Path) -> None:
     """Run Setup's gate pipeline against good and forged ``--version`` output."""
     text = _skill_texts()["SKILL.md"]
     setup = text[text.index("## Setup") : text.index("## Agent dispatch")]
-    gate = next(line for line in setup.splitlines() if 'd.get("contract")' in line)
-    assert gate.startswith("printf '%s' \"$VERSION_JSON\" | python3 -I -c ")
+    gate = next(line for line in setup.splitlines() if 'd["contract"]' in line)
+    assert gate.startswith("printf '%s' \"$VERSION_JSON\" | python3 -I -S -c ")
     good = json.dumps({"tool": "document_repo", "version": "1", "contract": CONTRACT_VERSION})
     forged = [
         json.dumps({"tool": "document_repo", "version": "1", "contract": CONTRACT_VERSION + 1}),
@@ -196,6 +200,13 @@ def test_setup_version_gate_fails_closed(tmp_path: Path) -> None:
         "[1]",
         "",
         "not json",
+        # Round-2 review: a float equal to the contract, a duplicate key, a wrong tool name,
+        # and a non-string version all passed the first gate.
+        '{"tool": "document_repo", "version": "1", "contract": %d.0}' % CONTRACT_VERSION,
+        '{"tool": "document_repo", "version": "1", "contract": 1, "contract": %d}'
+        % CONTRACT_VERSION,
+        json.dumps({"tool": "x", "version": "1", "contract": CONTRACT_VERSION}),
+        json.dumps({"tool": "document_repo", "version": None, "contract": CONTRACT_VERSION}),
     ]
     script = f'VERSION_JSON="$1"\n{gate}\necho PASSED'
     for value, passes in [(good, True)] + [(f, False) for f in forged]:
@@ -219,3 +230,36 @@ def test_setup_version_gate_fails_closed(tmp_path: Path) -> None:
 def test_the_forbidden_patterns_catch_the_old_invocations(line: str) -> None:
     """The doc guard must be able to fail: each old form trips at least one pattern."""
     assert any(pattern.search(line) for pattern, _ in _FORBIDDEN), line
+
+
+def test_an_interpreter_inside_the_work_tree_is_refused(tmp_path: Path) -> None:
+    """Round-2 review: a target's own venv owns the interpreter, which no flag can isolate."""
+    repo = tmp_path / "target"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    venv = repo / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    # Run the launcher with sys.executable pointed at a file inside the tree, as a venv's
+    # interpreter would be (a real venv copy is too slow and platform-bound for a unit test).
+    probe = (
+        "import runpy,sys; sys.executable=sys.argv[1]; sys.argv=[sys.argv[2], '--version']; "
+        "runpy.run_path(sys.argv[0], run_name='__main__')"
+    )
+    real = venv / "python3"
+    real.write_text("")
+    proc = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", probe, str(real), str(LAUNCHER)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 2, (proc.stdout, proc.stderr)
+    assert "inside the git work tree" in proc.stderr
+    assert not proc.stdout
+    outside = subprocess.run(
+        [sys.executable, "-I", "-S", str(LAUNCHER), "--version"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    assert outside.returncode == 0, outside.stderr
