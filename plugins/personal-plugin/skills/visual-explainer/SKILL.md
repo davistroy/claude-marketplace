@@ -2,7 +2,7 @@
 name: visual-explainer
 description: Transform text or documents into AI-generated infographic pages that explain concepts visually, using Gemini Pro 3 for generation and Claude Vision for quality evaluation. Generation is paid and billed per image, so it runs only when invoked explicitly.
 effort: high
-allowed-tools: Read, Write, Bash(python:*), Bash(pip:*), WebSearch, WebFetch, AskUserQuestion
+allowed-tools: Read, Write, Bash(python:*), Bash(pip:*), Bash(test:*), Bash(cd:*), Bash(pwd:*), Bash(printf:*), Bash(echo:*), WebSearch, WebFetch, AskUserQuestion
 disable-model-invocation: true
 ---
 
@@ -88,7 +88,7 @@ The system automatically selects appropriate page types based on content:
 |--------|----------|
 | `.md`, `.txt` | Direct text extraction |
 | `.docx` | Requires `python-docx` - extracts paragraphs preserving headings |
-| `.pdf` | Requires `PyPDF2` - extracts text content |
+| `.pdf` | Requires `pypdf` - extracts text content |
 | URL | Requires `beautifulsoup4` - fetches and extracts main content |
 | Web content | **Best practice**: Save as markdown first for reproducibility and future reference |
 
@@ -139,32 +139,48 @@ Understanding what the Python tool handles vs what you (Claude) must do:
 
 ### Phase 1: Setup and Dependency Check
 
-The tool is bundled at `../tools/visual-explainer/` relative to this skill file.
+The tool is bundled in this plugin at `tools/visual-explainer/`.
 
-**Step 1: Set Up Tool Path**
+**Step 1: Find the tool from this skill's own directory**
+
+Never search the home directory for it. Put the base directory the loader
+printed for this skill (the "Base directory for this skill" line above this
+text) in place of `<skill dir>`:
 
 ```bash
-# Determine the plugin directory
-PLUGIN_DIR="${CLAUDE_PLUGIN_ROOT:-/path/to/plugins/personal-plugin}"
-TOOL_SRC="$PLUGIN_DIR/tools/visual-explainer/src"
+SKILL_DIR="<skill dir>"
+test -f "$SKILL_DIR/SKILL.md" || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/visual-explainer}"
+test -n "$SKILL_DIR" && test -f "$SKILL_DIR/SKILL.md" || { echo "cannot find this skill's directory: stop"; exit 1; }
+TOOL="$(cd "$SKILL_DIR/../.." && pwd -P)/tools/visual-explainer/run.py"
+test -f "$TOOL" || { echo "visual-explainer tool not found: stop"; exit 1; }
+printf 'TOOL=%s\n' "$TOOL"
 ```
+
+Shell state does not persist between Bash calls: write the printed path
+literally wherever this file writes `$TOOL`. **Always run the tool as
+`python -I -S "$TOOL" ...`** (ADR-0013). Python's `-m` and `-c` modes put the
+current directory first on the import path, so a `json.py` in the user's repo
+would run instead of the tool. `run.py` refuses an interpreter that lives
+inside the current git work tree (a repo's `.venv`), and only then loads
+site-packages for the packages below. `-I` hides the user site, so packages
+installed with `pip install --user` are not seen; install them into the
+interpreter's own site-packages.
 
 **Step 2: Check Dependencies**
 
-The tool automatically checks dependencies when run. You can also do a dry-run to verify setup:
-
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m visual_explainer --dry-run --input "test content"
+python -I -S "$TOOL" --version
 ```
 
+This imports the whole CLI, so a missing package fails here with its name.
 Required packages:
 - Core: `google-genai`, `anthropic`, `httpx`, `python-dotenv`, `pydantic`, `aiofiles`, `rich`, `pillow`
-- Optional (format-specific): `python-docx` (DOCX), `PyPDF2` (PDF), `beautifulsoup4` (URLs)
+- Optional (format-specific): `python-docx` (DOCX), `pypdf` (PDF), `beautifulsoup4` (URLs)
 
 **If packages are missing, install them:**
 ```bash
 pip install google-genai anthropic httpx python-dotenv pydantic aiofiles rich pillow
-pip install python-docx PyPDF2 beautifulsoup4  # Optional, for specific formats
+pip install python-docx pypdf beautifulsoup4  # Optional, for specific formats
 ```
 
 ### Phase 2: API Key Setup (if needed)
@@ -206,15 +222,15 @@ Please provide your input in one of these formats:
 
 ### Phase 4: Content Analysis
 
-After receiving input, run concept analysis:
+After receiving input, run concept analysis as a dry run. The CLI has no
+subcommands: `--dry-run` analyzes the content, plans the images and prints the
+plan without generating any (the analysis is cached, so Phase 7 reuses it):
 
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m visual_explainer analyze \
-  --input "<input_text_or_path>" \
-  --output-json
+python -I -S "$TOOL" --input "<input_text_or_path>" --dry-run
 ```
 
-Display the analysis summary. Sample output: see `plugins/personal-plugin/skills/visual-explainer/references/output-samples.md` ("Phase 4: Content Analysis Summary").
+Display the analysis summary from that plan. Sample output: see `plugins/personal-plugin/skills/visual-explainer/references/output-samples.md` ("Phase 4: Content Analysis Summary").
 
 ### Phase 5: Style Selection (Interactive)
 
@@ -309,8 +325,9 @@ Display the plan above as text, then confirm with `AskUserQuestion`:
 Execute the full generation pipeline:
 
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m visual_explainer generate \
+python -I -S "$TOOL" \
   --input "<input_text_or_path>" \
+  --image-count <n> \
   --style "<selected_style>" \
   --max-iterations <n> \
   --aspect-ratio "<ratio>" \
@@ -319,6 +336,10 @@ PYTHONPATH="$TOOL_SRC" python -m visual_explainer generate \
   --pass-threshold <threshold> \
   --concurrency <n>
 ```
+
+Pass `--image-count` only when the user changed the plan's count in Phase 6
+(the default, 0, keeps the analysis's recommendation). Add `--infographic` for
+infographic mode and `--json` for one machine-readable result on stdout.
 
 **Progress Display Format:** see `plugins/personal-plugin/skills/visual-explainer/references/output-samples.md` ("Phase 7: Progress Display Format") for a sample of this display.
 
@@ -331,7 +352,7 @@ Sample output: see `plugins/personal-plugin/skills/visual-explainer/references/o
 If generation was interrupted, resume with:
 
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m visual_explainer generate \
+python -I -S "$TOOL" \
   --resume "./output/visual-explainer-[topic]-[timestamp]/checkpoint.json"
 ```
 

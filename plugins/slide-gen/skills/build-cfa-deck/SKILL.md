@@ -26,11 +26,15 @@ No API key needed — content generation happens in this Claude Code session usi
 !`CFA_ASSETS_DIR=${CFA_ASSETS_DIR:-~/dev/stratfield/slide-generator/examples}; [ -f "$CFA_ASSETS_DIR/cfa-brand-guidelines-for-ppt.md" ] && wc -l "$CFA_ASSETS_DIR/cfa-brand-guidelines-for-ppt.md" || echo "Guidelines: MISSING at $CFA_ASSETS_DIR/cfa-brand-guidelines-for-ppt.md"`
 
 **python-pptx:**
-!`python3 -c "import pptx; print('python-pptx: OK')" 2>/dev/null || echo "python-pptx: NOT INSTALLED — run: pip install python-pptx --break-system-packages"`
+!`python3 -I -c "import pptx; print('python-pptx: OK')" 2>/dev/null || echo "python-pptx: NOT INSTALLED — run: pip install python-pptx --break-system-packages"`
 
 ## Prerequisites
 
 - `python-pptx` installed (`pip install python-pptx --break-system-packages`)
+- Every `python3` here runs with `-I`, so a `.py` file in the working directory can never
+  shadow a module. `-I` also hides the user site: a python-pptx that pip put there
+  ("Defaulting to user installation") reads as not installed, so install it into the
+  interpreter's own site-packages.
 - **python-pptx 1.0.2 is the verified version.** Slide removal (`references/cfa-deck-helpers.md`)
   relies on `Presentation.slides._sldIdLst` and `PresentationPart.drop_rel()`. `_sldIdLst` is a
   private (leading-underscore) attribute with no documented public equivalent — if a different
@@ -86,7 +90,7 @@ Internalize these critical rules before generating content:
 Run this to get the exact layout names from the template:
 
 ```bash
-python3 -c "
+python3 -I -c "
 import os
 from pptx import Presentation
 cfa_dir = os.path.expanduser(os.environ.get('CFA_ASSETS_DIR', '~/dev/stratfield/slide-generator/examples'))
@@ -181,12 +185,12 @@ to construct the path dynamically, so the script respects the environment variab
 ### Step 5: Run the Build Script
 
 ```bash
-python3 .tmp/build_cfa_deck.py
+python3 -I .tmp/build_cfa_deck.py
 ```
 
 Verify the output:
 ```bash
-python3 -c "
+python3 -I -c "
 from pptx import Presentation
 import sys
 prs = Presentation(sys.argv[1])
@@ -214,7 +218,7 @@ Tell the user:
 | `Template not found` | Wrong path or `CFA_ASSETS_DIR` incorrect | Verify `CFA PPT Template2.pptx` exists at `${CFA_ASSETS_DIR}/`; check `CFA_ASSETS_DIR` environment variable |
 | `Guidelines not found` | Wrong path or `CFA_ASSETS_DIR` incorrect | Verify `cfa-brand-guidelines-for-ppt.md` exists at `${CFA_ASSETS_DIR}/`; check `CFA_ASSETS_DIR` environment variable |
 | `Layout not found` | Layout name mismatch | Script falls back to blank layout — check template layout names |
-| `Slide removal fails` | python-pptx version mismatch — `_sldIdLst`/`drop_rel` are private APIs verified only on 1.0.2 | Confirm installed version (`python3 -c "import pptx; print(pptx.__version__)"`); if it differs from 1.0.2, re-verify the two calls in `references/cfa-deck-helpers.md` against a scratch copy of the template before proceeding |
+| `Slide removal fails` | python-pptx version mismatch — `_sldIdLst`/`drop_rel` are private APIs verified only on 1.0.2 | Confirm installed version (`python3 -I -c "import pptx; print(pptx.__version__)"`); if it differs from 1.0.2, re-verify the two calls in `references/cfa-deck-helpers.md` against a scratch copy of the template before proceeding |
 | `Font not rendering` | Apercu not installed locally | Template embeds fonts — they render on open in PowerPoint |
 | `Output too small (< 30KB)` | Slides not built properly | Check for python-pptx errors in script output |
 

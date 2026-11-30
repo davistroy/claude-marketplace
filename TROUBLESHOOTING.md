@@ -357,7 +357,7 @@ Example:
 
 1. Validate the JSON file:
    ```bash
-   python -m json.tool reference/questions-*.json
+   python -I -S -m json.tool reference/questions-*.json
    ```
 
 2. Common JSON issues:
@@ -536,7 +536,7 @@ ls -la reports/ reference/
 
 1. Check answer file format:
    ```bash
-   python -m json.tool reference/answers-*.json | head -20
+   python -I -S -m json.tool reference/answers-*.json | head -20
    ```
 
 2. Look for metadata section with status:

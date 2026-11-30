@@ -4,7 +4,7 @@
 
 **Consumers:** The Claude, OpenAI, and Gemini research-leg subagents dispatched from `research-topic/SKILL.md` Phase 4. Each dispatched subagent is instructed (via the Subagent Prompt Template) to Read this file for its provider's protocol before making its API call.
 
-**Conventions used below:** `[BRACKETED]` tokens are placeholders the dispatching subagent substitutes with real values it was given (model name, prompt text, and `[TIMESTAMP]` — the same run timestamp already used in its `reports/research-[SLUG]-[TIMESTAMP].md` output path). Reusing `[TIMESTAMP]` in temp filenames keeps them unique per run without inventing a second value. All `curl` calls are bounded with `--max-time`/`--connect-timeout` so a hung connection cannot block indefinitely — the 180-iteration poll loops bound poll *count*, not any single call's duration. **The Claude leg is the exception to the "bounded call" reading:** its `--max-time` now bounds a long-lived streaming transfer, so it caps total generation time rather than a round trip, and because that call is piped its transport status must be read from `PIPESTATUS`, never from `$?`. Every submit (POST) response is checked for a valid ID and no `error` body before the poll loop is entered; a failed submit exits immediately instead of polling a nonexistent job.
+**Conventions used below:** `[BRACKETED]` tokens are placeholders the dispatching subagent substitutes with real values it was given (model name, prompt text, and `[TIMESTAMP]` — the same run timestamp already used in its `reports/research-[SLUG]-[TIMESTAMP].md` output path). Reusing `[TIMESTAMP]` in temp filenames keeps them unique per run without inventing a second value. `[PLUGIN_DIR]` is the personal-plugin directory that `/research-topic` resolved from its own skill directory and passed in the dispatch prompt; never search the home directory for it, which can pick a dev checkout or an older copy of `research-sse`. Every local `python3` here runs with `-I -S` (ADR-0013): `-c` and `-m` otherwise put the current directory ahead of the standard library on the import path. All `curl` calls are bounded with `--max-time`/`--connect-timeout` so a hung connection cannot block indefinitely — the 180-iteration poll loops bound poll *count*, not any single call's duration. **The Claude leg is the exception to the "bounded call" reading:** its `--max-time` now bounds a long-lived streaming transfer, so it caps total generation time rather than a round trip, and because that call is piped its transport status must be read from `PIPESTATUS`, never from `$?`. Every submit (POST) response is checked for a valid ID and no `error` body before the poll loop is entered; a failed submit exits immediately instead of polling a nonexistent job.
 
 ---
 
@@ -17,8 +17,9 @@ Streaming — one long-lived call, no polling. There is still exactly one reques
 **Request** (use Bash — this block reads the `PIPESTATUS` array, so run it as one bash invocation, top to bottom; splitting it across calls loses the transport status):
 
 ```bash
-PLUGIN_DIR="${CLAUDE_PLUGIN_ROOT:-$(find ~ -path '*/plugins/personal-plugin' -type d 2>/dev/null | head -1)}"
-TOOL_SRC="$PLUGIN_DIR/tools/research-sse/src"
+PLUGIN_DIR="[PLUGIN_DIR]"
+TOOL="$PLUGIN_DIR/tools/research-sse/run.py"
+[ -f "$TOOL" ] || { echo "Anthropic request aborted: research-sse not found under $PLUGIN_DIR"; exit 1; }
 BODY=/tmp/claude-research-body-[TIMESTAMP].md
 META=/tmp/claude-research-meta-[TIMESTAMP].txt
 HDR=/tmp/claude-research-headers-[TIMESTAMP].txt
@@ -27,10 +28,15 @@ CURLERR=/tmp/claude-research-curl-[TIMESTAMP].txt
 # Preflight. The exit codes this block branches on are a CONTRACT, and this
 # file's copy of that contract is a label, not the thing itself. Confirm the
 # tool still implements it before spending a multi-minute request on it.
-PYTHONPATH="$TOOL_SRC" python3 -c 'import research_sse.accumulator as a
+# The tool prints its own contract (--exit-codes); it is read through the
+# isolated launcher, never imported in -c mode (ADR-0013).
+EXIT_CODES=$(python3 -I -S "$TOOL" --exit-codes) \
+  || { echo "Anthropic request aborted: research-sse preflight failed"; exit 1; }
+printf '%s' "$EXIT_CODES" | python3 -I -S -c 'import json, sys
 want = {"EXIT_OK": 0, "EXIT_REFUSAL": 4, "EXIT_INCOMPLETE": 5,
         "EXIT_STREAM_ERROR": 6, "EXIT_NO_STREAM": 7, "EXIT_EMPTY_OUTPUT": 8}
-drift = {k: (v, getattr(a, k, None)) for k, v in want.items() if getattr(a, k, None) != v}
+got = json.load(sys.stdin)
+drift = {k: (v, got.get(k)) for k, v in want.items() if type(got.get(k)) is not int or got.get(k) != v}
 raise SystemExit("research-sse exit contract drifted (want, got): %r" % drift if drift else 0)' \
   || { echo "Anthropic request aborted: research-sse preflight failed"; exit 1; }
 
@@ -55,7 +61,7 @@ curl -sS --no-buffer --dump-header "$HDR" \
       "content": "[ESCAPED RESEARCH PROMPT]"
     }]
   }' 2>"$CURLERR" \
-  | PYTHONPATH="$TOOL_SRC" python3 -m research_sse >"$BODY" 2>"$META"
+  | python3 -I -S "$TOOL" >"$BODY" 2>"$META"
 PIPE=("${PIPESTATUS[@]}")   # MUST be the very next statement. Any command in
 CURL_EXIT=${PIPE[0]}        # between overwrites it, and a bare `$?` here would
 ACC_EXIT=${PIPE[1]}         # report only the accumulator — a timeout, DNS
@@ -92,7 +98,7 @@ fi
 
 # 3. Success (exit 0 covers BOTH a normal completion and truncation at the
 #    ceiling). The truncation marker is metadata, never an exit status.
-TRUNCATED=$(sed -n 's/^research-sse-meta: //p' "$META" | python3 -c 'import json, sys
+TRUNCATED=$(sed -n 's/^research-sse-meta: //p' "$META" | python3 -I -S -c 'import json, sys
 try:
     print("true" if json.load(sys.stdin).get("truncated") else "false")
 except Exception:
@@ -160,7 +166,7 @@ RAW=$(curl -s -w '\n%{http_code}' --max-time 60 --connect-timeout 10 \
 CURL_EXIT=$?
 HTTP_CODE=$(echo "$RAW" | tail -n1)
 RESPONSE=$(echo "$RAW" | sed '$d')
-RESPONSE_ID=$(echo "$RESPONSE" | python3 -c "import sys,json
+RESPONSE_ID=$(echo "$RESPONSE" | python3 -I -S -c "import sys,json
 try:
     print(json.load(sys.stdin).get('id',''))
 except Exception:
@@ -169,7 +175,7 @@ except Exception:
 # Fast-fail: do not enter the 30-minute poll loop for a submit that never
 # produced a job (curl failure, HTTP error, or empty id).
 if [ "$CURL_EXIT" -ne 0 ] || [ "$HTTP_CODE" -ge 400 ] || [ -z "$RESPONSE_ID" ]; then
-  ERROR_MSG=$(echo "$RESPONSE" | python3 -c "import sys,json
+  ERROR_MSG=$(echo "$RESPONSE" | python3 -I -S -c "import sys,json
 try:
     d = json.load(sys.stdin)
     print(d.get('error', {}).get('message', 'unknown error') if isinstance(d, dict) else 'unknown error')
@@ -215,7 +221,7 @@ for i in $(seq 1 180); do
     exit 1
   fi
 
-  STATE=$(echo "$STATUS" | python3 -c "import sys,json
+  STATE=$(echo "$STATUS" | python3 -I -S -c "import sys,json
 try:
     print(json.load(sys.stdin).get('status',''))
 except Exception:
@@ -274,7 +280,7 @@ RAW=$(curl -s -w '\n%{http_code}' --max-time 60 --connect-timeout 10 \
 CURL_EXIT=$?
 HTTP_CODE=$(echo "$RAW" | tail -n1)
 RESPONSE=$(echo "$RAW" | sed '$d')
-INTERACTION_ID=$(echo "$RESPONSE" | python3 -c "import sys,json
+INTERACTION_ID=$(echo "$RESPONSE" | python3 -I -S -c "import sys,json
 try:
     print(json.load(sys.stdin).get('name','').split('/')[-1])
 except Exception:
@@ -283,7 +289,7 @@ except Exception:
 # Fast-fail: do not enter the 30-minute poll loop for a submit that never
 # produced an interaction (curl failure, HTTP error, or empty id).
 if [ "$CURL_EXIT" -ne 0 ] || [ "$HTTP_CODE" -ge 400 ] || [ -z "$INTERACTION_ID" ]; then
-  ERROR_MSG=$(echo "$RESPONSE" | python3 -c "import sys,json
+  ERROR_MSG=$(echo "$RESPONSE" | python3 -I -S -c "import sys,json
 try:
     d = json.load(sys.stdin)
     print(d.get('error', {}).get('message', 'unknown error') if isinstance(d, dict) else 'unknown error')
@@ -329,7 +335,7 @@ for i in $(seq 1 180); do
     exit 1
   fi
 
-  STATE=$(echo "$STATUS" | python3 -c "import sys,json
+  STATE=$(echo "$STATUS" | python3 -I -S -c "import sys,json
 try:
     print(json.load(sys.stdin).get('state',''))
 except Exception:

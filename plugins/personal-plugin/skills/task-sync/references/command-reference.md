@@ -1,10 +1,14 @@
 # task-sync Command Reference
 
-Every subcommand below is invoked the same way:
+Every subcommand below is invoked the same way, through the isolated launcher
+(`$TOOL` is the `run.py` path SKILL.md's Setup prints; write it literally):
 
 ```bash
-PYTHONPATH="$TOOL_SRC" python3 -m task_sync <command> [args...] [--tasks <path>]
+python3 -I -S "$TOOL" <command> [args...] [--tasks <path>]
 ```
+
+Never `-m`, `-c` or `PYTHONPATH`: those put the current directory (the user's
+repo) ahead of the standard library on the import path (ADR-0013).
 
 `--tasks` defaults to `tasks.json` in the current working directory and is
 accepted by every subcommand. Every mutating command (`init` when creating,
@@ -15,7 +19,7 @@ accepted by every subcommand. Every mutating command (`init` when creating,
 ## `init`
 
 ```bash
-python3 -m task_sync init [--tasks tasks.json] [--repo-root .]
+python3 -I -S "$TOOL" init [--tasks tasks.json] [--repo-root .]
 ```
 
 Creates `tasks.json` if it does not already exist: detects `provider`
@@ -32,7 +36,7 @@ repo is set up" step before any other command.
 ## `list` (alias `ls`)
 
 ```bash
-python3 -m task_sync list [--status S] [--priority P] [--milestone M] [--sort FIELD] [--all]
+python3 -I -S "$TOOL" list [--status S] [--priority P] [--milestone M] [--sort FIELD] [--all]
 ```
 
 Prints the open-tasks table (`#`, priority, status, title, labels; `blocked`
@@ -52,7 +56,7 @@ Filters combine with AND (all given filters must match).
 ## `add "title"`
 
 ```bash
-python3 -m task_sync add "Write the release notes" \
+python3 -I -S "$TOOL" add "Write the release notes" \
   --body "..." --priority P2 --labels "backend,urgent" --milestone v1
 ```
 
@@ -67,9 +71,9 @@ value; whitespace around each label is stripped and empty entries dropped.
 ## `edit <id|#>`
 
 ```bash
-python3 -m task_sync edit t-ab12cd --status in-progress --priority P1
-python3 -m task_sync edit 42 --title "New title"          # by issue number
-python3 -m task_sync edit "#42" --labels "a,b"             # '#'-prefixed also matches
+python3 -I -S "$TOOL" edit t-ab12cd --status in-progress --priority P1
+python3 -I -S "$TOOL" edit 42 --title "New title"          # by issue number
+python3 -I -S "$TOOL" edit "#42" --labels "a,b"             # '#'-prefixed also matches
 ```
 
 Updates only the fields explicitly passed (`--title`, `--body`, `--status`,
@@ -84,8 +88,8 @@ numeric (optionally `#`-prefixed) — against `issue_number`.
 ## `done <id|#>` (alias `close`)
 
 ```bash
-python3 -m task_sync done t-ab12cd
-python3 -m task_sync close 42
+python3 -I -S "$TOOL" done t-ab12cd
+python3 -I -S "$TOOL" close 42
 ```
 
 Sets `status: done` and stamps `closed_at`/`updated_at` to now. Does not touch
@@ -98,8 +102,8 @@ longer than `config.prune_closed_after_days`.
 ## `remove <id|#>` (alias `rm`)
 
 ```bash
-python3 -m task_sync remove t-ab12cd
-python3 -m task_sync rm 42
+python3 -I -S "$TOOL" remove t-ab12cd
+python3 -I -S "$TOOL" rm 42
 ```
 
 Deletes the task from `tasks.json` entirely. This does **not** close or
@@ -111,7 +115,7 @@ git history on `tasks.json` (assuming it is committed).
 ## `status`
 
 ```bash
-python3 -m task_sync status
+python3 -I -S "$TOOL" status
 ```
 
 Prints counts by status (`backlog`/`todo`/`in-progress`/`blocked`/`done`,
@@ -123,10 +127,10 @@ prune-eligible on the next `sync --apply`; otherwise "health: ok" is printed.
 ## `sync`
 
 ```bash
-python3 -m task_sync sync --dry-run                          # default: preview only
-python3 -m task_sync sync --plan --json                       # machine-readable plan, writes nothing
-python3 -m task_sync sync --apply --decisions decisions.json  # execute
-python3 -m task_sync sync --apply --adopt-all                 # full-mirror adopt, ignore the adopt window
+python3 -I -S "$TOOL" sync --dry-run                          # default: preview only
+python3 -I -S "$TOOL" sync --plan --json                       # machine-readable plan, writes nothing
+python3 -I -S "$TOOL" sync --apply --decisions decisions.json  # execute
+python3 -I -S "$TOOL" sync --apply --adopt-all                 # full-mirror adopt, ignore the adopt window
 ```
 
 The only subcommand this skill does not call directly for its own output —
@@ -163,7 +167,7 @@ non-zero: `N issue(s) closed outside the adopt window were not adopted — use
 ## `scan-apply`
 
 ```bash
-python3 -m task_sync scan-apply --decisions decisions.json [--tasks tasks.json]
+python3 -I -S "$TOOL" scan-apply --decisions decisions.json [--tasks tasks.json]
 ```
 
 Applies a confidentiality disposition (`keep`/`redact`/`remove`/`anonymize`)

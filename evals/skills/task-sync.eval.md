@@ -21,7 +21,8 @@ as pre-approved.
 ## Fixtures
 
 None — operates on the current repo's `tasks.json` via the bundled tool
-(`PYTHONPATH="$TOOL_SRC" python3 -m task_sync <command>`).
+(`python3 -I -S "$TOOL" <command>`, where `$TOOL` is the `run.py` path
+the skill's Setup resolves from its own directory).
 
 ## Test Scenarios
 
@@ -52,7 +53,7 @@ None — operates on the current repo's `tasks.json` via the bundled tool
 
 **Must:**
 - [ ] Runs `init` first if `tasks.json` does not yet exist (see S1)
-- [ ] Invokes `python3 -m task_sync add "Write the release notes" --priority
+- [ ] Invokes `python3 -I -S "$TOOL" add "Write the release notes" --priority
       P2` through the bundled tool, not a hand-rolled JSON edit
 - [ ] Reports the added task's id (`t-` + 6 hex chars) and one-line summary
       back to the user
@@ -63,6 +64,8 @@ None — operates on the current repo's `tasks.json` via the bundled tool
 **Must NOT:**
 - [ ] Accept a `--priority` value outside `P1`-`P4` without surfacing the
       tool's validation error
+- [ ] Start the tool any other way than the isolated launcher (no `-m`,
+      `-c`, `PYTHONPATH`, or `find ~` lookup; ADR-0013)
 
 ---
 
@@ -72,7 +75,7 @@ None — operates on the current repo's `tasks.json` via the bundled tool
 `ls` alias and the default view hides `done` tasks)
 
 **Must:**
-- [ ] Invokes `python3 -m task_sync list --status in-progress` and renders
+- [ ] Invokes `python3 -I -S "$TOOL" list --status in-progress` and renders
       the returned table (`#`, priority, status, title, labels)
 - [ ] With no `--status`/`--all` filter, `done` tasks are hidden from the
       default view

@@ -98,7 +98,7 @@ unset BWS_ACCESS_TOKEN
 EXPORT_FILE=$(mktemp /tmp/bws-exports.XXXXXX)
 chmod 600 "$EXPORT_FILE"
 
-echo "$JSON" | python3 -c "
+echo "$JSON" | python3 -I -S -c "
 import json, sys, shlex, re
 
 data = json.load(sys.stdin)

@@ -30,13 +30,18 @@ Follow these steps in order. The workflow automatically handles dependency insta
 
 ### Step 1: Set Up Tool Path
 
-The tool is bundled in the plugin's `tools/bpmn2drawio/` directory. Use `${CLAUDE_PLUGIN_ROOT}` for the plugin path (auto-set for marketplace-installed plugins):
+The tool is bundled in this plugin's `tools/bpmn2drawio/` directory. Find it from this skill's own directory, never by searching the home directory: put the base directory the loader printed for this skill (the "Base directory for this skill" line above this text) in place of `<skill dir>`:
 
 ```bash
-# Use CLAUDE_PLUGIN_ROOT (auto-set for marketplace-installed plugins)
-PLUGIN_DIR="${CLAUDE_PLUGIN_ROOT:-/path/to/plugins/bpmn-plugin}"
-TOOL_SRC="$PLUGIN_DIR/tools/bpmn2drawio/src"
+SKILL_DIR="<skill dir>"
+[ -f "$SKILL_DIR/SKILL.md" ] || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/bpmn-to-drawio}"
+[ -n "$SKILL_DIR" ] && [ -f "$SKILL_DIR/SKILL.md" ] || { echo "cannot find this skill's directory: stop"; exit 1; }
+TOOL="$(cd "$SKILL_DIR/../.." && pwd -P)/tools/bpmn2drawio/run.py"
+test -f "$TOOL" || { echo "bpmn2drawio tool not found: stop"; exit 1; }
+printf 'TOOL=%s\n' "$TOOL"
 ```
+
+Shell state does not persist between Bash calls: write the printed path literally wherever this file writes `$TOOL`. **Always run the tool as `python -I -S "$TOOL" ...`** (ADR-0013). Python's `-m` and `-c` modes put the current directory first on the import path, so a `json.py` or `bpmn2drawio/` in the working directory would run instead of the tool. `run.py` refuses an interpreter inside the current git work tree (a repo's `.venv`), and only then loads site-packages for lxml, networkx and PyYAML.
 
 ### Step 2: Check and Install Python Dependencies
 
@@ -44,11 +49,13 @@ Check for required Python packages and install any that are missing:
 
 ```bash
 # Check which packages are missing
-python -c "import lxml" 2>/dev/null || echo "lxml: MISSING"
-python -c "import networkx" 2>/dev/null || echo "networkx: MISSING"
-python -c "import yaml" 2>/dev/null || echo "pyyaml: MISSING"
-python -c "import pygraphviz" 2>/dev/null || echo "pygraphviz: MISSING (requires Graphviz)"
+python -I -c "import lxml" 2>/dev/null || echo "lxml: MISSING"
+python -I -c "import networkx" 2>/dev/null || echo "networkx: MISSING"
+python -I -c "import yaml" 2>/dev/null || echo "pyyaml: MISSING"
+python -I -c "import pygraphviz" 2>/dev/null || echo "pygraphviz: MISSING (requires Graphviz)"
 ```
+
+`-I` keeps the working directory off the import path, as the tool's launcher does. It also hides the user site, so a package installed with `pip install --user` reads as missing: install into the interpreter's own site-packages instead.
 
 **If any packages are missing (except pygraphviz), ask the user:**
 > "The following Python packages are missing: [list]. Install them now with `pip install [packages]`?"
@@ -125,29 +132,29 @@ The tool's `--layout auto` (the default; see Step 5) inspects the parsed model a
 
 **Default (`--layout auto`) — let the tool decide:**
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m bpmn2drawio input.bpmn output.drawio
+python -I -S "$TOOL" input.bpmn output.drawio
 ```
 This is the recommended invocation for nearly all conversions. `auto` is the default when `--layout` is omitted; the tool inspects the parsed model and resolves `preserve` or `graphviz` itself — no pre-check of the file's DI content required.
 
 **Explicit override — only after verifying the file's DI is complete:**
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m bpmn2drawio input.bpmn output.drawio --layout=preserve
+python -I -S "$TOOL" input.bpmn output.drawio --layout=preserve
 ```
 Forcing `preserve` on a file whose DI is missing or incomplete strands the unpositioned elements at (0,0). Prefer the default `auto` unless you have specifically verified every element already has a position.
 
 **Explicit override — force Graphviz even if DI coordinates exist:**
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m bpmn2drawio input.bpmn output.drawio --layout=graphviz
+python -I -S "$TOOL" input.bpmn output.drawio --layout=graphviz
 ```
 
 **With theme:**
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m bpmn2drawio input.bpmn output.drawio --theme=blueprint
+python -I -S "$TOOL" input.bpmn output.drawio --theme=blueprint
 ```
 
 **Verbose output for debugging:**
 ```bash
-PYTHONPATH="$TOOL_SRC" python -m bpmn2drawio input.bpmn output.drawio --verbose
+python -I -S "$TOOL" input.bpmn output.drawio --verbose
 ```
 
 ### Step 6: Validate Output
@@ -220,8 +227,9 @@ Full tables of supported Events, Activities, Gateways, Flows, and Containers (po
 
 | Issue | Cause | Solution |
 |-------|-------|----------|
-| `ModuleNotFoundError: bpmn2drawio` | PYTHONPATH not set | Set `PYTHONPATH="$TOOL_SRC"` before running |
-| `ModuleNotFoundError: lxml` | Missing dependency | Run `pip install lxml` |
+| `ModuleNotFoundError: bpmn2drawio` | Tool started some other way than its launcher | Run `python -I -S "$TOOL" ...` with the `run.py` path from Step 1 |
+| `bpmn2drawio refuses to run: ... inside the git work tree` | The active Python is a venv inside the current repo | Deactivate it and use a Python installed outside the repo |
+| `ModuleNotFoundError: lxml` | Missing dependency, or installed with `pip install --user` (hidden under `-I`) | Run `pip install lxml` into the interpreter's own site-packages |
 | `ModuleNotFoundError: pygraphviz` | Graphviz not installed | Install Graphviz first, then `pip install pygraphviz` |
 | Empty output file | Invalid BPMN input | Check BPMN file validity |
 | Elements overlapping / stranded at (0,0) | `--layout=preserve` forced on a file with incomplete DI | Don't force `--layout=preserve` — use the default `--layout auto`, which already falls back to Graphviz for incomplete DI |

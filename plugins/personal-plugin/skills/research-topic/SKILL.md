@@ -2,7 +2,7 @@
 name: research-topic
 description: Orchestrate parallel deep research across multiple LLM providers using native context:fork subagents and synthesize results. Suggest when — in-depth topic research, multi-provider perspective comparison, well-sourced analysis needed, "deep research"/"research report" keywords, or thorough technical/strategic/emerging topic investigation.
 effort: high
-allowed-tools: Read, Write, Bash(echo:*), Bash(date:*), Bash(command:*), Bash(pandoc:*), Bash(curl:*), Bash(python3:*), Bash(find:*), Bash(grep:*), Bash(sed:*), Bash(tail:*), Bash(tr:*), Bash(cut:*), WebSearch, WebFetch, Agent
+allowed-tools: Read, Write, Bash(echo:*), Bash(date:*), Bash(command:*), Bash(pandoc:*), Bash(curl:*), Bash(python3:*), Bash(find:*), Bash(grep:*), Bash(sed:*), Bash(tail:*), Bash(tr:*), Bash(cut:*), Bash(test:*), Bash(cd:*), Bash(pwd:*), WebSearch, WebFetch, Agent
 ---
 
 # Multi-Source Deep Research
@@ -203,7 +203,18 @@ sourced figure — see `references/research-models.md` for the derivation and it
 comprehensive tier still sits on a solid floor. Widening to `xhigh`/`max` is a separate,
 explicitly descoped change.
 
-**Dispatch subagents in parallel** (one `Agent` call per available provider, `context: fork`, skip providers with missing keys). Instantiate the template below once per provider, substituting its row from the Provider Deltas table. The dispatched subagent Reads `references/research-provider-protocols.md` (relative to this plugin's directory) for its provider's exact request/response shape, polling mechanics, and parse/output steps.
+**Resolve the plugin directory first** (the Claude leg runs the bundled `research-sse` tool from it). It comes from this skill's own directory, never from a search: put the base directory the loader printed for this skill (the "Base directory for this skill" line above this text) in place of `<skill dir>`, and pass the printed path to every subagent as `[PLUGIN_DIR]`:
+
+```bash
+SKILL_DIR="<skill dir>"
+test -f "$SKILL_DIR/SKILL.md" || SKILL_DIR="${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/research-topic}"
+test -n "$SKILL_DIR" && test -f "$SKILL_DIR/SKILL.md" || { echo "cannot find this skill's directory: stop"; exit 1; }
+PLUGIN_DIR="$(cd "$SKILL_DIR/../.." && pwd -P)"
+test -f "$PLUGIN_DIR/tools/research-sse/run.py" || { echo "research-sse not found under $PLUGIN_DIR: stop"; exit 1; }
+echo "PLUGIN_DIR=$PLUGIN_DIR"
+```
+
+**Dispatch subagents in parallel** (one `Agent` call per available provider, `context: fork`, skip providers with missing keys). Instantiate the template below once per provider, substituting its row from the Provider Deltas table. The dispatched subagent Reads `[PLUGIN_DIR]/references/research-provider-protocols.md` for its provider's exact request/response shape, polling mechanics, and parse/output steps.
 
 #### Subagent Prompt Template
 
@@ -218,6 +229,7 @@ Your job:
 3. Return a JSON status object on your final line
 
 Provider: [DISPLAY NAME]
+Plugin directory ([PLUGIN_DIR] in the protocol): [PLUGIN_DIR]
 Model/Agent: [RESOLVED MODEL/AGENT VAR]
 API Key env var: [API KEY ENV VAR]
 

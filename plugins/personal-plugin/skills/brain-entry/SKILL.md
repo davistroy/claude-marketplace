@@ -84,7 +84,7 @@ echo "$BODY"
 
 ### Step 4: Confirm to the user
 
-Only after the Step 3 checks pass, parse `id`, `pipeline_status`, and `created_at` from `$BODY` (e.g. `echo "$BODY" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['id'], d['pipeline_status'], d['created_at'])"`) and display:
+Only after the Step 3 checks pass, parse `id`, `pipeline_status`, and `created_at` from `$BODY` (e.g. `echo "$BODY" | python3 -I -S -c "import sys,json; d=json.load(sys.stdin); print(d['id'], d['pipeline_status'], d['created_at'])"`) and display:
 
 ```text
 Captured in Open Brain:
