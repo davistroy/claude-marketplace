@@ -5,6 +5,16 @@ All notable changes to personal-plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [11.13.1] - 2026-11-30
+
+### Added
+- `document-repo`: the explorer now has a test that runs it in a real browser (QA-03, `tests/test_explorer_browser.py`). It builds the explorer with the real template and builder and opens it in headless Chromium through Playwright, both from `file://` and from the loopback server. The server command is read out of SKILL.md, so the test breaks if that text changes. It visits every route in both lenses with the sample model, the hostile model, and ten hostile Mermaid diagrams: KaTeX labels, `%%{init}%%` `fontFamily`/`themeCSS`, front-matter and `init` `securityLevel: loose`, `<img onerror>` and markdown labels, `click ... javascript:`, `classDef url()`, and a malformed diagram. Each visit checks four things. No payload runs: a sentinel and the dialog events stay empty. No CSP violation fires except the one expected. Every request stays on the explorer's own files, and a local beacon server gets no hits. Nothing from the model lands in the DOM. On the Architecture view, every valid diagram must draw, and clicking a node must open its module. Five negative controls run the same checks against tampered templates and confirm each one reports the attack: no CSP, no Mermaid `secure` list, both removed, `esc()` made the identity, and identity `esc()` without the CSP.
+- Playwright 1.65.2, pinned exactly, is in document-repo's `dev` extra. The runtime is still stdlib-only. The `Document Repo Tests` CI job installs Chromium and sets `DOCUMENT_REPO_BROWSER=1`, so a missing browser fails the job. Elsewhere the tests skip, and Python Compat is unchanged. Dependabot now watches document-repo's pip dependencies.
+
+### Changed
+- `references/explorer-contract.md` now describes what the browser test found. Mermaid's strict mode keeps `<img src>` in flowchart labels and strips only the handler, so a diagram can make the page request a URL. The CSP's `img-src 'self' data:` blocks remote ones. On `file://`, Chromium's `'self'` lets a local file load as an image, but no script runs and nothing leaves the machine. The old text said that no model value could fetch a URL.
+- `templates/explorer/vendor/README.md`: the Mermaid upgrade steps now point to the browser test instead of a manual check in a browser.
+
 ## [11.13.0] - 2026-11-30
 
 ### Security

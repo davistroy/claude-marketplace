@@ -64,7 +64,7 @@ Mermaid 11.17.2 draws each `architecture.diagrams[].mermaid` source in the brows
 
 ## What the page enforces
 
-`index.html` carries a Content-Security-Policy: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'`. The page loads exactly four local files (`styles.css`, `data/model.js`, `vendor/mermaid.min.js`, `app.js`). No inline script, no `eval` and no network request can run, so no value in the model can become script or fetch a URL.
+`index.html` carries a Content-Security-Policy: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'`. The page loads four local files (`styles.css`, `data/model.js`, `vendor/mermaid.min.js`, `app.js`). No inline script and no `eval` can run, so no value in the model can become script. One model value can still make the page request a URL: Mermaid's strict mode keeps an `<img src>` inside a flowchart label and only strips its event handlers. The policy's `img-src 'self' data:` blocks a remote `src`. A `src` the policy counts as `'self'` still loads: on `http://127.0.0.1` that is the served `explorer/`, and on `file://` Chromium counts any local file. Nothing is sent anywhere and no script reads the result. `tests/test_explorer_browser.py` checks all of this in headless Chromium.
 
 ## Acceptance for every run
 
