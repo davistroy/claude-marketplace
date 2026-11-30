@@ -333,6 +333,21 @@ jobs:
         # missing from its `allowed-tools` (F4). IMPLEMENTATION_PLAN.md 1.6.
         run: python3 scripts/check_injections.py
 
+      - name: Check local Python invocations are isolated (ADR-0013)
+        # Stdlib-only script -- no Python setup step needed on ubuntu-latest.
+        # Deliberately a STEP in this existing job, never a new job (D28): a new job
+        # creates a new required status check that must be coordinated with branch
+        # protection or it deadlocks merges.
+        #
+        # A30 (LAB_NOTEBOOK E074-E076): `python -m`, `-c` and stdin put the current
+        # directory (the user's or a target repo) ahead of the standard library on
+        # sys.path, so a planted json.py ran in place of a bundled tool. Fails the
+        # build on any `PYTHONPATH=` and on any local python/python3 in a skill,
+        # agent, reference or command that lacks -I among its leading flags.
+        # Remote (ssh / docker exec / docker run) lines are out of scope.
+        # Negative-tested in tests/test_check_python_invocations.py.
+        run: python3 scripts/check_python_invocations.py
+
       - name: Check agent model frontmatter uses tier aliases (ADR-0005)
         # Stdlib-only script -- no Python setup step needed on ubuntu-latest.
         # Neither frontmatter validator above walks `agents/` (they enumerate

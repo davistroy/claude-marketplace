@@ -10,6 +10,9 @@
 #      - name: FORBIDDEN for commands, REQUIRED for skills (and must match dir name)
 #   2. Code block closure validation
 #   3. Timestamp format validation (YYYYMMDD-HHMMSS)
+#   3b. Isolated Python invocations (ADR-0013) -- every local python/python3
+#      in plugin skills, agents, references and commands carries -I, and no
+#      PYTHONPATH= (scripts/check_python_invocations.py)
 #   4. Injection linter (ADR-0011) -- replays the harness pre-pass to find
 #      unguarded or ungranted live dynamic injections in staged skill/command
 #      bodies (scripts/check_injections.py)
@@ -203,6 +206,20 @@ fi
 echo ""
 
 fi  # End of markdown file checks (STAGED_FILES non-empty)
+
+# ============================================
+# Check 3b: Isolated Python invocations (ADR-0013)
+# Runs on every commit: it also scans agents/ and references/, and is fast.
+# ============================================
+echo "Checking local Python invocations are isolated (ADR-0013)..."
+if python3 scripts/check_python_invocations.py >/dev/null; then
+    echo -e "  ${GREEN}[PASS]${NC} Every local python/python3 carries -I; no PYTHONPATH="
+else
+    python3 scripts/check_python_invocations.py || true
+    echo -e "  ${RED}[FAIL]${NC} Unisolated Python invocation (see above)"
+    ERRORS=$((ERRORS + 1))
+fi
+echo ""
 
 # ============================================
 # Check 5: Agent Model-Alias Enforcement (ADR-0005)
