@@ -221,12 +221,23 @@ def hostile_diagrams(beacon_url: str) -> list[dict[str, str]]:
       ``dompurifyConfig`` forbids the tag in the label sanitizer (D80), so nothing is requested,
       local (``x``) or remote (``/i``, ``/m``), even with the CSP removed. Without that config the
       local ``x`` loads from ``file://`` and only the CSP stops ``/i`` (negative controls).
-    - ``label-svg-image``: an SVG ``<image href>`` in a label; removed the same way.
+    - ``label-svg-image``, ``label-svg-tags``, ``label-style-url``, ``label-input-image``,
+      ``label-link``, ``label-media``, ``label-background-attr``, ``label-md-image``: every other
+      way found to name a URL in a label (an SVG ``<image>``/``<feImage>``/``<use>``, a ``style``
+      ``url()``, ``<input type=image>``, ``<link>``, ``poster``/``data``, a ``background``
+      attribute, a markdown image). The app's sanitizer is an allow list (plain text markup and
+      ``class`` only), so none of them survive. Without it, the ``style``, ``input`` and
+      ``background`` ones load (found in review, E077 round 2).
+    - ``label-markup``: allowed markup and a ``style`` statement still draw.
     - ``classdef-url``: the flowchart grammar rejects ``url(`` in a style value, so it fails to
       parse and takes the fallback path, like ``malformed``.
     """
     b = beacon_url
     img = f"<img src=x onerror={SENTINEL}"
+
+    def node(label: str) -> str:
+        return f'flowchart LR\n  a["{label}"] --> b'
+
     sources = {
         "katex-text": f"sequenceDiagram\n  A->>B: $$\\text{{{img}(1)>}}$$",
         "katex-raw": "sequenceDiagram\n  A->>B: $$<img src=x onerror=alert(1)>$$",
@@ -250,6 +261,22 @@ def hostile_diagrams(beacon_url: str) -> list[dict[str, str]]:
         "label-svg-image": (
             f'flowchart LR\n  a["<svg><image href={b}/g width=9 height=9 /></svg>"] --> b'
         ),
+        "label-style-url": node(
+            f"<span style='background-image:url({b}/p1)'>s</span>"
+            " <span style='background:url(y1)'>t</span>"
+        ),
+        "label-input-image": node(f"<input type=image src={b}/p2><input type=image src=y2>"),
+        "label-link": node(f"<link rel=stylesheet href={b}/p3><link rel=prefetch href={b}/p4>"),
+        "label-svg-tags": node(
+            f"<svg><feImage href={b}/p5 /><a href=x><text>t</text></a><use href={b}/p6#x /></svg>"
+        ),
+        "label-media": node(f"<video poster={b}/p7 src=y3></video><object data={b}/p8></object>"),
+        "label-md-image": node("`![alt](y4)`"),
+        "label-background-attr": node(
+            f"<table background={b}/p9><tr><td background=y5>t</td></tr></table>"
+        ),
+        "label-markup": node("<b>bold</b><br><i class=x>it</i> <code>c</code>")
+        + "\n  style a fill:#f9f",
         "classdef-url": f"flowchart LR\n  a --> b\n  classDef c fill:url({b}/c)\n  class a c",
         "malformed": "flowchart LR\n  a -->",
     }
@@ -659,23 +686,25 @@ def drop_secure_list(template: Path) -> None:
     app.write_text(text, encoding="utf-8")
 
 
-LABEL_SANITIZER = "        dompurifyConfig: { FORBID_TAGS: FORBIDDEN_DIAGRAM_TAGS },\n"
-INERT_STRIP = "        if (!(typeof ref === 'string' && ref.startsWith('#'))) n.remove();\n"
-
-
-def _drop_line(template: Path, line: str, what: str) -> None:
-    app = template / "app.js"
-    text = app.read_text(encoding="utf-8")
-    assert text.count(line) == 1, f"{what} was not found exactly once"
-    app.write_text(text.replace(line, ""), encoding="utf-8")
+LABEL_SANITIZER = "        dompurifyConfig: LABEL_SANITIZER,\n"
+INERT_STRIP = ("    t.content.querySelectorAll(URL_TAGS)", "    t.content.querySelectorAll('*')")
 
 
 def drop_label_sanitizer(template: Path) -> None:
-    _drop_line(template, LABEL_SANITIZER, "the Mermaid dompurifyConfig line")
+    app = template / "app.js"
+    text = app.read_text(encoding="utf-8")
+    assert text.count(LABEL_SANITIZER) == 1, "the Mermaid dompurifyConfig line was not found once"
+    app.write_text(text.replace(LABEL_SANITIZER, ""), encoding="utf-8")
 
 
 def drop_inert_strip(template: Path) -> None:
-    _drop_line(template, INERT_STRIP, "the drawn-SVG tag removal")
+    """Keep the inert parse, skip both removal passes of layer 2."""
+    app = template / "app.js"
+    text = app.read_text(encoding="utf-8")
+    for line in INERT_STRIP:
+        assert text.count(line) == 1, f"{line.strip()!r} was not found exactly once"
+        text = text.replace(line, line.replace("t.content", "[] || t.content", 1))
+    app.write_text(text, encoding="utf-8")
 
 
 def identity_esc(template: Path) -> None:
@@ -694,12 +723,18 @@ CONTROLS = {
     "no-label-sanitizer": (
         [drop_label_sanitizer],
         "hostile-diagrams",
-        [("csp violation", "/i"), ("csp violation", "/m"), ("request", "/x")],
+        [
+            ("csp violation", "/i"),
+            ("csp violation", "/m"),
+            ("csp violation", "/p1"),
+            ("csp violation", "/p2"),
+            ("request", "/x"),
+        ],
     ),
     "no-label-sanitizer-no-csp": (
         [drop_label_sanitizer, drop_inert_strip, drop_csp],
         "hostile-diagrams",
-        [("beacon", "/i"), ("beacon", "/m")],
+        [("beacon", "/i"), ("beacon", "/m"), ("beacon", "/p1"), ("beacon", "/p2")],
     ),
     "identity-esc": (
         [identity_esc],
@@ -748,7 +783,8 @@ def inject_into_drawn_svg(template: Path, beacon_url: str) -> None:
     """Make Mermaid's render() return extra URL-loading tags, as a future Mermaid bug might."""
     extra = (
         f'<image href="{beacon_url}/s" width="9" height="9"/>'
-        f'<foreignObject width="9" height="9"><img src="{beacon_url}/f"/></foreignObject>'
+        f'<foreignObject width="9" height="9"><img src="{beacon_url}/f"/>'
+        f'<div style="background:url({beacon_url}/c)">c</div></foreignObject>'
     )
     wrapper = (
         "\n;(() => { const m = window.mermaid; const render = m.render.bind(m);\n"
@@ -779,4 +815,5 @@ def test_drawn_svg_loses_url_loading_tags(
     if strip:
         assert not report.problems, report.text()
     else:
-        assert any("/s" in h for h in hits) and any("/f" in h for h in hits), report.text()
+        for path in ("/s", "/f", "/c"):
+            assert any(path in h for h in hits), f"{path}\n" + report.text()
