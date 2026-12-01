@@ -17,7 +17,7 @@ anyio==4.14.1
     #   httpx
 ast-serialize==0.6.0
     # via mypy
-black==26.5.1
+black==26.10.1
     # via visual-explainer (pyproject.toml)
 certifi==2026.6.17
     # via
