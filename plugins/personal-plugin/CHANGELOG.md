@@ -5,6 +5,19 @@ All notable changes to personal-plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [11.13.1] - 2026-11-30
+
+### Added
+- `document-repo`: the explorer now has a test that runs it in a real browser (QA-03, `tests/test_explorer_browser.py`). It builds the explorer with the real template and builder and opens it in headless Chromium through Playwright, both from `file://` and from the loopback server. The server command is read out of SKILL.md, so the test breaks if that text changes. It visits every route in both lenses with the sample model, the hostile model, and twenty hostile Mermaid diagrams: KaTeX labels, `%%{init}%%` `fontFamily`/`themeCSS`, front-matter and `init` `securityLevel: loose`, `<img onerror>`, remote `<img>`, SVG `<image>`, `style` `url()`, `<input type=image>`, `<link>`, media and `background` labels, `click ... javascript:`, `classDef url()`, and a malformed diagram. Each visit checks four things. No payload runs: a sentinel and the dialog events stay empty. No CSP violation fires. Every request stays on the explorer's own files, and a local beacon server gets no hits. Nothing from the model lands in the DOM. On the Architecture view, every valid diagram must draw, and clicking a node must open its module. Six negative controls run the same checks against tampered templates and confirm each one reports the attack: no Mermaid `secure` list, that plus no CSP, no label sanitizer, that plus no CSP, `esc()` made the identity, and identity `esc()` without the CSP.
+- Playwright 1.65.2, pinned exactly, is in document-repo's `dev` extra. The runtime is still stdlib-only. The `Document Repo Tests` CI job installs Chromium and sets `DOCUMENT_REPO_BROWSER=1`, so a missing browser fails the job. Elsewhere the tests skip, and Python Compat is unchanged. Dependabot now watches document-repo's pip dependencies.
+
+### Security
+- `document-repo` explorer: a diagram can no longer make the page request a URL (D80). The browser test found that Mermaid's strict mode keeps `<img src>` in flowchart labels and strips only the handler. The CSP blocked remote URLs, but on `file://` Chromium counts any local file as `'self'`, so a label could load a local file as an image. No script ran and nothing left the machine. The review also found that a `style` attribute with `url()`, `<input type=image>` and a `background` attribute load the same way, so `app.js` gives Mermaid a `dompurifyConfig` allow list, locked in the `secure` list: a label keeps plain text markup, KaTeX's MathML and `class` only. This has to act inside Mermaid, because Mermaid puts a label in the live page while it measures it, so the request starts before `render()` returns. As a second layer, each drawn SVG is parsed in an inert `<template>`, and URL-loading tags, outside URL attributes and unsafe `style` values are removed before it joins the page. Tests prove each layer without the CSP, with a control that fails when the layer is removed.
+
+### Changed
+- `references/explorer-contract.md` now describes the three layers. The old text said no model value could fetch a URL, which was not true before this fix.
+- `templates/explorer/vendor/README.md`: the Mermaid upgrade steps now point to the browser test instead of a manual check in a browser.
+
 ## [11.13.0] - 2026-11-30
 
 ### Security

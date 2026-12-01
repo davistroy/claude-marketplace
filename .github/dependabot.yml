@@ -1,7 +1,7 @@
 # .github/dependabot.yml — GitHub remediation plan Phase 4, item 4.3
 # The repo had zero update automation, which is how the 38 pip CVE alerts
 # (cleared in item 4.2) accumulated with no PRs ever opened. This config
-# covers pip in each of the 3 bundled tool directories plus the repo's
+# covers pip in 4 bundled tool directories plus the repo's
 # GitHub Actions, which are SHA-pinned (item 4.4) with the tag kept as a
 # trailing comment so Dependabot can still open version-bump PRs against
 # the pinned SHA. Weekly cadence avoids noise while keeping CVE
@@ -59,6 +59,23 @@ updates:
           - patch
     commit-message:
       prefix: "deps(feedback-docx-generator)"
+    labels:
+      - dependencies
+
+  - package-ecosystem: pip
+    directory: /plugins/personal-plugin/tools/document-repo
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/New_York
+    groups:
+      document-repo-minor-patch:
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: "deps(document-repo)"
     labels:
       - dependencies
 

@@ -246,6 +246,9 @@ jobs:
   #
   # The tests fail, not skip, when CI is set and Node or TypeScript is missing, so a runner
   # image that loses either cannot turn the TypeScript and explorer coverage into silent skips.
+  # The same holds for the headless-browser tests of the explorer (QA-03, LAB_NOTEBOOK E077):
+  # DOCUMENT_REPO_BROWSER=1 is set only here, so a missing Playwright or Chromium fails this job.
+  # Python Compat leaves it unset and has no browser, so those tests skip there.
   document-repo:
     name: Document Repo Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -281,9 +284,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # Chromium for the Playwright version pinned in the dev extra, plus its system libraries.
+      - name: Install Chromium for the explorer browser tests
+        run: python -m playwright install --with-deps chromium
+
       - name: Run tests with coverage
         env:
           CI: 'true'
+          DOCUMENT_REPO_BROWSER: '1'
         run: |
           pytest tests/ -v -n auto --cov=document_repo --cov-branch --cov-report=term-missing
 

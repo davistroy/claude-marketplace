@@ -233,6 +233,47 @@
       g.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     });
   }
+  // D80: a diagram must not make the page request anything. Layer 1 is Mermaid's own label
+  // sanitizer, given an allow list: a label keeps plain text markup and the class attribute only,
+  // so no tag, src, background or style attribute can name a URL. Mermaid's default here keeps
+  // <img src>, <input type=image> and style="background:url(...)".
+  const LABEL_SANITIZER = {
+    ALLOWED_TAGS: ['b', 'strong', 'i', 'em', 'u', 's', 'del', 'ins', 'mark', 'small', 'sub', 'sup',
+      'code', 'br', 'p', 'span', 'div',
+      // MathML that KaTeX labels ($$...$$) render to. None of these tags loads anything.
+      'math', 'semantics', 'annotation', 'mrow', 'mi', 'mn', 'mo', 'ms', 'mtext', 'mspace', 'msup',
+      'msub', 'msubsup', 'mfrac', 'msqrt', 'mroot', 'munder', 'mover', 'munderover', 'mtable', 'mtr',
+      'mtd', 'mstyle', 'mpadded', 'mphantom', 'menclose'],
+    ALLOWED_ATTR: ['class'],
+    ALLOW_DATA_ATTR: false,
+  };
+  // Layer 2 runs on the SVG render() returns, before it joins the page. It is parsed in an inert
+  // <template>, where nothing loads. Then every URL-loading tag and attribute is removed; only a
+  // reference inside the same SVG (`#id`, as in Mermaid's markers and <use> icons) stays. An <a>
+  // stays but loses an outside href; the app routes node clicks itself (wireDiagram).
+  const URL_TAGS = 'img, image, picture, source, video, audio, track, iframe, frame, object, embed, '
+    + 'input, link, meta, base, script, feImage, use';
+  const URL_ATTRS =
+    /^(src|srcset|lowsrc|dynsrc|background|poster|data|action|formaction|ping|href|xlink:href)$/i;
+  const localRef = (v) => /^\s*#/.test(v);
+  // A backslash (CSS escape) or any at-rule sign is refused outright, so `u\72l(` cannot hide.
+  const unsafeStyle = (v) => /[\\@]|image-set|url\s*\(\s*(?!['"]?#)/i.test(v);
+  function inertDiagram(svg) {
+    const t = document.createElement('template');
+    t.innerHTML = svg;
+    t.content.querySelectorAll(URL_TAGS).forEach((n) => {
+      const ref = n.getAttribute('href') ?? n.getAttribute('xlink:href');
+      if (!(n.localName === 'use' && ref != null && localRef(ref))) n.remove();
+    });
+    t.content.querySelectorAll('*').forEach((n) => {
+      for (const at of Array.from(n.attributes)) {
+        const bad = URL_ATTRS.test(at.name) ? !localRef(at.value)
+          : at.name.toLowerCase() === 'style' ? unsafeStyle(at.value) : false;
+        if (bad) n.removeAttribute(at.name);
+      }
+    });
+    return t.content;
+  }
   async function drawDiagrams() {
     const blocks = Array.from(view.querySelectorAll('.mermaid-src'));
     if (!blocks.length || !window.mermaid) return;
@@ -241,10 +282,15 @@
       // `secure` lists config keys a diagram's own %%{init}%% directive or front-matter config may not
       // override. Mermaid's defaults are the first six; the styling keys are added because a
       // fontFamily or themeCSS value is pasted into the SVG's <style> and can load a URL.
+      // dompurifyConfig replaces Mermaid's label sanitizer settings (LABEL_SANITIZER). It has to
+      // act inside render(): Mermaid puts each label into the live page to measure it, so a URL in
+      // a label is requested before render() returns, too early for layer 2.
       window.mermaid.initialize({
         startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: dark ? 'dark' : 'default',
+        dompurifyConfig: LABEL_SANITIZER,
         secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges',
-          'theme', 'themeCSS', 'themeVariables', 'fontFamily', 'altFontFamily', 'darkMode', 'htmlLabels'],
+          'theme', 'themeCSS', 'themeVariables', 'fontFamily', 'altFontFamily', 'darkMode', 'htmlLabels',
+          'dompurifyConfig'],
       });
       mermaidReady = true;
     }
@@ -255,7 +301,7 @@
         const { svg } = await window.mermaid.render(renderId, el.textContent);
         const holder = document.createElement('div');
         holder.className = 'mermaid-out';
-        holder.innerHTML = svg;
+        holder.appendChild(inertDiagram(svg));
         el.replaceWith(holder);
         wireDiagram(holder, renderId);
       } catch (err) {
