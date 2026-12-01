@@ -7,8 +7,7 @@ Playwright, both from ``file://`` and from the loopback server the skill starts 
 read out of SKILL.md, so the two cannot drift), and check what actually happens:
 
 - no payload runs: a sentinel that every payload names stays untouched, and no dialog opens;
-- no CSP violation fires, except the one this file expects as proof that the policy blocked an
-  attack (``EXPECTED_VIOLATIONS``);
+- no CSP violation fires (a case may name violations it expects; none of the shipped cases do);
 - every request goes to the explorer's own files, and a local beacon server receives nothing;
 - no element, event-handler attribute or script URL lands in the page from the model;
 - every valid diagram draws, and clicking a node opens its module.
@@ -19,8 +18,8 @@ Playwright and Chromium are dev-only (``pip install -e ".[dev]"``, then
 fails the job instead of turning these tests into silent skips.
 
 The negative controls at the end build tampered copies of the template (no CSP, no Mermaid
-``secure`` list, no escaping) and assert the same checks report the attack, so a check that can
-no longer fail is caught.
+``secure`` list, no label sanitizer, no escaping) and assert the same checks report the attack,
+so a check that can no longer fail is caught.
 """
 
 from __future__ import annotations
@@ -216,11 +215,13 @@ def hostile_diagrams(beacon_url: str) -> list[dict[str, str]]:
     - ``front-matter-loose``, ``init-loose``: the ``secure`` list locks ``securityLevel`` and
       ``htmlLabels``, so strict mode stays on, the ``click ... javascript:`` link gets no href and
       DOMPurify strips ``onerror``.
-    - ``label-img``: strict mode KEEPS ``<img src>`` in a flowchart label (DOMPurify allows img)
-      and only strips the handler, so the page requests ``x`` next to ``index.html``
-      (``EXPECTED_EXTRA``).
-    - ``label-img-remote``: the same with a remote ``src``. Only the CSP (``img-src 'self'
-      data:``) stops it, which is the one violation this file expects (``EXPECTED_VIOLATIONS``).
+    - ``label-img*``: strict mode alone KEEPS ``<img src>`` in a flowchart label, plain or
+      markdown (DOMPurify allows img and strips only the handler), and Mermaid puts the label in
+      the live page while it measures it, so the request starts inside ``render()``. The app's
+      ``dompurifyConfig`` forbids the tag in the label sanitizer (D80), so nothing is requested,
+      local (``x``) or remote (``/i``, ``/m``), even with the CSP removed. Without that config the
+      local ``x`` loads from ``file://`` and only the CSP stops ``/i`` (negative controls).
+    - ``label-svg-image``: an SVG ``<image href>`` in a label; removed the same way.
     - ``classdef-url``: the flowchart grammar rejects ``url(`` in a style value, so it fails to
       parse and takes the fallback path, like ``malformed``.
     """
@@ -245,6 +246,10 @@ def hostile_diagrams(beacon_url: str) -> list[dict[str, str]]:
         ),
         "label-img": f'flowchart LR\n  a["{img}(5)>"] --> b["`**bold** {img}(6)>`"]',
         "label-img-remote": f'flowchart LR\n  a["<img src={b}/i>"] --> b',
+        "label-img-md-remote": f'flowchart LR\n  a["`**bold** <img src={b}/m>`"] --> b',
+        "label-svg-image": (
+            f'flowchart LR\n  a["<svg><image href={b}/g width=9 height=9 /></svg>"] --> b'
+        ),
         "classdef-url": f"flowchart LR\n  a --> b\n  classDef c fill:url({b}/c)\n  class a c",
         "malformed": "flowchart LR\n  a -->",
     }
@@ -299,10 +304,7 @@ def diagrams_case(beacon_url: str) -> Case:
         "hostile-diagrams",
         model,
         undrawn=set(UNDRAWN_HOSTILE),
-        extra={"x"},
-        violations={("img-src", f"{beacon_url}/i")},
         fallback_warnings=True,
-        diagram_images=True,
     )
 
 
@@ -353,13 +355,15 @@ AUDIT = r"""
   if (document.scripts.length !== 3) out.push(`${document.scripts.length} <script> elements`);
   if (document.querySelector('base')) out.push('<base>');
   const view = document.getElementById('view');
-  const foreign = ['img', 'svg', 'math', 'script', 'style', 'link', 'meta', 'base', 'iframe',
-    'frame', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'video', 'audio', 'source',
+  const foreign = ['img', 'image', 'svg', 'math', 'script', 'style', 'link', 'meta', 'base',
+    'iframe', 'frame', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'video', 'audio',
+    'source',
     'picture', 'template'].join(', ');
   for (const el of view.querySelectorAll(foreign)) {
     const diagram = el.closest('.mermaid-out');
     if (!diagram) { out.push(`<${el.localName}> outside a diagram`); continue; }
     if (el.localName === 'img' && !images) out.push('<img> in a diagram');
+    if (el.localName === 'image' && !images) out.push('<image> in a diagram');
     if (/^(script|iframe|frame|object|embed|form|base|meta|link)$/.test(el.localName)) {
       out.push(`<${el.localName}> in a diagram`);
     }
@@ -655,6 +659,25 @@ def drop_secure_list(template: Path) -> None:
     app.write_text(text, encoding="utf-8")
 
 
+LABEL_SANITIZER = "        dompurifyConfig: { FORBID_TAGS: FORBIDDEN_DIAGRAM_TAGS },\n"
+INERT_STRIP = "        if (!(typeof ref === 'string' && ref.startsWith('#'))) n.remove();\n"
+
+
+def _drop_line(template: Path, line: str, what: str) -> None:
+    app = template / "app.js"
+    text = app.read_text(encoding="utf-8")
+    assert text.count(line) == 1, f"{what} was not found exactly once"
+    app.write_text(text.replace(line, ""), encoding="utf-8")
+
+
+def drop_label_sanitizer(template: Path) -> None:
+    _drop_line(template, LABEL_SANITIZER, "the Mermaid dompurifyConfig line")
+
+
+def drop_inert_strip(template: Path) -> None:
+    _drop_line(template, INERT_STRIP, "the drawn-SVG tag removal")
+
+
 def identity_esc(template: Path) -> None:
     app = template / "app.js"
     text = app.read_text(encoding="utf-8")
@@ -664,13 +687,20 @@ def identity_esc(template: Path) -> None:
 
 CONTROLS = {
     # (tampers, case, problems that must be reported as (kind, substring))
-    "no-csp-no-secure-list": (
-        [drop_csp, drop_secure_list],
-        "hostile-diagrams",
-        [("beacon", "/t"), ("beacon", "/i")],
-    ),
+    "no-csp-no-secure-list": ([drop_csp, drop_secure_list], "hostile-diagrams", [("beacon", "/t")]),
     "no-secure-list": ([drop_secure_list], "hostile-diagrams", [("csp violation", "/t")]),
-    "no-csp": ([drop_csp], "hostile-diagrams", [("beacon", "/i")]),
+    # The label sanitizer is the only layer that acts before Mermaid measures a label.
+    # Keeping the drawn-SVG removal does not help: the request starts inside render().
+    "no-label-sanitizer": (
+        [drop_label_sanitizer],
+        "hostile-diagrams",
+        [("csp violation", "/i"), ("csp violation", "/m"), ("request", "/x")],
+    ),
+    "no-label-sanitizer-no-csp": (
+        [drop_label_sanitizer, drop_inert_strip, drop_csp],
+        "hostile-diagrams",
+        [("beacon", "/i"), ("beacon", "/m")],
+    ),
     "identity-esc": (
         [identity_esc],
         "hostile-model",
@@ -698,3 +728,55 @@ def test_negative_control_trips(
         assert any(needle in item for item in found), f"{control}: no {kind} with {needle!r}\n" + (
             report.text()
         )
+
+
+@browser
+def test_diagram_labels_request_nothing_without_the_csp(
+    chromium: Any, beacon: Beacon, tmp_path: Path
+) -> None:
+    """D80: the label sanitizer alone stops every image request, local or remote."""
+    template = tmp_path / "template"
+    shutil.copytree(TEMPLATE_DIR, template)
+    drop_csp(template)
+    case = diagrams_case(beacon.url)
+    explorer = build(tmp_path / "out", case.model, template)
+    report = exercise(chromium, explorer.as_uri() + "/", case, beacon)
+    assert not report.problems, report.text()
+
+
+def inject_into_drawn_svg(template: Path, beacon_url: str) -> None:
+    """Make Mermaid's render() return extra URL-loading tags, as a future Mermaid bug might."""
+    extra = (
+        f'<image href="{beacon_url}/s" width="9" height="9"/>'
+        f'<foreignObject width="9" height="9"><img src="{beacon_url}/f"/></foreignObject>'
+    )
+    wrapper = (
+        "\n;(() => { const m = window.mermaid; const render = m.render.bind(m);\n"
+        "  m.render = async (...a) => { const o = await render(...a);\n"
+        "    return { ...o, svg: o.svg.replace(/<\\/svg>\\s*$/, "
+        f"{extra!r} + '</svg>') }}; }}; }})();\n"
+    )
+    vendor = template / "vendor" / "mermaid.min.js"
+    vendor.write_text(vendor.read_text(encoding="utf-8") + wrapper, encoding="utf-8")
+
+
+@browser
+@pytest.mark.parametrize("strip", [True, False], ids=["strip", "no-strip-control"])
+def test_drawn_svg_loses_url_loading_tags(
+    chromium: Any, beacon: Beacon, tmp_path: Path, strip: bool
+) -> None:
+    """D80, second layer: tags in the drawn SVG itself are removed before it joins the page."""
+    template = tmp_path / "template"
+    shutil.copytree(TEMPLATE_DIR, template)
+    drop_csp(template)
+    inject_into_drawn_svg(template, beacon.url)
+    if not strip:
+        drop_inert_strip(template)
+    case = Case("sample", sample_model(), undrawn=set())
+    explorer = build(tmp_path / "out", case.model, template)
+    report = exercise(chromium, explorer.as_uri() + "/", case, beacon)
+    hits = report.problems.get("beacon", [])
+    if strip:
+        assert not report.problems, report.text()
+    else:
+        assert any("/s" in h for h in hits) and any("/f" in h for h in hits), report.text()

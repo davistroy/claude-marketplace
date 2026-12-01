@@ -233,6 +233,22 @@
       g.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     });
   }
+  // Tags that can load a URL. Diagrams here never need them (D80). 'style' is Mermaid's own default.
+  const FORBIDDEN_DIAGRAM_TAGS = ['style', 'img', 'image', 'picture', 'source', 'video', 'audio', 'iframe',
+    'object', 'embed', 'feImage', 'use'];
+  // Second layer: parse the drawn SVG in an inert <template> (nothing in it loads) and remove the
+  // same tags before it joins the page.
+  function inertDiagram(svg) {
+    const t = document.createElement('template');
+    t.innerHTML = svg;
+    t.content.querySelectorAll(FORBIDDEN_DIAGRAM_TAGS.filter((x) => x !== 'style').join(','))
+      .forEach((n) => {
+        // Mermaid draws some icons with <use href="#id">, a link inside the same SVG. Keep those.
+        const ref = n.localName === 'use' && (n.getAttribute('href') ?? n.getAttribute('xlink:href'));
+        if (!(typeof ref === 'string' && ref.startsWith('#'))) n.remove();
+      });
+    return t.content;
+  }
   async function drawDiagrams() {
     const blocks = Array.from(view.querySelectorAll('.mermaid-src'));
     if (!blocks.length || !window.mermaid) return;
@@ -241,10 +257,15 @@
       // `secure` lists config keys a diagram's own %%{init}%% directive or front-matter config may not
       // override. Mermaid's defaults are the first six; the styling keys are added because a
       // fontFamily or themeCSS value is pasted into the SVG's <style> and can load a URL.
+      // dompurifyConfig replaces Mermaid's label sanitizer settings. Strict mode alone keeps
+      // <img src> in a label, and Mermaid puts the label into the live page while it measures it,
+      // so the request starts before render() returns (D80). FORBID_TAGS removes those tags there.
       window.mermaid.initialize({
         startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: dark ? 'dark' : 'default',
+        dompurifyConfig: { FORBID_TAGS: FORBIDDEN_DIAGRAM_TAGS },
         secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges',
-          'theme', 'themeCSS', 'themeVariables', 'fontFamily', 'altFontFamily', 'darkMode', 'htmlLabels'],
+          'theme', 'themeCSS', 'themeVariables', 'fontFamily', 'altFontFamily', 'darkMode', 'htmlLabels',
+          'dompurifyConfig'],
       });
       mermaidReady = true;
     }
@@ -255,7 +276,7 @@
         const { svg } = await window.mermaid.render(renderId, el.textContent);
         const holder = document.createElement('div');
         holder.className = 'mermaid-out';
-        holder.innerHTML = svg;
+        holder.appendChild(inertDiagram(svg));
         el.replaceWith(holder);
         wireDiagram(holder, renderId);
       } catch (err) {
