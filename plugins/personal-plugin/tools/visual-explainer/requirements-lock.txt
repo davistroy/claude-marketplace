@@ -15,7 +15,7 @@ anyio==4.16.0
     #   anthropic
     #   google-genai
     #   httpx
-certifi==2026.11.20
+certifi==2026.10.18
     # via
     #   httpcore
     #   httpx
