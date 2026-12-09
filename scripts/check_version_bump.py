@@ -320,7 +320,7 @@ def check(repo: Path, base: str, head: str) -> list[Finding]:
         assert new_version is not None
 
         version_changed = old_version != new_version
-        bump_worthy = sorted(p for p in touched if is_bump_worthy(p[len(prefix):]))
+        bump_worthy = sorted(p for p in touched if is_bump_worthy(p[len(prefix) :]))
 
         # --- Rule 1 --------------------------------------------------------
         if bump_worthy and not version_changed:
@@ -516,9 +516,7 @@ def run(
         "  Rule 2 (changelog-required): a version bump requires a matching entry in that "
         "plugin's CHANGELOG.md (#210)."
     )
-    emit(
-        f"  Exempt from Rule 1: {', '.join(EXEMPT_EXACT)}, {', '.join(EXEMPT_GLOBS)}."
-    )
+    emit(f"  Exempt from Rule 1: {', '.join(EXEMPT_EXACT)}, {', '.join(EXEMPT_GLOBS)}.")
     return 1
 
 
@@ -557,9 +555,7 @@ FIXTURE_GIT_ENV = {
 def _fixture_git(repo: Path, *args: str) -> None:
     env = dict(os.environ)
     env.update(FIXTURE_GIT_ENV)
-    proc = subprocess.run(
-        ["git", *args], cwd=str(repo), capture_output=True, text=True, env=env
-    )
+    proc = subprocess.run(["git", *args], cwd=str(repo), capture_output=True, text=True, env=env)
     if proc.returncode != 0:
         raise GitError(f"fixture git {' '.join(args)}: {proc.stderr.strip()}")
 
@@ -873,8 +869,10 @@ def self_test() -> int:
     import io
 
     print("=== check_version_bump.py --self-test ===\n")
-    print(f"-- Rule 1 exemptions under test (derived from constants): "
-          f"{list(EXEMPT_EXACT)} + {list(EXEMPT_GLOBS)} --\n")
+    print(
+        f"-- Rule 1 exemptions under test (derived from constants): "
+        f"{list(EXEMPT_EXACT)} + {list(EXEMPT_GLOBS)} --\n"
+    )
 
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="check_version_bump_selftest_") as tmpdir:
@@ -936,8 +934,10 @@ def self_test() -> int:
             print(f"  - {f}")
         return 1
 
-    print("\nself-test PASSED -- every violation exits 1, every exemption exits 0, "
-          "and the push leg no-ops on a tree the PR leg rejects.")
+    print(
+        "\nself-test PASSED -- every violation exits 1, every exemption exits 0, "
+        "and the push leg no-ops on a tree the PR leg rejects."
+    )
     return 0
 
 

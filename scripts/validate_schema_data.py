@@ -96,7 +96,10 @@ def note_questions_answers_artifacts() -> None:
 
 
 def note_command_frontmatter_gap() -> None:
-    """schemas/command.json doesn't cleanly map to real command frontmatter — note, don't enforce."""
+    """schemas/command.json doesn't cleanly map to real command frontmatter.
+
+    Note, don't enforce.
+    """
     print()
     print("Checking schemas/command.json against real command frontmatter...")
     print(
