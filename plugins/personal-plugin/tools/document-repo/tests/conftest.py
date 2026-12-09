@@ -125,3 +125,39 @@ def hang_git(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[list[str]]]:
         return seen
 
     return hang
+
+
+def build_synthetic_repo(
+    root: Path, n: int, *, commit_edit: bool = True, extra: dict[str, str] | None = None
+) -> tuple[Path, str]:
+    """A repository of ``n`` Python files at depths 0-4 and the base commit to judge them against.
+
+    A tracked root ``.gitattributes`` and two nested ones (harmless rules) make the attribute
+    check read real files. The base commit holds the files; every file then gets one added
+    comment line, committed when ``commit_edit`` (the ``backstop`` shape) or left in the work
+    tree (the ``verify`` and ``commit`` shape). ``extra`` adds work-tree files after the edit.
+    Returns ``(repo, base_sha)``.
+    """
+    repo = root / "synthetic"
+    repo.mkdir()
+    run_git(repo, "init", "-q", "-b", "main")
+    rels = []
+    for i in range(n):
+        depth = i % 5
+        rels.append("/".join([*(f"d{k}" for k in range(depth)), f"mod{i}.py"]))
+    base_files: dict[str, str | bytes] = {
+        ".gitattributes": "*.md text\n",
+        "d0/d1/.gitattributes": "*.txt text\n",
+        "d0/d1/d2/d3/.gitattributes": "*.rst text\n",
+    }
+    base_files.update({rel: f"def f{i}():\n    return {i}\n" for i, rel in enumerate(rels)})
+    _write(repo, base_files)
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "base")
+    base = run_git(repo, "rev-parse", "HEAD").strip()
+    _write(repo, {rel: f"# note {i}\ndef f{i}():\n    return {i}\n" for i, rel in enumerate(rels)})
+    if commit_edit:
+        run_git(repo, "add", "-A")
+        run_git(repo, "commit", "-q", "-m", "comments")
+    _write(repo, dict(extra or {}))
+    return repo, base

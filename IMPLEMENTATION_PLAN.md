@@ -1180,9 +1180,9 @@ The arch-review report that defined PERF-01..03 was never committed and is gone 
 
 ### Work Items
 
-#### 6.1 Measure first: a git-process budget test and a baseline
+#### 6.1 Measure first: a git-process budget test and a baseline ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 9
 **Depends On:** None
@@ -1198,15 +1198,15 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 **Tasks:**
 
-1. [ ] Build a synthetic repository fixture: N files at depths 0–4, a tracked root `.gitattributes` and two nested ones, a base commit, then a commit that adds one comment line to each file.
-2. [ ] `test_git_process_budget` (default suite, N=50): wrap `gitrun.run_git` and `stream_git` with a counter and assert the per-file count for `verify`, the commit precheck and `backstop`. Record today's counts as the budget, and write them in the docstring.
-3. [ ] `test_backstop_timing` (marker `perf`, N=1000): time `python3 -I -S run.py backstop --repo <R> --base <BASE>` and log the result. Exclude `perf` from the default run.
-4. [ ] Log the baseline counts and the timing in the Phase 6 notebook entry.
+1. [x] Build a synthetic repository fixture: N files at depths 0–4, a tracked root `.gitattributes` and two nested ones, a base commit, then a commit that adds one comment line to each file.
+2. [x] `test_git_process_budget` (default suite, N=50): wrap `gitrun.run_git` and `stream_git` with a counter and assert the per-file count for `verify`, the commit precheck and `backstop`. Record today's counts as the budget, and write them in the docstring.
+3. [x] `test_backstop_timing` (marker `perf`, N=1000): time `python3 -I -S run.py backstop --repo <R> --base <BASE>` and log the result. Exclude `perf` from the default run.
+4. [x] Log the baseline counts and the timing in the Phase 6 notebook entry.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the default suite runs THEN `test_git_process_budget` SHALL run and pass at today's counts.
-- [ ] WHEN the suite runs with `-m perf` THEN the timing test SHALL run and log seconds for 1,000 files.
+- [x] WHEN the default suite runs THEN `test_git_process_budget` SHALL run and pass at today's counts.
+- [x] WHEN the suite runs with `-m perf` THEN the timing test SHALL run and log seconds for 1,000 files.
 
 ---
 

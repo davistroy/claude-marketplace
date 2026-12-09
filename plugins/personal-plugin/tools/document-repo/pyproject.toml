@@ -39,8 +39,9 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
 pythonpath = ["src"]
-addopts = "--cov=document_repo --cov-report=term-missing"
+addopts = "--cov=document_repo --cov-report=term-missing -m \"not perf\""
 markers = [
+    "perf: wall-clock timing over 1,000 files; deselected by default, run with -m perf -s",
     "browser: opens the built explorer in headless Chromium (Playwright); skips without it unless DOCUMENT_REPO_BROWSER=1",
 ]
 

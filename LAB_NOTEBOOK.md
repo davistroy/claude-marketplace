@@ -986,3 +986,27 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **What worked:** sequential dispatch (the note in the parallelization map was right: 5.2–5.4 all touched `cli.py` or `conftest.py`). Each agent widened its own scope where it found the same defect class one step away (lock files, `changes` handler, `cli verify`, `_hooks_that_run`) and said so.
 
 **Pattern:** a timeout that kills a process mid-write leaves that process's locks behind. Any undo that runs after a kill must clear the killed process's locks first, or the undo fails and the reported outcome is false.
+
+**Merged:** PR #290 → `a87949b` (2026-12-09T22:02:04Z), 17/17 required checks green.
+
+### Entry 085 — Plan v15 Phase 6: document-repo performance (git-process budget, batched reads, size caps) [plugin] [build] [perf]
+
+**Date:** 2026-12-09
+**Environment:** branch `impl/v15-phase-6` off `main` `a87949b` (PR #290); personal-plugin 11.13.5; document-repo tool contract 2; git runner `gitrun.py` in place (Entry 084).
+
+**Objective:** plan v15 items 6.1–6.5. Measure first: a default-suite test that counts git processes per judged file (hooked into `gitrun._popen`) and a `-m perf` timing test over a 1,000-file synthetic repo, both recorded as a baseline. Then batch the attribute-source check (6.2) and the backstop reads (6.3), build each judgment's line diff once and cap file sizes with "too large to verify" (6.4), measure again, lower the budget to the new counts and release personal-plugin 11.14.0 (6.5).
+
+**Hypothesis:** the per-file git-process count falls from today's 13–21 (Entry 074) to a small constant; backstop over 1,000 files finishes in under 60 s on this VM; every verdict within the caps is unchanged; a batched call that fails or times out fails every file (D74); `guard_mutants.py` keeps 0 result-changing survivors; coverage stays at or above 90.
+
+**Rollback Plan:** `git revert` of the squash commit restores per-file git calls. No state outside git changes. The budget test is the tripwire: if a later change raises the count, it fails.
+
+**Baseline (item 6.1, `a87949b`, 2026-12-09; N=50 judged files at depths 0–4, counted at `gitrun._popen`):**
+
+| Case | Git processes | Per file |
+|------|---------------|----------|
+| `verify` | 780 | 15.60 |
+| commit precheck (51 judged, includes `reset`/`add`/`check-ignore` overhead) | 916 | 17.96 |
+| `backstop` | 954 | 19.08 |
+
+`backstop` by subcommand: `ls-files` 206, `diff` 188, `rev-parse` 155, `var` 102, `cat-file` 100, `ls-tree` 100, `config` 51, `hash-object` 50, `merge-base` 1, `status` 1. This agrees with Entry 074's 13–21 range. Timing: `backstop` over the 1,000-file synthetic repo took **47.0 s** (`$V -I -m pytest -q -p no:cacheprovider tests/test_perf.py --no-cov -m perf -s`), under the 60 s target before any change. The budget test was negative-tested (budget −1 fails; one extra `run_git` in `verify_file` fails). Full suite 3327 passed, 1 skipped, 1 deselected, 99.73%; it took 22m44s with two other suites running on the VM.
+
