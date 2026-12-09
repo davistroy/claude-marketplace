@@ -2150,3 +2150,101 @@ def test_a_timeout_in_changes_and_manifest_is_a_git_error(tmp_path, monkeypatch)
     ):
         with pytest.raises(gitrun.GitTimeout):
             call()
+
+
+# --- 6.2: one attribute check per step ------------------------------------------------------------
+
+
+def test_a_hook_that_writes_info_attributes_fails_the_post_commit_proof(
+    make_repo, git, capsys
+) -> None:
+    # The precheck passed before the hook ran; the check after the commit sees what it wrote.
+    repo = make_repo({"m.py": M})
+    pre = head(git, repo)
+    (repo / "m.py").write_text(M_COMMENTED)
+    # A rule that changes no byte here, so only the attribute check can catch it.
+    hook(repo, "pre-commit", "printf '*.md text\\n' > .git/info/attributes\n")
+    code, out = commit(capsys, repo, "m.py")
+    assert code == 1 and out["status"] == "undone", out
+    assert "attributes outside any commit apply to the committed files" in out["detail"], out
+    assert any(
+        r["path"] == "m.py" and "info/attributes sets rules" in r["detail"] for r in out["verify"]
+    ), out
+    assert head(git, repo) == pre
+
+
+def test_precheck_fails_every_changed_file_on_one_attribute_problem(make_repo, git, capsys) -> None:
+    # A modified .gitattributes over one path fails the whole batch, not only that path (D74).
+    repo = make_repo({"a/m.py": M, "b/n.py": M, "a/.gitattributes": "# none\n"})
+    (repo / "a" / ".gitattributes").write_text("* text eol=crlf\n")
+    (repo / "a" / "m.py").write_text(M_COMMENTED)
+    (repo / "b" / "n.py").write_text(M_COMMENTED)
+    code, out = commit(capsys, repo, "a/m.py", "b/n.py")
+    assert code == 1 and out["status"] == "precheck", out
+    failed = {r["path"]: r["detail"] for r in out["verify"]}
+    assert set(failed) == {".gitattributes", "a/m.py", "b/n.py"}, out
+    assert all("a/.gitattributes differs from HEAD" in d for d in failed.values()), out
+
+
+def test_precheck_runs_the_attribute_check_once_and_hands_it_on(
+    make_repo, git, capsys, monkeypatch
+) -> None:
+    import document_repo.verify as verify_mod
+
+    repo = make_repo({"a/m.py": M, "b/n.py": M})
+    (repo / "a" / "m.py").write_text(M_COMMENTED)
+    (repo / "b" / "n.py").write_text(M_COMMENTED)
+    calls: list[object] = []
+    real = verify_mod.attribute_source_problem
+
+    def counted(top: Path, rel: object = None) -> str | None:
+        calls.append(rel)
+        return real(top, rel)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(verify_mod, "attribute_source_problem", counted)
+    monkeypatch.setattr(commit_mod, "attribute_source_problem", counted)
+    code, out = commit(capsys, repo, "a/m.py", "b/n.py")
+    assert code == 0 and out["status"] == "ok", out
+    # One batched check before the commit and one after it; no per-file checks.
+    assert calls == [["a/m.py", "b/n.py"], ["a/m.py", "b/n.py"]], calls
+
+
+def test_backstop_fails_every_file_when_the_check_after_the_proofs_fails(
+    make_repo, git, commit_files, capsys, monkeypatch
+) -> None:
+    # The two checks bracket the proofs: attributes that appear while they run fail them all.
+    repo = make_repo({"a/m.py": M, "b/n.py": M})
+    base = head(git, repo)
+    commit_files(repo, {"a/m.py": M_COMMENTED, "b/n.py": M_COMMENTED}, "docs")
+    answers = iter([None, "attributes outside any commit: late"])
+    monkeypatch.setattr(commit_mod, "attribute_source_problem", lambda top, rel: next(answers))
+    code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
+    assert code == 1 and not out["ok"], out
+    assert [(r["path"], r["ok"]) for r in out["verify"]] == [
+        ("a/m.py", False),
+        ("b/n.py", False),
+        (".gitattributes", False),
+    ], out
+    assert all(r["detail"] == "attributes outside any commit: late" for r in out["verify"]), out
+
+
+def test_backstop_fails_every_file_when_the_first_check_fails(
+    make_repo, git, commit_files, capsys, monkeypatch
+) -> None:
+    import document_repo.verify as verify_mod
+
+    repo = make_repo({"a/m.py": M, "b/n.py": M, "a/.gitattributes": "# none\n"})
+    base = head(git, repo)
+    commit_files(repo, {"a/m.py": M_COMMENTED, "b/n.py": M_COMMENTED}, "docs")
+    real = verify_mod._git_plain
+
+    def broken(top: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+        if "diff" in args and "--name-only" in args and "--literal-pathspecs" in args:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: boom")
+        return real(top, *args)
+
+    monkeypatch.setattr(verify_mod, "_git_plain", broken)
+    code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
+    assert code == 1 and not out["ok"], out
+    bad = {r["path"] for r in out["verify"] if "git diff failed" in r["detail"]}
+    assert bad == {"a/m.py", "b/n.py", ".gitattributes"}, out

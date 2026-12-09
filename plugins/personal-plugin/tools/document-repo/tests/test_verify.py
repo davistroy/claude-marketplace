@@ -2078,3 +2078,145 @@ def test_git_plain_strips_the_pathspec_environment(make_repo, monkeypatch) -> No
     monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
     out = _git_plain(repo, "ls-files", "-z", "--", ":(glob)*.py").stdout
     assert sorted(p for p in out.split(b"\0") if p) == [b"a.py", b"b.py"]
+
+
+# --- 6.2: the attribute check runs once per batch -------------------------------------------------
+
+
+def _count_attr_checks(monkeypatch) -> list[object]:
+    import document_repo.verify as verify_mod
+
+    calls: list[object] = []
+    real = verify_mod.attribute_source_problem
+
+    def counted(top: Path, rel: object = None) -> str | None:
+        calls.append(rel)
+        return real(top, rel)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(verify_mod, "attribute_source_problem", counted)
+    return calls
+
+
+def test_verify_file_without_attrs_checked_runs_its_own_check(make_repo, monkeypatch) -> None:
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / ".git" / "info" / "attributes").write_text("*.md text\n")
+    calls = _count_attr_checks(monkeypatch)
+    for kwargs in ({}, {"attrs_checked": frozenset({"other.py"})}, {"top": repo}):
+        r = verify_file(repo, "m.py", **kwargs)
+        assert not r.ok and "info/attributes sets rules" in r.detail, (kwargs, r.detail)
+    assert calls == ["m.py", "m.py", "m.py"]
+    # A caller's batch that passed m.py is trusted for this step: no second check.
+    assert verify_file(repo, "m.py", top=repo, attrs_checked=frozenset({"m.py"})).ok
+    assert len(calls) == 3
+
+
+def test_verify_file_with_top_does_not_ask_git_for_it(make_repo, monkeypatch) -> None:
+    import document_repo.verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+
+    def refuse(repo: Path) -> Path | None:
+        raise AssertionError("toplevel asked again")
+
+    monkeypatch.setattr(verify_mod, "toplevel", refuse)
+    assert verify_file(repo, "m.py", top=repo).ok
+
+
+def test_verify_files_checks_attributes_once(make_repo, monkeypatch) -> None:
+    from document_repo.verify import verify_files
+
+    repo = make_repo({"a/m.py": BASE_PY, "b/n.py": BASE_PY, "a/.gitattributes": "# none\n"})
+    for rel in ("a/m.py", "b/n.py"):
+        (repo / rel).write_text("# c\n" + BASE_PY)
+    calls = _count_attr_checks(monkeypatch)
+    assert all(r.ok for r in verify_files(repo, ["a/m.py", "b/n.py"]))
+    assert calls == [["a/m.py", "b/n.py"]]
+    assert verify_files(repo, []) == []
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_verify_files_fails_every_file_on_a_modified_gitattributes(make_repo, git, staged) -> None:
+    from document_repo.verify import verify_files
+
+    repo = make_repo({"a/m.py": BASE_PY, "b/n.py": BASE_PY, "a/.gitattributes": "# none\n"})
+    for rel in ("a/m.py", "b/n.py"):
+        (repo / rel).write_text("# c\n" + BASE_PY)
+    (repo / "a" / ".gitattributes").write_text("* text eol=crlf\n")
+    if staged:
+        git(repo, "add", "a/.gitattributes")
+        (repo / "a" / ".gitattributes").write_text("# none\n")
+    results = verify_files(repo, ["a/m.py", "b/n.py", "c.bin"])
+    assert [r.ok for r in results] == [False, False, False]
+    assert all("a/.gitattributes differs from HEAD" in r.detail for r in results[:2])
+    # A path no method judges keeps its own reason, as it would alone.
+    assert "no known comment syntax" in results[2].detail
+
+
+def test_verify_files_outside_a_work_tree(tmp_path) -> None:
+    from document_repo.verify import verify_files
+
+    results = verify_files(tmp_path, ["m.py"])
+    assert not results[0].ok and "not inside a git work tree" in results[0].detail
+
+
+def test_attribute_check_batches_in_chunks(make_repo, monkeypatch) -> None:
+    # Many candidate .gitattributes paths go in several calls, each bounded, same verdicts.
+    import document_repo.verify as verify_mod
+
+    files: dict[str, str | bytes] = {f"d{i}/m.py": BASE_PY for i in range(6)}
+    files.update({f"d{i}/.gitattributes": "# none\n" for i in range(6)})
+    repo = make_repo(files)
+    rels = [f"d{i}/m.py" for i in range(6)]
+    seen: list[tuple[str, ...]] = []
+    real = verify_mod._git_plain
+
+    def spy(top: Path, *args: str):
+        if "--literal-pathspecs" in args:
+            seen.append(args)
+        return real(top, *args)
+
+    monkeypatch.setattr(verify_mod, "_git_plain", spy)
+    monkeypatch.setattr(verify_mod, "_PATHSPEC_CHUNK", 40)
+    assert verify_mod.attribute_source_problem(repo, rels) is None
+    assert len(seen) > 3, seen  # more than one ls-files and the two diffs
+    for args in seen:
+        spec = args[args.index("--") + 1 :]
+        assert spec and (len(spec) == 1 or sum(len(p) + 1 for p in spec) <= 40), args
+    (repo / "d5" / ".gitattributes").write_text("* text eol=crlf\n")
+    why = verify_mod.attribute_source_problem(repo, rels)
+    assert why and "d5/.gitattributes differs from HEAD" in why, why
+
+
+def test_attribute_file_check_fails_closed_when_diff_fails(make_repo, monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY, ".gitattributes": "# none\n"})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    real = verify_mod._git_plain
+
+    def broken(top, *args):
+        if "diff" in args and "--cached" in args and "--literal-pathspecs" in args:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: boom")
+        return real(top, *args)
+
+    monkeypatch.setattr(verify_mod, "_git_plain", broken)
+    r = verify_file(repo, "m.py")
+    assert not r.ok and "git diff failed for .gitattributes" in r.detail, r.detail
+
+
+def test_attribute_file_check_refuses_an_unmerged_gitattributes(make_repo, git) -> None:
+    # An unmerged path is listed once per stage; no stage may carry a tag other than "H".
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY, ".gitattributes": "# base\n"})
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / ".gitattributes").write_text("# side\n")
+    git(repo, "commit", "-q", "-am", "side")
+    git(repo, "checkout", "-q", "main")
+    (repo / ".gitattributes").write_text("# main\n")
+    git(repo, "commit", "-q", "-am", "main")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "side"], capture_output=True)
+    why = verify_mod.attribute_source_problem(repo, "m.py")
+    assert why and ".gitattributes is unmerged" in why, why

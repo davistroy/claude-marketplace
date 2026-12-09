@@ -52,7 +52,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -192,27 +192,81 @@ def _outside_attr_files(top: Path) -> list[Path] | None:
     return files
 
 
-def _attr_file_problem(top: Path, rel: str) -> str | None:
-    """Why the ``.gitattributes`` at ``rel`` is not exactly HEAD's, or None when it is.
+#: The most bytes of pathspec one batched git call takes. Windows caps a whole command line at
+#: 32,767 characters, so the ``.gitattributes`` paths of a large batch go in several calls.
+_PATHSPEC_CHUNK = 8000
 
-    It must be tracked, carry no ``assume-unchanged`` / ``skip-worktree`` flag, and match HEAD
+
+def _chunks(names: list[str]) -> Iterator[list[str]]:
+    """``names`` in runs whose total length stays under ``_PATHSPEC_CHUNK`` (one name per run at
+    least, whatever its length)."""
+    run: list[str] = []
+    size = 0
+    for name in names:
+        if run and size + len(name) + 1 > _PATHSPEC_CHUNK:
+            yield run
+            run, size = [], 0
+        run.append(name)
+        size += len(name) + 1
+    if run:
+        yield run
+
+
+def _attr_files_problem(top: Path, names: Iterable[str]) -> str | None:
+    """Why some ``.gitattributes`` in ``names`` is not exactly HEAD's, or None when none is.
+
+    Each must be tracked, carry no ``assume-unchanged`` / ``skip-worktree`` flag, and match HEAD
     in both the index and the work tree. A file in neither the index nor the work tree is fine.
+    The first problem in sorted order is reported.
+
+    Batched: one ``ls-files -v -z`` over every name, then one ``diff --name-only -z HEAD`` and one
+    ``diff --name-only -z --cached HEAD`` over the tracked ones (per ``_PATHSPEC_CHUNK`` run of
+    paths), all with literal pathspecs. A git that fails fails the whole batch, never one name:
+    an empty listing from a failed git is not "untracked" and an empty diff is not "unchanged"
+    (D74). Only the index entry with exactly the name counts, as a literal pathspec would also
+    match the files under a directory of that name.
     """
-    listed = _git_plain(top, "--literal-pathspecs", "ls-files", "-v", "-z", "--", rel)
-    if listed.returncode != 0:
-        # An empty listing from a failed git is not "untracked": fail closed (D74).
-        return f"git ls-files failed for {rel}"
-    tag = listed.stdout[:1]
-    if not tag:
-        if os.path.lexists(top / rel):
-            return f"{rel} is not tracked"
-        return None
-    if tag != b"H":
-        return f"{rel} is flagged assume-unchanged or skip-worktree"
-    for extra in ((), ("--cached",)):
-        proc = _git_plain(top, "--literal-pathspecs", "diff", "--quiet", *extra, "HEAD", "--", rel)
-        if proc.returncode != 0:
-            return f"{rel} differs from HEAD"
+    ordered = sorted(set(names))
+    tags: dict[bytes, set[bytes]] = {}
+    for chunk in _chunks(ordered):
+        listed = _git_plain(top, "--literal-pathspecs", "ls-files", "-v", "-z", "--", *chunk)
+        if listed.returncode != 0:
+            return f"git ls-files failed for {', '.join(chunk)}"
+        for entry in listed.stdout.split(b"\0"):
+            if entry:
+                # ``<tag> <path>``: an unmerged path is listed once per stage.
+                tags.setdefault(entry[2:], set()).add(entry[:1])
+    tracked = sorted(os.fsdecode(p) for p in tags)
+    differs: set[bytes] = set()
+    for chunk in _chunks(tracked):
+        for extra in ((), ("--cached",)):
+            proc = _git_plain(
+                top,
+                "--literal-pathspecs",
+                "diff",
+                "--name-only",
+                "-z",
+                *extra,
+                "HEAD",
+                "--",
+                *chunk,
+            )
+            if proc.returncode != 0:
+                return f"git diff failed for {', '.join(chunk)}"
+            differs.update(p for p in proc.stdout.split(b"\0") if p)
+    for name in ordered:
+        key = os.fsencode(name)
+        found = tags.get(key)
+        if not found:
+            if os.path.lexists(top / name):
+                return f"{name} is not tracked"
+            continue
+        if b"M" in found:
+            return f"{name} is unmerged"
+        if found != {b"H"}:
+            return f"{name} is flagged assume-unchanged or skip-worktree"
+        if key in differs:
+            return f"{name} differs from HEAD"
     return None
 
 
@@ -229,6 +283,13 @@ def attribute_source_problem(top: Path, rel: str | Iterable[str] | None = None) 
     ``.gitattributes`` only for paths at or below its own directory, so one inside an ignored
     ``node_modules/pkg/`` cannot change how a judged file is read. Without ``rel``, the whole
     repository, ignored directories included.
+
+    One call checks a whole batch at a fixed cost: the four calls that find the attribute files
+    outside any commit, then the batched ``_attr_files_problem`` over every candidate
+    ``.gitattributes`` of every path. A problem anywhere in the batch is the answer for every
+    path in it; a caller that hands the result on (``attrs_checked`` of ``verify_file``,
+    ``verify_blobs`` and ``verify_blob_ids``) fails every path of the batch on a problem. Nothing
+    is cached between calls: the answer is good only for the step that asked.
     """
     outside = _outside_attr_files(top)
     if outside is None:
@@ -266,13 +327,12 @@ def attribute_source_problem(top: Path, rel: str | Iterable[str] | None = None) 
             names.update(
                 f"{here}/{e}" if here else e for e in entries if e.lower() == GITATTRIBUTES
             )
-    for name in sorted(names):
-        why = _attr_file_problem(top, name)
-        if why:
-            return (
-                f"attributes outside any commit: {why}, so line endings and filters would not "
-                "be the commit's. Commit, restore or remove it and run again"
-            )
+    why = _attr_files_problem(top, names)
+    if why:
+        return (
+            f"attributes outside any commit: {why}, so line endings and filters would not "
+            "be the commit's. Commit, restore or remove it and run again"
+        )
     return None
 
 
@@ -790,22 +850,51 @@ def _judgeable(rel: str) -> Lang | Result:
     return lang
 
 
-def verify_file(repo: Path, rel: str, before_ref: str = "HEAD") -> Result:
+def _checked_top(
+    repo: Path, rel: str, top: Path | None, attrs_checked: Collection[str] | None
+) -> Path | Result:
+    """The work-tree root to judge ``rel`` in, or the failure that ends its judgment.
+
+    ``top`` is the root a caller already resolved (``toplevel`` is not asked again).
+    ``attrs_checked`` is the set of paths one ``attribute_source_problem`` call passed in the
+    caller's current step: ``rel`` in it skips this file's own check. Anything else (no set, or a
+    set without ``rel``) runs the check here, so a direct caller, or one whose batch did not
+    cover ``rel``, is never passed unchecked. A caller whose batched check found a problem must
+    fail every path itself and not call this (D74); an empty set does that safely too.
+    """
+    if top is None:
+        top = toplevel(repo)
+        if top is None:
+            return Result(rel, "none", False, f"not inside a git work tree: {repo}")
+    if attrs_checked is None or rel not in attrs_checked:
+        why = attribute_source_problem(top, rel)
+        if why:
+            return Result(rel, "none", False, why)
+    return top
+
+
+def verify_file(
+    repo: Path,
+    rel: str,
+    before_ref: str = "HEAD",
+    *,
+    top: Path | None = None,
+    attrs_checked: Collection[str] | None = None,
+) -> Result:
     """Compare the working-tree ``rel`` with ``before_ref``. See module docstring.
 
     ``rel`` is relative to the top level of the work tree that contains ``repo``. A SQL
     migration (``inventory.is_migration``) always fails: the inventory never offers one, and a
-    comment in it breaks the tools that checksum it.
+    comment in it breaks the tools that checksum it. ``top`` and ``attrs_checked`` let a caller
+    that judges many files run ``toplevel`` and the attribute check once (``_checked_top``).
     """
     lang = _judgeable(rel)
     if isinstance(lang, Result):
         return lang
-    top = toplevel(repo)
-    if top is None:
-        return Result(rel, "none", False, f"not inside a git work tree: {repo}")
-    why = attribute_source_problem(top, rel)
-    if why:
-        return Result(rel, "none", False, why)
+    found = _checked_top(repo, rel, top, attrs_checked)
+    if isinstance(found, Result):
+        return found
+    top = found
     before = git_show(top, before_ref, rel)
     if before is None:
         return Result(rel, "none", False, f"file is not in {before_ref} (or is not UTF-8)")
@@ -820,7 +909,45 @@ def verify_file(repo: Path, rel: str, before_ref: str = "HEAD") -> Result:
     return _judge(top, rel, before, after, lang)
 
 
-def verify_blobs(repo: Path, base: str, head: str, rel: str) -> Result:
+def verify_files(repo: Path, rels: list[str], before_ref: str = "HEAD") -> list[Result]:
+    """``verify_file`` for each of ``rels``, with one attribute check for all of them.
+
+    A problem the batched check finds (or a git it runs that fails) fails every path of the
+    batch with that reason, never only the paths under the offending file (D74).
+    """
+    top = toplevel(repo)
+    if top is None or not rels:
+        return [verify_file(repo, rel, before_ref) for rel in rels]
+    why = attribute_source_problem(top, rels)
+    if why:
+        return attribute_failures(rels, why)
+    checked = frozenset(rels)
+    return [verify_file(top, rel, before_ref, top=top, attrs_checked=checked) for rel in rels]
+
+
+def attribute_failures(rels: Iterable[str], why: str) -> list[Result]:
+    """Every path of a batch failed by the batch's attribute problem ``why`` (D74)."""
+    return [_judgeable_or(rel, why) for rel in rels]
+
+
+def _judgeable_or(rel: str, why: str) -> Result:
+    """The failure no method may judge ``rel`` past (``_judgeable``), else ``why``.
+
+    Kept first so a file reports the same reason whether it was judged alone or in a batch.
+    """
+    lang = _judgeable(rel)
+    return lang if isinstance(lang, Result) else Result(rel, "none", False, why)
+
+
+def verify_blobs(
+    repo: Path,
+    base: str,
+    head: str,
+    rel: str,
+    *,
+    top: Path | None = None,
+    attrs_checked: Collection[str] | None = None,
+) -> Result:
     """Compare ``rel`` as committed at ``head`` with ``base``, reading both from git objects.
 
     The work tree, the index and ``git status`` play no part, so an ``assume-unchanged`` or
@@ -829,19 +956,17 @@ def verify_blobs(repo: Path, base: str, head: str, rel: str) -> Result:
     git stores them (``git_blob``, no filters): the change a commit makes is the change between
     stored bytes, and attributes the work tree holds today cannot convert it away, so a committed
     LF -> CRLF change fails the line-ending guard (review fix 1). The attribute sources are
-    checked as ``verify_file`` checks them, so the two judges refuse the same repositories. The
-    mode check is the committed one: a symlink on either side, or any mode that differs between
-    the two commits, fails.
+    checked as ``verify_file`` checks them (``top`` and ``attrs_checked`` too), so the two judges
+    refuse the same repositories. The mode check is the committed one: a symlink on either side,
+    or any mode that differs between the two commits, fails.
     """
     lang = _judgeable(rel)
     if isinstance(lang, Result):
         return lang
-    top = toplevel(repo)
-    if top is None:
-        return Result(rel, "none", False, f"not inside a git work tree: {repo}")
-    why = attribute_source_problem(top, rel)
-    if why:
-        return Result(rel, "none", False, why)
+    found = _checked_top(repo, rel, top, attrs_checked)
+    if isinstance(found, Result):
+        return found
+    top = found
     before = git_blob(top, base, rel)
     if before is None:
         return Result(rel, "none", False, f"file is not in {base} (or is not UTF-8)")
@@ -877,27 +1002,32 @@ def _judge_stored(
 
 
 def verify_blob_ids(
-    repo: Path, rel: str, before: tuple[str, str], after: tuple[str, str]
+    repo: Path,
+    rel: str,
+    before: tuple[str, str],
+    after: tuple[str, str],
+    *,
+    top: Path | None = None,
+    attrs_checked: Collection[str] | None = None,
 ) -> Result:
     """Compare two stored blobs of ``rel``, each named by ``(mode, object id)``.
 
     ``verify_blobs`` for a base that is no longer a commit in this repository: after a squash or
     rebase merge, the docs commit is gone but its blobs are in the merged tree, and
     ``manifest.json`` records their ids. Both sides are read as git stores them, the mode check
-    is the committed one, and the attribute sources are checked as ``verify_blobs`` checks them.
-    A blob missing from the object store fails: what cannot be read cannot be proven.
+    is the committed one, and the attribute sources are checked as ``verify_blobs`` checks them
+    (``top`` and ``attrs_checked`` too). A blob missing from the object store fails: what cannot
+    be read cannot be proven.
     """
     from .manifest import blob_text
 
     lang = _judgeable(rel)
     if isinstance(lang, Result):
         return lang
-    top = toplevel(repo)
-    if top is None:
-        return Result(rel, "none", False, f"not inside a git work tree: {repo}")
-    why = attribute_source_problem(top, rel)
-    if why:
-        return Result(rel, "none", False, why)
+    found = _checked_top(repo, rel, top, attrs_checked)
+    if isinstance(found, Result):
+        return found
+    top = found
     texts = []
     for label, (_mode, oid) in (("recorded", before), ("current", after)):
         text = blob_text(top, oid)

@@ -1210,9 +1210,9 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 ---
 
-#### 6.2 Batch the attribute-source check
+#### 6.2 Batch the attribute-source check ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 9 (PERF-03)
 **Depends On:** 6.1
@@ -1228,18 +1228,18 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 **Tasks:**
 
-1. [ ] Make the check batch-capable: the 4 fixed calls once; one `ls-files -v -z` and two `diff --name-only -z [--cached] HEAD` (with `--literal-pathspecs`) over every candidate `.gitattributes` path of the batch.
-2. [ ] Give `verify_file`, `verify_blobs` and `verify_blob_ids` optional `top=` and `attrs_checked=` parameters that a caller fills from one batched check in the same step. Without them, each function still runs its own check, so a direct caller fails closed.
-3. [ ] In `commit_paths`, run the check again after `git commit`: hooks run between the precheck and the proof and can write `.git/info/attributes`.
-4. [ ] Keep the cache in memory and scoped to one call. No module-level `lru_cache`, and nothing written under the target, where a hostile repository could forge it.
-5. [ ] A failure of any batched call fails every file of the batch (D74).
+1. [x] Make the check batch-capable: the 4 fixed calls once; one `ls-files -v -z` and two `diff --name-only -z [--cached] HEAD` (with `--literal-pathspecs`) over every candidate `.gitattributes` path of the batch.
+2. [x] Give `verify_file`, `verify_blobs` and `verify_blob_ids` optional `top=` and `attrs_checked=` parameters that a caller fills from one batched check in the same step. Without them, each function still runs its own check, so a direct caller fails closed.
+3. [x] In `commit_paths`, run the check again after `git commit`: hooks run between the precheck and the proof and can write `.git/info/attributes`.
+4. [x] Keep the cache in memory and scoped to one call. No module-level `lru_cache`, and nothing written under the target, where a hostile repository could forge it.
+5. [x] A failure of any batched call fails every file of the batch (D74).
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a tracked `.gitattributes` in a judged directory is modified in the work tree or the index THEN every judged file under it SHALL fail, as before.
-- [ ] WHEN a commit hook writes `.git/info/attributes` THEN the post-commit proof SHALL fail.
-- [ ] WHEN `verify_file` is called without `attrs_checked` THEN it SHALL run its own attribute check.
-- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+- [x] WHEN a tracked `.gitattributes` in a judged directory is modified in the work tree or the index THEN every judged file under it SHALL fail, as before.
+- [x] WHEN a commit hook writes `.git/info/attributes` THEN the post-commit proof SHALL fail.
+- [x] WHEN `verify_file` is called without `attrs_checked` THEN it SHALL run its own attribute check.
+- [x] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
 
 ---
 

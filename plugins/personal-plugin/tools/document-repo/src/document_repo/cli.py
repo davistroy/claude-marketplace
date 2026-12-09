@@ -109,7 +109,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     import subprocess
 
     from .gitrun import GitError
-    from .verify import changed_files, verify_file
+    from .verify import changed_files, verify_files
 
     if args.changed:
         if not args.before.strip():
@@ -130,7 +130,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         sys.stderr.write("verify: give FILE paths or --changed\n")
         return 2
     try:
-        results = [verify_file(args.repo, f, args.before).to_dict() for f in files]
+        # One attribute check for every file (verify_files); a problem fails them all (D74).
+        results = [r.to_dict() for r in verify_files(args.repo, files, args.before)]
     except GitError as exc:  # a timed-out or failed git proves nothing: no verdict at all (D74)
         sys.stderr.write(git_failure("verify", exc) + "\n")
         return 2
