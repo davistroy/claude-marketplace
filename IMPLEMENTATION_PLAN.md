@@ -114,7 +114,7 @@ These steps need the owner's account or hardware. `/implement-plan` records them
 
 #### 1.1 Refresh the LAB_NOTEBOOK living sections
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 1; A27
 **Depends On:** None
@@ -148,7 +148,7 @@ Phase 8 changes the required-check count again (17 → 22). Item 8.3 updates the
 
 #### 1.2 Delete merged branches after a content check
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 2
 **Depends On:** None
@@ -199,7 +199,7 @@ git diff --name-only "$base" "$tip" | xargs -r git diff --quiet "$tip" "$mc" -- 
 
 #### 1.3 Correct README, SECURITY.md and ADR-0013
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 6
 **Depends On:** None
@@ -235,7 +235,7 @@ README tables and counts are generated. Edit only the hand-written tree and pros
 
 #### 1.4 Make the manifest descriptions agree and gate them
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 6 (slide-gen description); sewing showed the same drift
 **Depends On:** None
@@ -267,7 +267,7 @@ Add the check to the existing step, not a new job: a new job creates a new requi
 
 #### 1.5 Fix issues #243 and #246, add the missing CHANGELOG entry for #244, release
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** issues #243, #244, #246
 **Depends On:** 1.3

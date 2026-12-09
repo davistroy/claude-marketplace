@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New `sewing` plugin with the `make-pattern` skill: turns a tiled print-at-home sewing or craft pattern PDF into full-size, assembled pattern pieces on A0, A1 or ARCH-E sheets, with a per-piece deviation report.
 - Bundled `patternlib` tool behind the isolated `run.py` launcher (ADR-0013), with its own test job (`Sewing Patternlib Tests`, ubuntu-only and non-required for now), pip-audit lockfile and Dependabot entry.
 
+## [personal-plugin v11.13.2] - 2026-12-09
+
+### Fixed
+- `summarize-feedback` (#243): the `find ~` plugin-path fallback was already replaced by the base-directory resolution of A30 (11.13.0); this release verifies the snippet against the skill's scoped `allowed-tools` (every binary it runs is granted) and closes the issue.
+- `references/templates/planning.md` (#246): removed the `effort: high` line from the planning-command frontmatter template. An absent `effort:` already resolves to `high`, so the line was a no-op that every generated planning command inherited.
+
+### Changed
+- Repo-level only, not plugin behavior: description sync across README and marketplace.json, and documentation corrections.
+
 ## [personal-plugin v11.13.1] - 2026-11-30
 
 ### Added
@@ -144,6 +153,12 @@ Mitigations for #232 — a long-lived session serves the plugin version it resol
 
 ### Changed
 - `task-sync` enumerates the plan JSON's actual keys and halts on an unrecognized one, rather than parsing for a list restated in prose.
+
+## [slide-gen v1.4.0] - 2026-07-30
+
+### Fixed
+- `sg-optimize/SKILL.md`: `--output` documentation was self-contradictory (claimed both "overwrites input with `_optimized` suffix" AND a distinct `_optimized.md`-style default in the same doc). The true default behavior is not knowable from this repository — the `sg` engine lives in the private `davistroy/slide-generator` repo (ADR-0008/D23) and no in-repo source, test, or fixture pins it. Documentation now states the uncertainty explicitly and points to `sg optimize --help` instead of asserting either candidate default.
+- `CHANGELOG.md` 1.2.0 entry: skill count corrected from eight to nine — the list beside it already named nine skills (matches `docs/adr/0008-slide-gen-dependency-model.md`).
 
 ## [personal-plugin v11.8.0] - 2026-07-30
 

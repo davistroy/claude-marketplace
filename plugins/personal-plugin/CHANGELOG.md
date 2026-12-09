@@ -5,6 +5,15 @@ All notable changes to personal-plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [11.13.2] - 2026-12-09
+
+### Fixed
+- `summarize-feedback` (#243): the `find ~` plugin-path fallback was already replaced by the base-directory resolution of A30 (11.13.0); this release verifies the snippet against the skill's scoped `allowed-tools` (every binary it runs is granted) and closes the issue.
+- `references/templates/planning.md` (#246): removed the `effort: high` line from the planning-command frontmatter template. An absent `effort:` already resolves to `high`, so the line was a no-op that every generated planning command inherited.
+
+### Changed
+- Repo-level only, not plugin behavior: description sync across README and marketplace.json, and documentation corrections.
+
 ## [11.13.1] - 2026-11-30
 
 ### Added

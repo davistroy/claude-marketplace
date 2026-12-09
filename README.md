@@ -151,7 +151,7 @@ BPMN 2.0 workflow tools for generating and converting process diagrams.
 
 Sewing and craft pattern tools. Turns a tiled print-at-home pattern PDF into full-size, assembled pattern pieces on large-format sheets (A0, A1, ARCH-E), using the bundled `patternlib` tool. Needs poppler's `pdftoppm` plus opencv, numpy, reportlab and Pillow.
 
-**1 Skills:**
+**1 Skill:**
 | Skill | Description |
 |-------|-------------|
 | [`/make-pattern`](plugins/sewing/skills/make-pattern/SKILL.md) | Use when asked to turn a tiled print-at-home sewing or craft pattern PDF into full-size, assemble... |
@@ -168,7 +168,8 @@ plugins/
       plugin.json           # Plugin metadata
     commands/               # Slash commands
     skills/                 # Proactive skills
-    hooks/                  # Workflow automation hooks
+    agents/                 # Arch-review domain agents plus sre-operator (10)
+    hooks/                  # Workflow automation hooks (hooks/hooks.json)
     references/             # Shared patterns and templates
     tools/                  # Bundled Python tools
 
@@ -185,7 +186,9 @@ plugins/
     .claude-plugin/
       plugin.json           # Plugin metadata
     skills/                 # sg-research, sg-outline, sg-draft, sg-optimize,
-                            # sg-validate-graphics, sg-generate-images, sg-build, sg-full-workflow
+                            # sg-validate-graphics, sg-generate-images, sg-build, sg-full-workflow,
+                            # build-cfa-deck
+    references/             # CFA deck helper reference
 
   sewing/
     .claude-plugin/
@@ -207,11 +210,12 @@ The repository includes a comprehensive CI pipeline:
 - **Python linting** - Ruff lint + format enforcement (`ruff.toml` at repo root)
 - **Dependency security** - `pip-audit` scans for known CVEs in all Python tools
 - **Markdown linting** - Blocking markdownlint checks on all `.md` files
-- **Cross-platform testing** - Python tool tests run on both Ubuntu and Windows
+- **Cross-platform testing** - Python tool tests run on both Ubuntu and Windows, except document-repo and patternlib, which run on Ubuntu only (until plan v15 Phase 8)
 - **Test coverage** - pytest suites for all 7 bundled Python tools
 
 ## Documentation
 
+- [CONTRIBUTING.md](CONTRIBUTING.md) - How to contribute: setup, conventions, and PR checks
 - [QUICK-REFERENCE.md](QUICK-REFERENCE.md) - Essential patterns for plugin development
 - [WORKFLOWS.md](WORKFLOWS.md) - How to chain commands for common use cases
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) - Solutions to common issues
