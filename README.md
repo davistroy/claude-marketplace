@@ -3,7 +3,7 @@
 [![Plugin Validation](https://github.com/davistroy/claude-marketplace/actions/workflows/validate.yml/badge.svg)](https://github.com/davistroy/claude-marketplace/actions/workflows/validate.yml)
 [![Tests](https://github.com/davistroy/claude-marketplace/actions/workflows/test.yml/badge.svg)](https://github.com/davistroy/claude-marketplace/actions/workflows/test.yml)
 
-A collection of Claude Code plugins containing custom slash commands and skills for documentation review, architecture analysis, git workflows, document processing, security analysis, multi-LLM research, visual explanation generation, and BPMN workflow generation.
+A collection of Claude Code plugins containing custom slash commands and skills for documentation review, architecture analysis, git workflows, document processing, security analysis, multi-LLM research, visual explanation generation, BPMN workflow generation, and full-size sewing pattern assembly.
 
 ## Installation
 
@@ -22,6 +22,8 @@ Then install the plugins you want:
 ```text
 /plugin install personal-plugin@troys-plugins
 /plugin install bpmn-plugin@troys-plugins
+/plugin install slide-gen@troys-plugins
+/plugin install sewing@troys-plugins
 ```
 
 ### Installation Scopes
@@ -145,6 +147,15 @@ BPMN 2.0 workflow tools for generating and converting process diagrams.
 - Color coding by lane function
 - Editable diagrams for Draw.io Desktop and web
 
+### sewing
+
+Sewing and craft pattern tools. Turns a tiled print-at-home pattern PDF into full-size, assembled pattern pieces on large-format sheets (A0, A1, ARCH-E), using the bundled `patternlib` tool. Needs poppler's `pdftoppm` plus opencv, numpy, reportlab and Pillow.
+
+**1 Skills:**
+| Skill | Description |
+|-------|-------------|
+| [`/make-pattern`](plugins/sewing/skills/make-pattern/SKILL.md) | Use when asked to turn a tiled print-at-home sewing or craft pattern PDF into full-size, assemble... |
+
 ## Repository Structure
 
 ```text
@@ -176,6 +187,12 @@ plugins/
     skills/                 # sg-research, sg-outline, sg-draft, sg-optimize,
                             # sg-validate-graphics, sg-generate-images, sg-build, sg-full-workflow
 
+  sewing/
+    .claude-plugin/
+      plugin.json           # Plugin metadata
+    skills/                 # make-pattern
+    tools/                  # Bundled patternlib tracing and layout library
+
 .claude/
   agents/              # Named implementer agents for implement-plan model routing
                        # haiku-implementer, sonnet-implementer, opus-implementer —
@@ -191,7 +208,7 @@ The repository includes a comprehensive CI pipeline:
 - **Dependency security** - `pip-audit` scans for known CVEs in all Python tools
 - **Markdown linting** - Blocking markdownlint checks on all `.md` files
 - **Cross-platform testing** - Python tool tests run on both Ubuntu and Windows
-- **Test coverage** - pytest suites for all 4 bundled Python tools
+- **Test coverage** - pytest suites for all 7 bundled Python tools
 
 ## Documentation
 

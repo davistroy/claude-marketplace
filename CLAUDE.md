@@ -57,6 +57,7 @@ Claude Code plugin marketplace. Multiple plugins extending Claude Code with spec
 /plugin install personal-plugin@troys-plugins
 /plugin install bpmn-plugin@troys-plugins
 /plugin install slide-gen@troys-plugins
+/plugin install sewing@troys-plugins
 ```
 
 Scopes: `--scope user` (global), `--scope project` (team), `--scope local` (personal/gitignored)
@@ -184,6 +185,11 @@ plugins/
                        # sg-optimize, sg-outline, sg-research, sg-validate-graphics
     references/        # CFA deck helper reference
 
+  sewing/
+    .claude-plugin/plugin.json
+    skills/ (1)        # make-pattern
+    tools/patternlib/
+
 .claude/
   agents/              # Named implementer agents for implement-plan model routing
                        # haiku-implementer, sonnet-implementer, opus-implementer —
@@ -238,7 +244,7 @@ python3 -I -S "$TOOL" <arguments>   # keep the skill's interpreter name (python 
 
 **`run.py`** — one canonical text, one copy per tool (bpmn-plugin keeps its own, ADR-0004), byte-identical except the marked constants block `PACKAGE` / `NEEDS_SITE` / `REQUIRES` / `OPTIONAL`; `tests/test_tool_launchers.py` holds the copies equal and checks the constants against `src/` and `pyproject.toml`. **Guarantee:** isolation from the cwd, `PYTHONPATH` and the user site. It exits 2 unless started with both `-I` and `-S`. As defence in depth (not a guarantee: an activated hostile venv can make `bin/python` a wrapper script that runs first and `exec`s a clean Python) it also exits 2 when the interpreter (executable as given and resolved, its directory, its venv, or a prefix) lies under any `.git`-holding ancestor of the cwd (walk stops below `$HOME`; `~/.git` counts only when no repo lies below it), or when a venv root lies under the cwd or its ancestors below `$HOME` — so a pyenv/uv Python under `~` still runs from `~`, and standalone/conda installs outside git are not detected — decided in pure Python by `os.path.samestat`, no `git` process, so `PATH`, `GIT_DIR`, `safe.directory` and case-insensitive paths cannot switch it off. Only then, if `NEEDS_SITE` is true, it runs `site.main()` so site-packages and their `.pth` files load only from an interpreter proven to be outside the repo. Then it puts its own `src` first and runs the package as `__main__`. If the cwd cannot be resolved or `sys.executable` is empty, `NEEDS_SITE` tools refuse. A refusal is exit 2 plus a stderr line `<package> refuses to run: ...`; exit 2 alone is not unique (argparse also uses it), so skills stop at their Setup/version gate, show stderr, and never fall back to pip or another Python. Trade-off: if `~` is itself a git work tree and no repo lies below it, everything under `~` is refused (the owner's own repo).
 
-**`NEEDS_SITE`** — `True` exactly when the tool's `pyproject.toml` has runtime `dependencies` (visual-explainer, feedback-docx-generator, bpmn2drawio); `False` for stdlib-only tools (task-sync, research-sse, document-repo), which never load site-packages.
+**`NEEDS_SITE`** — `True` exactly when the tool's `pyproject.toml` has runtime `dependencies` (visual-explainer, feedback-docx-generator, bpmn2drawio, patternlib); `False` for stdlib-only tools (task-sync, research-sse, document-repo), which never load site-packages.
 
 **User site caveat** — `-I` hides the user site: packages installed with `pip install --user` are not seen by the tools or by the dependency checks. Install into the interpreter's own site-packages.
 

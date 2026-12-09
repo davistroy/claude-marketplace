@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [sewing v1.0.0] - 2026-12-09
+
+### Added
+
+- New `sewing` plugin with the `make-pattern` skill: turns a tiled print-at-home sewing or craft pattern PDF into full-size, assembled pattern pieces on A0, A1 or ARCH-E sheets, with a per-piece deviation report.
+- Bundled `patternlib` tool behind the isolated `run.py` launcher (ADR-0013), with its own test job (`Sewing Patternlib Tests`, ubuntu-only and non-required for now), pip-audit lockfile and Dependabot entry.
+
 ## [personal-plugin v11.13.1] - 2026-11-30
 
 ### Added

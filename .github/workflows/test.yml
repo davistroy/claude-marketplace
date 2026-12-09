@@ -232,6 +232,50 @@ jobs:
         run: |
           mypy src/ --ignore-missing-imports
 
+  # patternlib (sewing plugin): NON-REQUIRED for now, like research-sse above. A
+  # required check cannot exist before the PR that creates it. ubuntu-only: every
+  # geometry test renders real pages through pdftoppm (poppler), which the Windows
+  # runner lacks, so a Windows leg would skip them all and fail its coverage floor.
+  patternlib:
+    name: Sewing Patternlib Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    defaults:
+      run:
+        working-directory: plugins/sewing/tools/patternlib
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install poppler (pdftoppm)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q poppler-utils
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run tests with coverage
+        run: |
+          pytest tests/ -v -n auto --cov=patternlib --cov-branch --cov-report=term-missing
+
+      - name: Type check
+        run: |
+          mypy src/ --ignore-missing-imports
+
   # REQUIRED check: "Document Repo Tests (ubuntu-latest)" is in main's branch protection
   # (arch-review H-GATE, LAB_NOTEBOOK E072). Renaming the job or the matrix leg changes the
   # check name and blocks every merge until branch protection is updated to match.
@@ -310,7 +354,7 @@ jobs:
   # ubuntu-only: compatibility is a Python-version concern; the required jobs
   # already cover Windows on 3.11.
   #
-  # The timeout is 25 minutes because six tool suites run one after another in
+  # The timeout is 25 minutes because seven tool suites run one after another in
   # each leg and the document-repo suite alone is 1500+ tests that spawn git and
   # node per test; it runs with -n auto for that reason.
   python-compat:
@@ -360,6 +404,13 @@ jobs:
       - name: research-sse tests
         working-directory: plugins/personal-plugin/tools/research-sse
         run: |
+          pip install -e ".[dev]"
+          pytest tests/ -q -p no:cacheprovider --cov-fail-under=0
+
+      - name: patternlib tests
+        working-directory: plugins/sewing/tools/patternlib
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
           pip install -e ".[dev]"
           pytest tests/ -q -p no:cacheprovider --cov-fail-under=0
 
@@ -414,6 +465,7 @@ jobs:
           pip-audit --requirement plugins/personal-plugin/tools/visual-explainer/requirements-lock.txt
           pip-audit --requirement plugins/personal-plugin/tools/feedback-docx-generator/requirements-lock.txt
           pip-audit --requirement plugins/personal-plugin/tools/task-sync/requirements-lock.txt
+          pip-audit --requirement plugins/sewing/tools/patternlib/requirements-lock.txt
           pip-audit --requirement plugins/personal-plugin/tools/research-sse/requirements-lock.txt
 
   schema-validation:
