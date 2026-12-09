@@ -968,7 +968,7 @@ Items 4.1 and 4.3 change personal-plugin tool sources; item 4.2 changes sewing's
 
 #### 5.1 One git runner with timeouts and a process-tree kill
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 7
 **Depends On:** None

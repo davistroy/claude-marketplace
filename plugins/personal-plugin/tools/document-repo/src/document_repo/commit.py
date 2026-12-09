@@ -58,6 +58,11 @@ from pathlib import Path
 from typing import Any
 
 from .changes import require_matches_head, require_plain_index_entry, work_tree
+
+# GitError lives in gitrun (verify, which this module imports, needs it too); re-exported here so
+# ``commit.GitError`` stays the name callers and tests use.
+from .gitrun import GitError as GitError
+from .gitrun import GitTimeout as GitTimeout
 from .inventory import OUTPUT_DIR, SKIP_DIRS
 from .verify import (
     GITATTRIBUTES,
@@ -83,10 +88,6 @@ _CHUNK = 1 << 16
 
 class InputError(ValueError):
     """Bad input to ``commit_paths`` or ``backstop``: exit 2, nothing changed."""
-
-
-class GitError(RuntimeError):
-    """A git command failed where it should not have."""
 
 
 @dataclass

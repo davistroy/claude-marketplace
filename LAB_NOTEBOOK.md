@@ -957,3 +957,16 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 - 4.2 patternlib: `PDFTOPPM_TIMEOUT = 300`; 67 passed / 1 skipped, 97.11%.
 - 4.3 visual-explainer: all 4 client sites wired; `validate_anthropic_key` had no config in scope and gained an optional `timeout` that falls back to `InternalConfig.from_env()`. `APITimeoutError` subclasses `APIConnectionError` → `APIError`, so the three `except anthropic.APIError` callers already catch it; `api_setup` gained a timeout clause ahead of its `APIConnectionError` clause, which would otherwise have said "Could not connect". Default 60 → 180 s. 959 passed, 93.44%.
 - 4.4: personal-plugin 11.13.4, sewing 1.0.2. Every suite's mypy and ruff clean.
+
+**Merged:** `02b9e01` via PR #289, 2026-12-09T18:08:41Z, 17/17 required checks.
+
+### Entry 084 — Plan v15 Phase 5: document-repo git runner with fail-closed timeouts [plugin] [build] [debug]
+
+**Date:** 2026-12-09
+**Environment:** branch `impl/v15-phase-5` off `main` `02b9e01` (PR #289); personal-plugin 11.13.4; document-repo tool contract 2.
+
+**Objective:** plan v15 items 5.1–5.5: one runner (`gitrun.py`) starts every git process with a timeout, stdin closed, `GIT_TERMINAL_PROMPT=0` and a process-tree kill (POSIX process group; Windows `taskkill /T`); a timeout raises `GitTimeout(GitError)` and never returns a result. All ~20 call sites move to it with their environment flags unchanged. Verification fails closed: a timeout inside `_base_mode`, `git_show`, `git_blob`, `git_size` or `toplevel` must fail the file, never read as "absent" or "mode unchanged". CLI handlers turn `GitError` into one stderr line and exit 2. Release personal-plugin 11.13.5.
+
+**Hypothesis:** a pre-commit hook that sleeps past a patched 1 s `COMMIT_TIMEOUT` ends in `stop` with HEAD unchanged and the index restored; a child the hook started is dead afterwards; each `None`-returning verify helper fails the file on a timeout; `guard_mutants.py` reports 0 result-changing survivors; an AST test fails on any untimed subprocess call outside `gitrun.py`; coverage stays at or above 90.
+
+**Rollback Plan:** `git revert` of the squash commit restores direct `subprocess` calls (no timeouts). No state outside git changes.
