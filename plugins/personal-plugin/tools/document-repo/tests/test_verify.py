@@ -1308,14 +1308,14 @@ def test_mode_check_fails_closed_when_git_diff_fails(make_repo, monkeypatch) -> 
 
     repo = make_repo({"run.sh": "echo a\n"})
     (repo / "run.sh").write_text("# Say a.\necho a\n")
-    real = subprocess.run
+    real = verify_mod.run_git
 
-    def broken_diff(cmd, *args, **kwargs):
-        if "diff" in cmd:
-            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: boom")
-        return real(cmd, *args, **kwargs)
+    def broken_diff(top, *args, **kwargs):
+        if "diff" in args and "--raw" in args:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: boom")
+        return real(top, *args, **kwargs)
 
-    monkeypatch.setattr(verify_mod.subprocess, "run", broken_diff)
+    monkeypatch.setattr(verify_mod, "run_git", broken_diff)
     r = verify_file(repo, "run.sh")
     assert not r.ok and "git diff failed" in r.detail, (r.method, r.detail)
 
@@ -1918,3 +1918,163 @@ def test_verify_refuses_a_comment_in_a_migration(make_repo, commit_files, git, r
 def test_verify_still_passes_a_plain_sql_comment(make_repo) -> None:
     r = _run(make_repo, "sql/queries.sql", "select 1;\n", "-- One.\nselect 1;\n")
     assert r.ok, r.detail
+
+
+# --- 5.4: a git that times out or fails never lets a file pass (D74) ---------------------------
+
+
+def _timeout(*_args, **_kwargs):
+    from document_repo.gitrun import GitTimeout
+
+    raise GitTimeout("cat-file", 1)
+
+
+@pytest.mark.parametrize("helper", ["toplevel", "git_show", "_base_mode"])
+def test_verify_file_never_passes_when_a_helper_times_out(make_repo, monkeypatch, helper) -> None:
+    from document_repo import verify as verify_mod
+    from document_repo.gitrun import GitTimeout
+
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    assert verify_file(repo, "m.py").ok  # the control: it passes with git answering
+    monkeypatch.setattr(verify_mod, helper, _timeout)
+    with pytest.raises(GitTimeout):
+        verify_file(repo, "m.py")
+
+
+@pytest.mark.parametrize("helper", ["toplevel", "git_blob", "_base_mode"])
+def test_verify_blobs_never_passes_when_a_helper_times_out(
+    make_repo, commit_files, monkeypatch, helper
+) -> None:
+    from document_repo import verify as verify_mod
+    from document_repo.gitrun import GitTimeout
+
+    repo, base, head = _two_commits(make_repo, commit_files, "m.py", BASE_PY, "# c\n" + BASE_PY)
+    assert verify_blobs(repo, base, head, "m.py").ok
+    monkeypatch.setattr(verify_mod, helper, _timeout)
+    with pytest.raises(GitTimeout):
+        verify_blobs(repo, base, head, "m.py")
+
+
+@pytest.mark.parametrize("helper", ["toplevel", "git_show", "_base_mode"])
+def test_cli_verify_exits_2_and_reports_nothing_when_a_helper_times_out(
+    make_repo, monkeypatch, capsys, helper
+) -> None:
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    monkeypatch.setattr(verify_mod, helper, _timeout)
+    assert main(["verify", "--repo", str(repo), "m.py"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and "timed out" in out.err
+
+
+def test_cli_verify_changed_exits_2_when_listing_times_out(make_repo, hang_git, capsys) -> None:
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    hang_git("diff")
+    assert main(["verify", "--repo", str(repo), "--changed"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and "git diff timed out" in out.err
+
+
+# The real runner: each helper's own git hangs and is killed, and the helper raises rather than
+# returning the None that means "absent".
+@pytest.mark.parametrize(
+    ("helper", "hang", "args"),
+    [
+        ("toplevel", "rev-parse", ()),
+        ("git_show", "cat-file", ("HEAD", "m.py")),
+        ("git_blob", "cat-file", ("HEAD", "m.py")),
+        ("git_size", "cat-file", ("HEAD", "m.py")),
+        ("_base_mode", "ls-tree", ("HEAD", "m.py")),
+    ],
+)
+def test_helper_raises_git_timeout_instead_of_none(make_repo, hang_git, helper, hang, args) -> None:
+    from document_repo import verify as verify_mod
+    from document_repo.gitrun import GitTimeout
+
+    repo = make_repo({"m.py": BASE_PY})
+    seen = hang_git(hang)
+    with pytest.raises(GitTimeout) as raised:
+        getattr(verify_mod, helper)(repo, *args)
+    assert raised.value.subcommand == hang and any(hang in argv for argv in seen)
+
+
+def test_verify_file_fails_closed_when_the_runner_times_out(make_repo, hang_git) -> None:
+    from document_repo.gitrun import GitTimeout
+
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    hang_git("ls-tree")  # the mode read, after the base text was read
+    with pytest.raises(GitTimeout):
+        verify_file(repo, "m.py")
+
+
+def test_base_mode_absent_is_none_but_git_failure_raises(make_repo) -> None:
+    from document_repo.gitrun import GitError, GitTimeout
+    from document_repo.verify import _base_mode
+
+    repo = make_repo({"m.py": BASE_PY})
+    assert _base_mode(repo, "HEAD", "m.py") == "100644"
+    assert _base_mode(repo, "HEAD", "absent.py") is None
+    with pytest.raises(GitError) as raised:
+        _base_mode(repo, "no-such-ref", "m.py")
+    assert not isinstance(raised.value, GitTimeout) and "ls-tree" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "modes", [(None, None), ("100644", None), (None, "100644")], ids=["both", "head", "base"]
+)
+def test_judge_stored_fails_an_unknown_mode(modes) -> None:
+    from document_repo.verify import _judge_stored
+
+    lang = detect("m.py")
+    assert lang is not None
+    r = _judge_stored(Path("."), "m.py", BASE_PY, "# c\n" + BASE_PY, modes, "HEAD", lang)
+    assert not r.ok and "file mode unknown" in r.detail, r.detail
+
+
+def test_verify_blobs_fails_when_git_cannot_read_a_mode(
+    make_repo, commit_files, monkeypatch
+) -> None:
+    # ls-tree succeeding with no entry on both sides used to read as "no mode change".
+    from document_repo import verify as verify_mod
+
+    repo, base, head = _two_commits(make_repo, commit_files, "m.py", BASE_PY, "# c\n" + BASE_PY)
+    monkeypatch.setattr(verify_mod, "_base_mode", lambda *a: None)
+    r = verify_blobs(repo, base, head, "m.py")
+    assert not r.ok and "file mode unknown" in r.detail, r.detail
+
+
+def test_attribute_file_check_fails_closed_when_ls_files_fails(make_repo, monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    real = verify_mod.run_git
+
+    def broken(top, *args, **kwargs):
+        if "ls-files" in args and "-v" in args:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: boom")
+        return real(top, *args, **kwargs)
+
+    monkeypatch.setattr(verify_mod, "run_git", broken)
+    r = verify_file(repo, "m.py")
+    assert not r.ok and "git ls-files failed" in r.detail, r.detail
+
+
+def test_changed_files_still_raises_called_process_error_on_a_bad_ref(make_repo) -> None:
+    repo = make_repo({"m.py": BASE_PY})
+    with pytest.raises(subprocess.CalledProcessError):
+        changed_files(repo, "no-such-ref")
+
+
+def test_git_plain_strips_the_pathspec_environment(make_repo, monkeypatch) -> None:
+    from document_repo.verify import _git_plain
+
+    repo = make_repo({"a.py": "x\n", "b.py": "y\n"})
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    out = _git_plain(repo, "ls-files", "-z", "--", ":(glob)*.py").stdout
+    assert sorted(p for p in out.split(b"\0") if p) == [b"a.py", b"b.py"]

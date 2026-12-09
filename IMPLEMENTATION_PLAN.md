@@ -1073,9 +1073,9 @@ The sites are `build._git` (near line 107), `remap` (near line 97), `docs._git_d
 
 ---
 
-#### 5.4 Make verification fail closed on a timeout
+#### 5.4 Make verification fail closed on a timeout ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 7; D74
 **Depends On:** 5.1
@@ -1089,15 +1089,17 @@ The `verify.py` sites are near lines 76, 90, 109, 138, 267, 690, 712 and 945. Se
 
 **Tasks:**
 
-1. [ ] Move each site to the runner. `GitTimeout` must propagate through every helper that returns `None` for a missing object; "absent" and "git failed" must stay different results.
-2. [ ] Audit every caller of a `None`-returning helper and write down, in the helper's docstring, which result means what.
-3. [ ] Tests: patch `GitTimeout` into `_base_mode`, `git_show`, `git_blob`, `git_size` and `toplevel` in turn; in each case the judgment fails or the CLI exits 2, and the file is never reported verified.
-4. [ ] Run `python3 scripts/guard_mutants.py` from the tool directory.
+1. [x] Move each site to the runner. `GitTimeout` must propagate through every helper that returns `None` for a missing object; "absent" and "git failed" must stay different results.
+2. [x] Audit every caller of a `None`-returning helper and write down, in the helper's docstring, which result means what.
+3. [x] Tests: patch `GitTimeout` into `_base_mode`, `git_show`, `git_blob`, `git_size` and `toplevel` in turn; in each case the judgment fails or the CLI exits 2, and the file is never reported verified.
+4. [x] Run `python3 scripts/guard_mutants.py` from the tool directory.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN any git call inside a verification times out THEN the file SHALL fail verification or the command SHALL exit 2, and the file SHALL never be reported verified.
-- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+- [x] WHEN any git call inside a verification times out THEN the file SHALL fail verification or the command SHALL exit 2, and the file SHALL never be reported verified.
+- [x] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+
+**Notes (implementation decisions):** `_base_mode` now raises `GitError` on a non-zero `ls-tree` exit (None means only "absent"), and `_judge_stored` fails a None mode, so the `(None, None)` path cannot pass. `_attr_file_problem` fails closed on a non-zero `ls-files` exit. `_git_paths` keeps raising `CalledProcessError` on a non-zero exit, because `cli verify`, `commit.backstop` and `traps` catch that. `cli verify` (`cli.py`) now catches `GitError` and exits 2 with no results, ahead of 5.5's message standardisation.
 
 ---
 

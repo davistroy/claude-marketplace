@@ -84,6 +84,7 @@ def _register_modules(sub: Any) -> None:
 def _cmd_verify(args: argparse.Namespace) -> int:
     import subprocess
 
+    from .gitrun import GitError
     from .verify import changed_files, verify_file
 
     if args.changed:
@@ -92,7 +93,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             return 2
         try:
             files = changed_files(args.repo, args.before)
-        except NotADirectoryError as exc:
+        except (NotADirectoryError, GitError) as exc:
             sys.stderr.write(f"verify: {exc}\n")
             return 2
         except subprocess.CalledProcessError as exc:
@@ -104,7 +105,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     else:
         sys.stderr.write("verify: give FILE paths or --changed\n")
         return 2
-    results = [verify_file(args.repo, f, args.before).to_dict() for f in files]
+    try:
+        results = [verify_file(args.repo, f, args.before).to_dict() for f in files]
+    except GitError as exc:  # a timed-out or failed git proves nothing: no verdict at all (D74)
+        sys.stderr.write(f"verify: {exc}\n")
+        return 2
     emit(results)
     return 0 if all(r["ok"] for r in results) else 1
 
