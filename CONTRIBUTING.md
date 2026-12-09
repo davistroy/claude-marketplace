@@ -334,6 +334,26 @@ When releasing a new version, update these files:
    - Add entry under `[Unreleased]` or create new version section
    - Follow [Keep a Changelog](https://keepachangelog.com) format
 
+### The Bump Gate
+
+`scripts/check_version_bump.py` runs in CI and enforces three rules, per plugin:
+
+1. **Bump required.** Any change under `plugins/<name>/` outside the exemptions below needs a new `version` in that plugin's `plugin.json`.
+2. **Plugin changelog.** A version change needs an entry for the new version in `plugins/<name>/CHANGELOG.md`.
+3. **Root changelog.** A version change also needs a heading `## [<name> v<version>]` in the root `CHANGELOG.md` (for example `## [sewing v1.0.0] - 2026-12-09`). Rule 2 reads only the per-plugin file, so the root file can fall behind without this rule (#244).
+
+`claude plugin update` compares version strings, so a path that is exempt from Rule 1 never reaches an installed cache by itself. It ships only with the next bump that happens to follow it. Each exemption is safe only because nothing at run time reads it:
+
+| Exempt path (under `plugins/<name>/`) | Why it is safe |
+|---|---|
+| `CHANGELOG.md`, `README.md`, `LICENSE` | Documentation. No skill or tool reads them at run time. `CHANGELOG.md` is still mandatory under Rule 2. |
+| `tools/*/tests/**` | A tool's own test suite. It is not run from an installed plugin. |
+| `tools/*/requirements*-lock.txt` | Lockfiles are CI `pip-audit` inputs. Users install from `pyproject.toml`, so a lockfile edit changes nothing an installed plugin runs. This lets a lockfile-only Dependabot PR merge without a hand-added bump (D82). |
+
+`pyproject.toml` and `requirements.txt` are not exempt: their ranges change what users install. `examples/` is not exempt either, because the bpmn skills read `../examples/` at run time (D84).
+
+Run `python3 scripts/check_version_bump.py --self-test` after changing the gate. It builds throwaway git repos and checks that every rule fires and every exemption passes.
+
 ### Automation
 
 Use `/bump-version` to automate version updates:

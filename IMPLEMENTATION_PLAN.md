@@ -391,7 +391,7 @@ Escalate to sonnet if a wrap needs a logic change. Root `scripts/` is outside `p
 
 #### 2.2 Bump rule: exempt lockfiles, cover examples, guard the root CHANGELOG
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** D82, D84, A25, issue #244 (root cause)
 **Depends On:** 2.1
