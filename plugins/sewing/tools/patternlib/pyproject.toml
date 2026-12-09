@@ -25,7 +25,7 @@ patternlib = "patternlib.core:main"
 dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
-    "pytest-xdist>=3.5",
+    "pytest-xdist>=3.8.0",
     "mypy>=1.8.0",
 ]
 
