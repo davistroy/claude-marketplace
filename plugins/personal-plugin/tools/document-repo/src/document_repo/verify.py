@@ -32,6 +32,12 @@ why it exists.
 
 A file that fails is reverted by the skill. This check is deliberately strict:
 a false failure costs one reverted file; a false pass could ship a bug.
+
+Every git call goes through ``gitrun.run_git``, so it has a timeout (``gitrun.READ_TIMEOUT``).
+A git that outlives it raises ``GitTimeout`` (a ``GitError``) out of every helper here, never a
+``None`` or an empty result: a killed git proves nothing, so no file is judged from it (D74).
+The helpers that return ``None`` say in their docstrings what ``None`` means; where ``None``
+would let a check pass (``_base_mode``), a git failure raises ``GitError`` instead.
 """
 
 from __future__ import annotations
@@ -51,6 +57,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .gitrun import GitError, run_git
 from .guards import common_guards, context_guard
 from .inventory import OUTPUT_DIR, is_migration
 from .languages import Lang, detect
@@ -72,10 +79,13 @@ def toplevel(repo: Path) -> Path | None:
 
     Every path the verifier reads or reports is relative to this root, so ``--repo`` may name any
     directory inside the repository.
+
+    None: ``git rev-parse --show-toplevel`` exited non-zero (not a work tree, a bare repository,
+    or git failed). Every caller refuses on None (a failing ``Result`` or ``NotADirectoryError``),
+    so it never lets a file pass. ``GitTimeout`` propagates: a killed git is not "not a work
+    tree".
     """
-    proc = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True
-    )
+    proc = run_git(repo, "rev-parse", "--show-toplevel")
     if proc.returncode != 0:
         return None
     return Path(proc.stdout.decode("utf-8", "surrogateescape").strip())
@@ -86,10 +96,13 @@ def git_show(repo: Path, ref: str, rel: str) -> str | None:
 
     ``cat-file --filters`` applies the same eol/autocrlf conversion as a checkout, so a CRLF work
     tree from ``core.autocrlf`` compares equal, while a real line-ending change does not.
+
+    None: git could not read the object (``rel`` absent at ``ref``, a bad ref, or any other
+    ``cat-file`` failure) or its bytes are not UTF-8. ``verify_file`` fails the file on None;
+    ``remap`` treats it as "no text at that commit" and ``traps`` as "no base", neither of which
+    passes a file. ``GitTimeout`` propagates and is never None.
     """
-    proc = subprocess.run(
-        ["git", "-C", str(repo), "cat-file", "--filters", f"{ref}:{rel}"], capture_output=True
-    )
+    proc = run_git(repo, "cat-file", "--filters", f"{ref}:{rel}")
     if proc.returncode != 0:
         return None
     try:
@@ -105,10 +118,12 @@ def git_blob(repo: Path, ref: str, rel: str) -> str | None:
     ``--filters``, both sides would be converted by whatever attributes the work tree holds
     today, which need not be the commit's (review fix 1): an untracked ``* text eol=crlf`` turns a
     committed LF -> CRLF change into two equal CRLF texts.
+
+    None: git could not read the blob (``rel`` absent at ``ref``, a bad ref, or any other
+    ``cat-file`` failure) or its bytes are not UTF-8. ``verify_blobs``, the only caller, fails
+    the file on None. ``GitTimeout`` propagates and is never None.
     """
-    proc = subprocess.run(
-        ["git", "-C", str(repo), "cat-file", "blob", f"{ref}:{rel}"], capture_output=True
-    )
+    proc = run_git(repo, "cat-file", "blob", f"{ref}:{rel}")
     if proc.returncode != 0:
         return None
     try:
@@ -129,13 +144,11 @@ _SYSTEM_ATTR_FALLBACK = ("/etc/gitattributes", "/usr/local/etc/gitattributes")
 
 
 def _git_plain(top: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    """Run git with pathspec magic on, whatever the caller's environment says."""
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_GLOB_PATHSPECS")
-    }
-    return subprocess.run(["git", "-C", str(top), *args], capture_output=True, env=env)
+    """Run git with pathspec magic on, whatever the caller's environment says.
+
+    Any exit code is returned for the caller to judge; ``GitTimeout`` propagates.
+    """
+    return run_git(top, *args, strip_pathspec_env=True)
 
 
 def _has_rules(path: Path) -> bool:
@@ -185,7 +198,11 @@ def _attr_file_problem(top: Path, rel: str) -> str | None:
     It must be tracked, carry no ``assume-unchanged`` / ``skip-worktree`` flag, and match HEAD
     in both the index and the work tree. A file in neither the index nor the work tree is fine.
     """
-    tag = _git_plain(top, "--literal-pathspecs", "ls-files", "-v", "-z", "--", rel).stdout[:1]
+    listed = _git_plain(top, "--literal-pathspecs", "ls-files", "-v", "-z", "--", rel)
+    if listed.returncode != 0:
+        # An empty listing from a failed git is not "untracked": fail closed (D74).
+        return f"git ls-files failed for {rel}"
+    tag = listed.stdout[:1]
     if not tag:
         if os.path.lexists(top / rel):
             return f"{rel} is not tracked"
@@ -263,10 +280,13 @@ def git_size(repo: Path, ref: str, rel: str) -> int | None:
     """The size in bytes of ``rel`` at ``ref`` as git stores it, or None if it was not there.
 
     Cheap: git reads the object header, not the file. ``git_show`` after it reads the whole file.
+
+    None: ``cat-file -s`` exited non-zero (``rel`` absent at ``ref``, a bad ref, or any other git
+    failure). Its one caller, ``traps``, then reads the base with ``git_show``, which is None for
+    the same object, so the base counts as empty and every line as added. ``GitTimeout``
+    propagates and is never None.
     """
-    proc = subprocess.run(
-        ["git", "-C", str(repo), "cat-file", "-s", f"{ref}:{rel}"], capture_output=True
-    )
+    proc = run_git(repo, "cat-file", "-s", f"{ref}:{rel}")
     return int(proc.stdout) if proc.returncode == 0 else None
 
 
@@ -686,12 +706,23 @@ _SYMLINK = "120000"
 
 
 def _base_mode(top: Path, ref: str, rel: str) -> str | None:
-    """The git mode of ``rel`` at ``ref`` (``100644``, ``100755``, ``120000``), or None."""
-    proc = subprocess.run(
-        ["git", "-C", str(top), "ls-tree", "-z", ref, "--", rel], capture_output=True
-    )
+    """The git mode of ``rel`` at ``ref`` (``100644``, ``100755``, ``120000``), or None.
+
+    None means only "absent": ``git ls-tree`` succeeded and listed no entry for ``rel``. A git
+    failure is not absence and raises ``GitError`` (``GitTimeout`` when git outlived its
+    timeout), because a None on each side reads as "no mode change" (D74). The callers:
+    ``_mode_guard`` treats None as "not a symlink in the base" and lets ``git diff --raw`` judge
+    the mode (a path absent from ``ref`` reads as mode 000000 there, so it fails);
+    ``verify_blobs`` hands both modes to ``_judge_stored``, which fails a None.
+    """
+    proc = run_git(top, "ls-tree", "-z", ref, "--", rel)
+    if proc.returncode != 0:
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise GitError(
+            f"git ls-tree failed with exit {proc.returncode} for {rel} at {ref}: {why}", "ls-tree"
+        )
     entry = proc.stdout.decode("utf-8", "surrogateescape").split("\0")[0]
-    return entry.split(" ", 1)[0] if proc.returncode == 0 and entry else None
+    return entry.split(" ", 1)[0] if entry else None
 
 
 #: The ``:<old mode> <new mode> `` head of each ``git diff --raw`` record. Any other shape (such
@@ -708,10 +739,8 @@ def _git_mode_change(top: Path, ref: str, rel: str, staged: bool) -> str | None:
     ``add --chmod`` is. A path that left the index (``git rm --cached``) reads as mode 000000.
     """
     where = "index" if staged else "working tree"
-    cmd = ["git", "--literal-pathspecs", "-C", str(top), "diff", "--raw", "--no-renames"]
-    proc = subprocess.run(
-        [*cmd, *(["--cached"] if staged else []), ref, "--", rel], capture_output=True
-    )
+    args = ["--literal-pathspecs", "diff", "--raw", "--no-renames"]
+    proc = run_git(top, *args, *(["--cached"] if staged else []), ref, "--", rel)
     if proc.returncode != 0:
         return f"cannot compare the {where} file mode with {ref}: git diff failed"
     for old, new in _RAW_MODES.findall(proc.stdout.decode("utf-8", "surrogateescape")):
@@ -832,8 +861,14 @@ def _judge_stored(
     head: str,
     lang: Lang,
 ) -> Result:
-    """The committed mode check (no symlink, no mode change), then ``_judge``."""
+    """The committed mode check (no symlink, no mode change), then ``_judge``.
+
+    A None mode (``_base_mode`` found no entry) fails: an unknown mode is not "unchanged", and
+    two unknowns would otherwise compare equal (D74).
+    """
     old, new = modes
+    if old is None or new is None:
+        return Result(rel, "none", False, f"file mode unknown: {old} in base, {new} in {head}")
     if _SYMLINK in (old, new):
         return Result(rel, "none", False, f"symlink: file mode {old} in base, {new} in {head}")
     if old != new:
@@ -942,10 +977,12 @@ def is_exempt(path: str, top: Path) -> bool:
 
 
 def _git_paths(repo: Path, *args: str) -> list[str]:
-    out = subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True, check=True
-    ).stdout.decode("utf-8", "surrogateescape")
-    return [p for p in out.split("\0") if p]
+    """The NUL-separated paths git lists. ``CalledProcessError`` on a non-zero exit (the callers
+    catch that), ``GitTimeout`` when git outlives its timeout: never a partial list."""
+    proc = run_git(repo, *args)
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, proc.args, proc.stdout, proc.stderr)
+    return [p for p in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
 
 
 def changed_files(repo: Path, ref: str) -> list[str]:

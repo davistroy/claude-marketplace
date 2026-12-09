@@ -968,7 +968,7 @@ Items 4.1 and 4.3 change personal-plugin tool sources; item 4.2 changes sewing's
 
 #### 5.1 One git runner with timeouts and a process-tree kill
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 7
 **Depends On:** None
@@ -1008,9 +1008,9 @@ Items 5.2–5.4 depend on this contract; Phase 6 wraps `run_git` to count git pr
 
 ---
 
-#### 5.2 Move commit, changes and manifest to the runner
+#### 5.2 Move commit, changes and manifest to the runner ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 7
 **Depends On:** 5.1
@@ -1027,14 +1027,14 @@ The sites are `commit._run` (near line 127), `_differs.paths` (near line 322), `
 
 **Tasks:**
 
-1. [ ] Move each site to `run_git` or `stream_git`, keeping its environment flags exactly.
-2. [ ] Test: a pre-commit hook that runs `sleep 5`, with `COMMIT_TIMEOUT` patched to 1 second, ends in `stop` with HEAD unchanged and the index restored.
-3. [ ] Test that a timeout at each other site propagates as `GitError` and never as an empty result.
+1. [x] Move each site to `run_git` or `stream_git`, keeping its environment flags exactly.
+2. [x] Test: a pre-commit hook that runs `sleep 5`, with `COMMIT_TIMEOUT` patched to 1 second, ends in `stop` with HEAD unchanged and the index restored.
+3. [x] Test that a timeout at each other site propagates as `GitError` and never as an empty result.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a pre-commit hook outlives the commit timeout THEN `commit` SHALL report `stop`, undo its staging, and leave HEAD where it was.
-- [ ] WHEN any moved site times out THEN the error SHALL propagate as `GitError`.
+- [x] WHEN a pre-commit hook outlives the commit timeout THEN `commit` SHALL report `stop`, undo its staging, and leave HEAD where it was.
+- [x] WHEN any moved site times out THEN the error SHALL propagate as `GitError`.
 
 **Notes:**
 
@@ -1042,9 +1042,9 @@ Escalate to opus if a site's environment handling has no clear reason in the cod
 
 ---
 
-#### 5.3 Move build, remap, docs, inventory and traps to the runner
+#### 5.3 Move build, remap, docs, inventory and traps to the runner ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 7
 **Depends On:** 5.1
@@ -1062,20 +1062,20 @@ The sites are `build._git` (near line 107), `remap` (near line 97), `docs._git_d
 
 **Tasks:**
 
-1. [ ] Move each site to the runner, keeping its environment flags.
-2. [ ] Test that `inventory.list_files` and `build._git` raise on a timeout.
-3. [ ] Record the traps behaviour on a git timeout in its module docstring.
+1. [x] Move each site to the runner, keeping its environment flags.
+2. [x] Test that `inventory.list_files` and `build._git` raise on a timeout.
+3. [x] Record the traps behaviour on a git timeout in its module docstring.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN `git ls-files` times out in inventory THEN the `inventory` subcommand SHALL exit 2 and never print an empty file list.
-- [ ] WHEN `git` times out in traps THEN traps SHALL behave as it does today for a git failure.
+- [x] WHEN `git ls-files` times out in inventory THEN the `inventory` subcommand SHALL exit 2 and never print an empty file list.
+- [x] WHEN `git` times out in traps THEN traps SHALL behave as it does today for a git failure.
 
 ---
 
-#### 5.4 Make verification fail closed on a timeout
+#### 5.4 Make verification fail closed on a timeout ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 7; D74
 **Depends On:** 5.1
@@ -1089,21 +1089,23 @@ The `verify.py` sites are near lines 76, 90, 109, 138, 267, 690, 712 and 945. Se
 
 **Tasks:**
 
-1. [ ] Move each site to the runner. `GitTimeout` must propagate through every helper that returns `None` for a missing object; "absent" and "git failed" must stay different results.
-2. [ ] Audit every caller of a `None`-returning helper and write down, in the helper's docstring, which result means what.
-3. [ ] Tests: patch `GitTimeout` into `_base_mode`, `git_show`, `git_blob`, `git_size` and `toplevel` in turn; in each case the judgment fails or the CLI exits 2, and the file is never reported verified.
-4. [ ] Run `python3 scripts/guard_mutants.py` from the tool directory.
+1. [x] Move each site to the runner. `GitTimeout` must propagate through every helper that returns `None` for a missing object; "absent" and "git failed" must stay different results.
+2. [x] Audit every caller of a `None`-returning helper and write down, in the helper's docstring, which result means what.
+3. [x] Tests: patch `GitTimeout` into `_base_mode`, `git_show`, `git_blob`, `git_size` and `toplevel` in turn; in each case the judgment fails or the CLI exits 2, and the file is never reported verified.
+4. [x] Run `python3 scripts/guard_mutants.py` from the tool directory.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN any git call inside a verification times out THEN the file SHALL fail verification or the command SHALL exit 2, and the file SHALL never be reported verified.
-- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+- [x] WHEN any git call inside a verification times out THEN the file SHALL fail verification or the command SHALL exit 2, and the file SHALL never be reported verified.
+- [x] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+
+**Notes (implementation decisions):** `_base_mode` now raises `GitError` on a non-zero `ls-tree` exit (None means only "absent"), and `_judge_stored` fails a None mode, so the `(None, None)` path cannot pass. `_attr_file_problem` fails closed on a non-zero `ls-files` exit. `_git_paths` keeps raising `CalledProcessError` on a non-zero exit, because `cli verify`, `commit.backstop` and `traps` catch that. `cli verify` (`cli.py`) now catches `GitError` and exits 2 with no results, ahead of 5.5's message standardisation.
 
 ---
 
-#### 5.5 Exit 2 on git failure, correct the hook comment, release
+#### 5.5 Exit 2 on git failure, correct the hook comment, release ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 7; investigation finding (`--skip-hooks` comment)
 **Depends On:** 5.2, 5.3, 5.4
@@ -1121,30 +1123,30 @@ The `verify.py` sites are near lines 76, 90, 109, 138, 267, 690, 712 and 945. Se
 
 **Tasks:**
 
-1. [ ] Catch `GitError` in each handler: print one stderr line that names the git subcommand, and exit 2.
-2. [ ] Correct the comment.
-3. [ ] `tests/test_no_untimed_subprocess.py`: walk the AST of `src/` and fail on any subprocess call outside `gitrun.py` that lacks `timeout=` (the TypeScript runner already passes `TS_TIMEOUT`). Negative-test it.
-4. [ ] `/bump-version personal-plugin patch`; fill the CHANGELOG entries.
+1. [x] Catch `GitError` in each handler: print one stderr line that names the git subcommand, and exit 2.
+2. [x] Correct the comment.
+3. [x] `tests/test_no_untimed_subprocess.py`: walk the AST of `src/` and fail on any subprocess call outside `gitrun.py` that lacks `timeout=` (the TypeScript runner already passes `TS_TIMEOUT`). Negative-test it.
+4. [x] `/bump-version personal-plugin patch`; fill the CHANGELOG entries.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a git call times out in any subcommand THEN the CLI SHALL exit 2 with one stderr line naming the git subcommand.
-- [ ] WHEN an untimed subprocess call is added outside `gitrun.py` THEN `test_no_untimed_subprocess.py` SHALL fail.
+- [x] WHEN a git call times out in any subcommand THEN the CLI SHALL exit 2 with one stderr line naming the git subcommand.
+- [x] WHEN an untimed subprocess call is added outside `gitrun.py` THEN `test_no_untimed_subprocess.py` SHALL fail.
 
 ---
 
 ### Phase 5 Testing Requirements
 
-- [ ] A slow pre-commit hook ends in `stop` with the undo applied (item 5.2).
-- [ ] Each `None`-returning verify helper fails the file on a timeout (item 5.4).
-- [ ] `guard_mutants.py` reports 0 result-changing survivors.
+- [x] A slow pre-commit hook ends in `stop` with the undo applied (item 5.2).
+- [x] Each `None`-returning verify helper fails the file on a timeout (item 5.4).
+- [x] `guard_mutants.py` reports 0 result-changing survivors.
 
 ### Phase 5 Completion Checklist
 
-- [ ] All work items complete
-- [ ] All tests passing
-- [ ] No regressions introduced
-- [ ] PR merged; merged line in the notebook
+- [x] All work items complete
+- [x] All tests passing
+- [x] No regressions introduced
+- [x] PR merged; merged line in the notebook
 
 ### Definition of Done (Runnable)
 <!-- BEGIN DOD -->

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import stat
 import subprocess
@@ -34,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .gitrun import run_git
 from .verify import is_explorer_output_name
 
 MANIFEST_FILE = "manifest.json"
@@ -61,11 +61,7 @@ class Entry:
 
 
 def _git(top: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ["git", "--no-optional-locks", "-C", str(top), *args],
-        capture_output=True,
-        env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
-    )
+    return run_git(top, *args, literal_pathspecs=True, optional_locks=False)
 
 
 def resolve_commit(top: Path, ref: str) -> str | None:

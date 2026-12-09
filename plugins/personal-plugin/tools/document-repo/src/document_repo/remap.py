@@ -19,11 +19,11 @@ import bisect
 import copy
 import difflib
 import json
-import subprocess
 from pathlib import Path
 from typing import Any
 
 from .fsutil import write_bytes_atomic
+from .gitrun import run_git
 from .manifest import Entry, blob_text, entries_of, require_matches_commit, validate_manifest
 from .schema import MAX_SNIPPET_LINES, validate
 from .verify import git_show, toplevel
@@ -94,10 +94,7 @@ def _commit(repo: Path, ref: str, unknown: str) -> str:
     """The full sha of the commit ``ref`` names (a tag is peeled), or RemapError(``unknown``)."""
     if ref.startswith("-"):  # never let a ref be read as an option
         raise RemapError(unknown)
-    proc = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-        capture_output=True,
-    )
+    proc = run_git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
     if proc.returncode != 0:
         raise RemapError(unknown)
     return proc.stdout.decode("ascii", "replace").strip()

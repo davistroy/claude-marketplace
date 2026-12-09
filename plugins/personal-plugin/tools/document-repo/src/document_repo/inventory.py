@@ -14,11 +14,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .gitrun import GitTimeout, run_git
 from .languages import detect
 
 try:  # Python 3.11+
@@ -174,23 +174,20 @@ def _walk(root: Path) -> Iterator[str]:
 
 
 def list_files(root: Path) -> list[str]:
-    """Tracked plus untracked-but-not-ignored files, as sorted POSIX paths."""
+    """Tracked plus untracked-but-not-ignored files, as sorted POSIX paths.
+
+    Without git, or outside a work tree, the directory is walked. ``GitTimeout`` when ``ls-files``
+    outlives its timeout: never an empty list.
+    """
     try:
-        proc = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],
-            capture_output=True,
-            check=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
+        proc = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    except GitTimeout:
+        # Not the walk fallback: a killed ls-files says nothing about the tree, and a run that
+        # documented no files would report success.
+        raise
+    except OSError:  # git is not installed
+        return sorted(_walk(root))
+    if proc.returncode != 0:  # not a git work tree
         return sorted(_walk(root))
     names = proc.stdout.decode("utf-8", "surrogateescape").split("\0")
     return sorted({n for n in names if n and (root / n).is_file()})

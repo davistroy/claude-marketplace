@@ -1918,3 +1918,43 @@ def test_git_ranges_ignore_a_user_inter_hunk_context(make_repo, commit_files, gi
     )
     git(repo, "config", "diff.interHunkContext", "100")
     assert traps_mod._git_added_ranges(repo, sha, "a.sh") == [(1, 2), (4, 5)]
+
+
+def test_git_ranges_name_a_timeout(make_repo, commit_files, git, hang_git) -> None:
+    from document_repo.commit import GitError
+    from document_repo.gitrun import GitTimeout
+
+    repo, sha = branch(make_repo, commit_files, git, {"a.sh": "a\n"}, {"a.sh": "# Traps: x\na\n"})
+    hang_git("diff")
+    with pytest.raises(GitTimeout, match="diff") as raised:
+        traps_mod._git_added_ranges(repo, sha, "a.sh")
+    assert isinstance(raised.value, GitError)
+
+
+def test_a_git_timeout_in_traps_is_a_git_failure_exit_2_and_no_list(
+    make_repo, commit_files, git, hang_git, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, sha = branch(make_repo, commit_files, git, {"a.sh": "a\n"}, {"a.sh": "# Traps: x\na\n"})
+    monkeypatch.setattr(traps_mod, "MAX_DIFF_LINES", 0)  # the diff goes through git
+    hang_git("diff")
+    code, out, err = run_traps(capsys, repo, sha)
+    assert (code, out) == (2, None) and "timed out" in err
+
+
+def test_git_ranges_read_the_diff_with_literal_pathspecs(
+    make_repo, commit_files, git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from document_repo import gitrun
+
+    repo, sha = branch(make_repo, commit_files, git, {"a*.sh": "a\n"}, {"a*.sh": "# x\na\n"})
+    commit_files(repo, {"ab.sh": "q\n"}, "other")
+    seen: list[dict[str, str]] = []
+    real = gitrun._popen
+
+    def spy(argv: list[str], **kwargs: Any) -> Any:
+        seen.append(kwargs["env"])
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(gitrun, "_popen", spy)
+    assert traps_mod._git_added_ranges(repo, sha, "a*.sh") == [(0, 1)]
+    assert seen[-1]["GIT_LITERAL_PATHSPECS"] == "1"

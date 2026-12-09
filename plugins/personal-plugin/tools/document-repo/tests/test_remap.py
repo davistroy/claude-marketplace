@@ -535,3 +535,25 @@ def test_cli_remap_unwritable_model_exits_2(
 
     monkeypatch.setattr(os, "replace", refuse)  # the model is written by an atomic replace
     _cli_bad_input(["--model", str(path), "--repo", str(repo)], capsys, "disk full", path)
+
+
+def test_remap_raises_git_timeout_not_unknown_ref_when_git_hangs(make_repo, git, hang_git) -> None:
+    from document_repo.gitrun import GitError, GitTimeout
+
+    repo = make_repo({"a.py": "x\n"})
+    base = git(repo, "rev-parse", "HEAD").strip()
+    hang_git("rev-parse")
+    with pytest.raises(GitTimeout) as raised:
+        remap_model(_model(base), repo, "HEAD")
+    assert isinstance(raised.value, GitError) and not isinstance(raised.value, RemapError)
+
+
+def test_cli_remap_exits_2_when_git_times_out(
+    make_repo, git, hang_git, tmp_path: Path, capsys
+) -> None:
+    repo = make_repo({"a.py": "x\n"})
+    path = tmp_path / "model.json"
+    path.write_text(json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())))
+    hang_git("rev-parse")
+    assert main(["remap", "--model", str(path), "--repo", str(repo)]) == 2
+    assert "timed out" in capsys.readouterr().err

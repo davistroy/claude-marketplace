@@ -408,3 +408,37 @@ def test_one_migration_predicate_is_shared() -> None:
     import document_repo.verify as verify_mod
 
     assert verify_mod.is_migration is inventory_mod.is_migration
+
+
+def test_list_files_raises_when_ls_files_times_out(make_repo, hang_git) -> None:
+    from document_repo.gitrun import GitTimeout
+
+    repo = make_repo({"a.py": "x = 1\n"})
+    hang_git("ls-files")
+    with pytest.raises(GitTimeout, match="ls-files"):
+        inventory_module.list_files(repo)
+
+
+def test_cli_inventory_exits_2_and_prints_no_list_when_ls_files_times_out(
+    make_repo, hang_git, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = make_repo({"a.py": "x = 1\n"})
+    hang_git("ls-files")
+    out = tmp_path / "inv.json"
+    assert main(["inventory", str(repo), "--out", str(out)]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith("inventory: ") and "timed out" in captured.err
+    assert captured.out == "" and not out.exists()
+
+
+def test_list_files_walks_when_git_is_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from document_repo import gitrun
+
+    def no_git(argv: list[str], **kwargs: Any) -> Any:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(gitrun, "_popen", no_git)
+    (tmp_path / "a.py").write_text("x = 1\n")
+    assert inventory_module.list_files(tmp_path) == ["a.py"]

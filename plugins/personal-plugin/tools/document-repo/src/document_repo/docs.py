@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
 from .fsutil import write_bytes_atomic
+from .gitrun import run_git
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 _BREAK = re.compile(r"\r\n|\r|\n")
@@ -265,12 +265,10 @@ def _git_dirs(top: Path) -> list[Path]:
 
     A ``.git`` file (``gitdir:`` pointer, a linked worktree, ``--separate-git-dir``) can put
     them anywhere, under any name, so they are compared by identity (``samefile``), not by name.
-    ``ValueError`` when git cannot say (fail closed).
+    ``ValueError`` when git cannot say (fail closed); ``GitTimeout`` (a ``GitError``) when git
+    does not answer in time, which is just as closed: nothing is written.
     """
-    proc = subprocess.run(
-        ["git", "-C", str(top), "rev-parse", "--git-dir", "--git-common-dir"],
-        capture_output=True,
-    )
+    proc = run_git(top, "rev-parse", "--git-dir", "--git-common-dir")
     found = [line for line in os.fsdecode(proc.stdout).splitlines() if line]
     if proc.returncode != 0 or len(found) != 2:
         raise ValueError(f"cannot locate the git directory of {top}")

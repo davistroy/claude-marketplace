@@ -43,17 +43,42 @@ def emit(obj: Any, out: Path | None = None) -> None:
     out.write_text(text, encoding="utf-8", errors="surrogateescape")
 
 
+def git_failure(cmd: str, exc: BaseException) -> str:
+    """The one stderr line for a failure: ``<cmd>: git <subcommand> ...``, no newline.
+
+    Any other exception gets ``<cmd>: <message>``.
+
+    The subcommand comes from ``GitError.subcommand``, else from a leading ``git <word>`` in the
+    message. Whitespace is collapsed so git's multi-line stderr stays one line.
+    """
+    import re
+
+    from .gitrun import GitError
+
+    if not isinstance(exc, GitError):  # a handler's except clause also catches OSError and the like
+        return f"{cmd}: {exc}"
+    message = " ".join(str(exc).split())[:500]
+    sub = getattr(exc, "subcommand", None)
+    if not sub:
+        found = re.match(r"git (\S+)", message)
+        sub = found.group(1) if found else "?"
+    if f"git {sub}" not in message:
+        message = f"git {sub}: {message}"
+    return f"{cmd}: {message}"
+
+
 def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _cmd_inventory(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
     from .inventory import build_inventory
 
     try:
         inventory = build_inventory(args.repo)
-    except NotADirectoryError as exc:
-        print(f"inventory: {exc}", file=sys.stderr)
+    except (NotADirectoryError, GitError) as exc:
+        print(git_failure("inventory", exc), file=sys.stderr)
         return 2
     emit(inventory, args.out)
     return 0
@@ -83,6 +108,7 @@ def _register_modules(sub: Any) -> None:
 def _cmd_verify(args: argparse.Namespace) -> int:
     import subprocess
 
+    from .gitrun import GitError
     from .verify import changed_files, verify_file
 
     if args.changed:
@@ -91,8 +117,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             return 2
         try:
             files = changed_files(args.repo, args.before)
-        except NotADirectoryError as exc:
-            sys.stderr.write(f"verify: {exc}\n")
+        except (NotADirectoryError, GitError) as exc:
+            sys.stderr.write(git_failure("verify", exc) + "\n")
             return 2
         except subprocess.CalledProcessError as exc:
             err = (exc.stderr or b"").decode("utf-8", "replace").strip()
@@ -103,7 +129,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     else:
         sys.stderr.write("verify: give FILE paths or --changed\n")
         return 2
-    results = [verify_file(args.repo, f, args.before).to_dict() for f in files]
+    try:
+        results = [verify_file(args.repo, f, args.before).to_dict() for f in files]
+    except GitError as exc:  # a timed-out or failed git proves nothing: no verdict at all (D74)
+        sys.stderr.write(git_failure("verify", exc) + "\n")
+        return 2
     emit(results)
     return 0 if all(r["ok"] for r in results) else 1
 
@@ -121,6 +151,7 @@ def _register_verify(sub: Any) -> None:
 
 def _cmd_assemble(args: argparse.Namespace) -> int:
     from .build import assemble_model, read_object
+    from .gitrun import GitError
     from .schema import validate
 
     if not args.repo.is_dir():
@@ -131,8 +162,8 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
         model, notes = assemble_model(args.run_dir, args.repo, base_model=base)
         emit(model, args.run_dir / "model.json")
         emit(notes, args.run_dir / "file-notes.json")
-    except (OSError, ValueError) as exc:
-        sys.stderr.write(f"assemble: {exc}\n")
+    except (OSError, ValueError, GitError) as exc:
+        sys.stderr.write(git_failure("assemble", exc) + "\n")
         return 2
     errors = validate(model)
     for err in errors:
@@ -156,6 +187,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         read_json,
         write_explorer_data,
     )
+    from .gitrun import GitError
     from .manifest import record_manifest
     from .schema import validate
     from .verify import toplevel
@@ -163,7 +195,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
     try:
         model = read_json(args.model)
     except (OSError, ValueError) as exc:
-        sys.stderr.write(f"build: {exc}\n")
+        sys.stderr.write(git_failure("build", exc) + "\n")
         return 2
     errors = validate(model)
     if errors:
@@ -187,8 +219,8 @@ def _cmd_build(args: argparse.Namespace) -> int:
         if args.template:
             install_template(args.template, args.explorer_dir)
         state = write_explorer_data(model, args.explorer_dir / "data", manifest)
-    except (OSError, ValueError) as exc:
-        sys.stderr.write(f"build: {exc}\n")
+    except (OSError, ValueError, GitError) as exc:
+        sys.stderr.write(git_failure("build", exc) + "\n")
         return 2
     emit(state)
     return 0
@@ -231,6 +263,7 @@ def _vouched_manifest(path: Path) -> dict[str, Any]:
 
 
 def _cmd_remap(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
     from .remap import RemapError, remap_model, write_model
 
     try:
@@ -241,13 +274,13 @@ def _cmd_remap(args: argparse.Namespace) -> int:
     try:
         manifest = _vouched_manifest(args.manifest) if args.manifest else None
     except (ValueError, OSError) as exc:
-        sys.stderr.write(f"remap: {exc}\n")
+        sys.stderr.write(git_failure("remap", exc) + "\n")
         return 2
     try:
         remapped, warnings = remap_model(model, args.repo, args.to, manifest)
         write_model(args.model, remapped)
-    except (OSError, RemapError) as exc:
-        sys.stderr.write(f"remap: {exc}\n")
+    except (OSError, RemapError, GitError) as exc:
+        sys.stderr.write(git_failure("remap", exc) + "\n")
         return 2
     emit({"warnings": warnings})
     return 0
@@ -270,12 +303,13 @@ def _register_remap(sub: Any) -> None:
 
 def _cmd_upsert_section(args: argparse.Namespace) -> int:
     from .docs import upsert_file
+    from .gitrun import GitError
 
     try:
         body = args.content_file.read_text(encoding="utf-8")
         upsert_file(args.file, args.section, body, args.repo)
-    except (OSError, ValueError) as exc:
-        sys.stderr.write(f"upsert-section: {exc}\n")
+    except (OSError, ValueError, GitError) as exc:
+        sys.stderr.write(git_failure("upsert-section", exc) + "\n")
         return 2
     return 0
 
@@ -304,6 +338,7 @@ def _load_input(path: Path) -> Any:
 
 def _cmd_changes(args: argparse.Namespace) -> int:
     from .changes import compute_changes, work_tree
+    from .gitrun import GitError
     from .inventory import OUTPUT_DIR
     from .manifest import load_manifest
 
@@ -316,8 +351,8 @@ def _cmd_changes(args: argparse.Namespace) -> int:
         model = _load_input(data / "model.json")
         manifest = load_manifest(data, state) if isinstance(state, dict) else None
         result = compute_changes(args.repo, state, model, manifest)
-    except (ValueError, OSError) as exc:
-        sys.stderr.write(f"changes: {exc}\n")
+    except (ValueError, OSError, GitError) as exc:
+        sys.stderr.write(git_failure("changes", exc) + "\n")
         return 2
     emit(result)
     return 0
@@ -342,7 +377,7 @@ def _repo_arg(value: str) -> Path:
 
 
 def _cmd_commit(args: argparse.Namespace) -> int:
-    from .commit import InputError, commit_paths
+    from .commit import GitError, InputError, commit_paths
 
     try:
         outcome = commit_paths(
@@ -353,7 +388,12 @@ def _cmd_commit(args: argparse.Namespace) -> int:
             skip_hooks=args.skip_hooks,
         )
     except InputError as exc:
-        sys.stderr.write(f"commit: {exc}\n")
+        sys.stderr.write(git_failure("commit", exc) + "\n")
+        return 2
+    except GitError as exc:
+        detail = f"{git_failure('commit', exc)[len('commit: ') :]}; nothing was committed"
+        sys.stderr.write(f"commit: error: {detail}\n")
+        emit({"status": "error", "detail": detail})
         return 2
     except Exception as exc:
         # ``commit_paths`` turns every failure after ``git commit`` ran into a ``stop`` outcome,
@@ -398,7 +438,7 @@ def _cmd_backstop(args: argparse.Namespace) -> int:
     try:
         result = backstop(args.repo, args.base)
     except (InputError, GitError, OSError) as exc:
-        sys.stderr.write(f"backstop: {exc}\n")
+        sys.stderr.write(git_failure("backstop", exc) + "\n")
         return 2
     emit(result)
     return 0 if result["ok"] else 1
@@ -447,7 +487,7 @@ def _cmd_explorer_status(args: argparse.Namespace) -> int:
         ignored = left_out(top, outputs)
         tracked = sorted(tracked_paths(top, outputs))
     except GitError as exc:
-        sys.stderr.write(f"explorer-status: {exc}\n")
+        sys.stderr.write(git_failure("explorer-status", exc) + "\n")
         return 2
     # What HEAD holds of the build's output. Holding some but not all (the app without its data,
     # because a rule skipped it) is an explorer that opens empty on a fresh clone. The run report
@@ -530,7 +570,7 @@ def _cmd_keep_local(args: argparse.Namespace) -> int:
             return 2
         write_marker(explorer, rules)
     except (GitError, OSError) as exc:
-        sys.stderr.write(f"keep-local: {exc}\n")
+        sys.stderr.write(git_failure("keep-local", exc) + "\n")
         return 2
     emit({"written": True, "rules": rules})
     return 0
@@ -553,7 +593,7 @@ def _cmd_traps(args: argparse.Namespace) -> int:
     try:
         found = harvest_traps(args.repo, args.before, skipped)
     except (InputError, GitError, OSError) as exc:
-        sys.stderr.write(f"traps: {exc}\n")
+        sys.stderr.write(git_failure("traps", exc) + "\n")
         return 2
     # stdout stays a plain list of traps, so a skipped file is said on stderr only.
     for item in skipped:
@@ -662,4 +702,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not getattr(args, "func", None):
         parser.print_help(sys.stderr)
         return 2
-    return int(args.func(args))
+    from .gitrun import GitError
+
+    try:
+        return int(args.func(args))
+    except GitError as exc:  # a handler that did not catch it: still one line and exit 2
+        sys.stderr.write(
+            git_failure(str(getattr(args, "cmd", None) or "document_repo"), exc) + "\n"
+        )
+        return 2

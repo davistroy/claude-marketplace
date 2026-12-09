@@ -95,3 +95,33 @@ def explorer_marker(model: bytes = b"{}\n") -> dict[str, str | bytes]:
 def marker() -> dict[str, str | bytes]:
     """Files that make ``explorer/`` one a build made (see ``build.is_our_explorer``)."""
     return explorer_marker()
+
+
+@pytest.fixture
+def hang_git(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[list[str]]]:
+    """Make git outlive its timeout, deterministically: no race with a fast command.
+
+    Call it with the git subcommands that must hang (default: all). ``READ_TIMEOUT`` becomes 1
+    second, and the runner starts a Python that sleeps instead of git for those subcommands; the
+    others run the real git. Returns the list of argv the runner was asked to start.
+    """
+    import sys
+
+    from document_repo import gitrun
+
+    seen: list[list[str]] = []
+
+    def hang(*subcommands: str) -> list[list[str]]:
+        real = gitrun._popen
+
+        def popen(argv: list[str], **kwargs: object) -> object:
+            seen.append(argv)
+            if not subcommands or any(a in subcommands for a in argv):
+                argv = [sys.executable, "-c", "import time; time.sleep(30)"]
+            return real(argv, **kwargs)
+
+        monkeypatch.setattr(gitrun, "READ_TIMEOUT", 1)
+        monkeypatch.setattr(gitrun, "_popen", popen)
+        return seen
+
+    return hang

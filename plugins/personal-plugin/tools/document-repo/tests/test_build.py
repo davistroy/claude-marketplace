@@ -1967,3 +1967,20 @@ def test_a_marker_over_the_size_cap_is_never_read(tmp_path: Path) -> None:
     assert len(text) > build.MARKER_SIZE_CAP and build.parse_marker(text) is not None
     (explorer / build.LOCAL_MARKER).write_text(text)
     assert build.read_marker(explorer) is None
+
+
+def test_git_helper_raises_when_git_times_out(make_repo, hang_git) -> None:
+    from document_repo.gitrun import GitTimeout
+
+    repo = make_repo({"a.py": "x\n"})
+    hang_git("rev-parse")
+    with pytest.raises(GitTimeout, match="rev-parse"):
+        build._git(repo, "rev-parse", "HEAD")
+
+
+def test_assemble_exits_2_when_git_times_out(make_repo, hang_git, tmp_path: Path, capsys) -> None:
+    repo = make_repo({"a.py": "x\n"})
+    run_dir = _run_dir(tmp_path)
+    hang_git("rev-parse")
+    assert main(["assemble", "--run-dir", str(run_dir), "--repo", str(repo)]) == 2
+    assert "timed out" in capsys.readouterr().err
