@@ -718,7 +718,9 @@ def _base_mode(top: Path, ref: str, rel: str) -> str | None:
     proc = run_git(top, "ls-tree", "-z", ref, "--", rel)
     if proc.returncode != 0:
         why = proc.stderr.decode("utf-8", "replace").strip()
-        raise GitError(f"git ls-tree failed with exit {proc.returncode} for {rel} at {ref}: {why}")
+        raise GitError(
+            f"git ls-tree failed with exit {proc.returncode} for {rel} at {ref}: {why}", "ls-tree"
+        )
     entry = proc.stdout.decode("utf-8", "surrogateescape").split("\0")[0]
     return entry.split(" ", 1)[0] if entry else None
 

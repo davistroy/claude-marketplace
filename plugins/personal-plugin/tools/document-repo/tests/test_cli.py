@@ -2,6 +2,7 @@ import argparse
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -133,3 +134,91 @@ def test_main_dispatches_to_func(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(cli, "build_parser", fake_build_parser)
     assert main(["fake"]) == 7
+
+
+# --- a git failure is one stderr line naming the subcommand, and exit 2 (item 5.5) -------------
+
+
+def _hang_every_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every git process this tool starts a sleeper, and its timeout 0.3 s: a real timeout."""
+    import document_repo.gitrun as gitrun
+
+    real = gitrun._popen
+    monkeypatch.setattr(gitrun, "READ_TIMEOUT", 0.3)
+    monkeypatch.setattr(gitrun, "COMMIT_TIMEOUT", 0.3)
+    monkeypatch.setattr(
+        gitrun,
+        "_popen",
+        lambda argv, **kw: real([sys.executable, "-c", "import time; time.sleep(60)"], **kw),
+    )
+
+
+@pytest.fixture
+def repo_dir(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=60)
+    return repo
+
+
+def _argvs(repo: Path) -> list[list[str]]:
+    return [
+        ["inventory", str(repo)],
+        ["verify", "--repo", str(repo), "--changed"],
+        ["verify", "--repo", str(repo), "a.py"],
+        ["commit", "--repo", str(repo), "--no-content-check", "-m", "x", "--", "a.py"],
+        ["backstop", "--repo", str(repo), "--base", "HEAD"],
+        ["explorer-status", "--repo", str(repo)],
+        ["keep-local", "--repo", str(repo)],
+        ["traps", "--repo", str(repo)],
+    ]
+
+
+@pytest.mark.parametrize("index", range(8))
+def test_git_timeout_is_one_stderr_line_and_exit_2(
+    index: int,
+    repo_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv = _argvs(repo_dir)[index]
+    _hang_every_git(monkeypatch)
+    assert main(argv) == 2
+    lines = [ln for ln in capsys.readouterr().err.splitlines() if ln.strip()]
+    assert len(lines) == 1, lines
+    assert "timed out" in lines[0]
+    assert re.search(r"git [a-z-]+ timed out after", lines[0]), lines[0]
+
+
+def test_argvs_cover_the_parametrized_range() -> None:
+    assert len(_argvs(Path("."))) == 8
+
+
+def test_git_failure_names_the_subcommand_and_collapses_lines() -> None:
+    from document_repo.gitrun import GitError
+
+    err = GitError("could not restore a.md from abc", "restore")
+    assert cli.git_failure("commit", err) == "commit: git restore: could not restore a.md from abc"
+    multi = GitError("git diff failed with exit 128: fatal: bad\n  object", "diff")
+    assert (
+        cli.git_failure("traps", multi) == "traps: git diff failed with exit 128: fatal: bad object"
+    )
+    # no attribute: the subcommand is read from the message; an out-of-set message gets "?"
+    assert cli.git_failure("x", GitError("git ls-tree failed")) == "x: git ls-tree failed"
+    assert cli.git_failure("x", GitError("odd")) == "x: git ?: odd"
+    # a non-git error is left as it was
+    assert cli.git_failure("x", OSError("disk")) == "x: disk"
+
+
+def test_main_catches_a_git_error_no_handler_caught(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from document_repo.gitrun import GitTimeout
+
+    def boom(_args: argparse.Namespace) -> int:
+        raise GitTimeout("gc", 5)
+
+    monkeypatch.setattr(cli, "_cmd_modules", boom)
+    assert main(["modules", "inv.json"]) == 2
+    err = capsys.readouterr().err
+    assert err == "modules: git gc timed out after 5s\n"

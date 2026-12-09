@@ -71,15 +71,22 @@ class GitError(RuntimeError):
     Defined here, not in ``commit``, because every module that runs git imports this one, and
     ``commit`` imports ``verify``: ``verify`` could not import an error from ``commit``. ``commit``
     re-exports it, so ``commit.GitError`` is this same class.
+
+    ``subcommand`` names the git subcommand that failed (``"diff"``, ``"ls-tree"``), so the CLI
+    can print one line that says which git call it was. ``None`` when the message is the only
+    record; ``cli.git_failure`` then reads it from a leading ``git <word>`` in the message.
     """
+
+    def __init__(self, message: str, subcommand: str | None = None) -> None:
+        super().__init__(message)
+        self.subcommand = subcommand
 
 
 class GitTimeout(GitError):
     """A git process outlived its timeout; its whole process tree was killed."""
 
     def __init__(self, subcommand: str, timeout: float) -> None:
-        super().__init__(f"git {subcommand} timed out after {timeout:g}s")
-        self.subcommand = subcommand
+        super().__init__(f"git {subcommand} timed out after {timeout:g}s", subcommand)
         self.timeout = timeout
 
 
@@ -238,7 +245,10 @@ def run_git(
     result = subprocess.CompletedProcess(argv, proc.returncode, out, err)
     if check and result.returncode != 0:
         why = err.decode("utf-8", "replace").strip()
-        raise GitError(f"git {subcommand(args)} failed with exit {result.returncode}: {why}")
+        raise GitError(
+            f"git {subcommand(args)} failed with exit {result.returncode}: {why}",
+            subcommand(args),
+        )
     return result
 
 

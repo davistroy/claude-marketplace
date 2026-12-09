@@ -291,7 +291,7 @@ def _git_added_ranges(top: Path, sha: str, rel: str) -> list[tuple[int, int]]:
                     found.append((start, start + count))
     if git.returncode != 0:
         why = git.stderr.decode("utf-8", "replace").strip()
-        raise GitError(f"git diff failed with exit {git.returncode} for {rel}: {why}")
+        raise GitError(f"git diff failed with exit {git.returncode} for {rel}: {why}", "diff")
     return found
 
 
@@ -472,4 +472,4 @@ def harvest_traps(
         return sorted(iter_traps(top, sha, skipped), key=lambda t: (t.path, t.line))
     except subprocess.CalledProcessError as exc:
         why = (exc.stderr or b"").decode("utf-8", "replace").strip() or str(exc)
-        raise GitError(f"git failed while listing the files to read: {why}") from exc
+        raise GitError(f"git failed while listing the files to read: {why}", "ls-files") from exc

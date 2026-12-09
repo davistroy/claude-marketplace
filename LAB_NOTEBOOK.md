@@ -970,3 +970,19 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **Hypothesis:** a pre-commit hook that sleeps past a patched 1 s `COMMIT_TIMEOUT` ends in `stop` with HEAD unchanged and the index restored; a child the hook started is dead afterwards; each `None`-returning verify helper fails the file on a timeout; `guard_mutants.py` reports 0 result-changing survivors; an AST test fails on any untimed subprocess call outside `gitrun.py`; coverage stays at or above 90.
 
 **Rollback Plan:** `git revert` of the squash commit restores direct `subprocess` calls (no timeouts). No state outside git changes.
+
+**Results (2026-12-09):**
+
+| Item | Commit | Result |
+|------|--------|--------|
+| 5.1 runner | `d063b07` | `gitrun.py`: `run_git`/`stream_git`, `READ_TIMEOUT=60`, `COMMIT_TIMEOUT=300` (both read at call time so tests patch them to 1 s). `GitError` moved into `gitrun` (commit imports verify, so verify could not import from commit); `commit.GitError` is the same class. A real-git hook test proves the hook's child is dead after a 1 s timeout. 3257 passed. |
+| 5.2 commit/changes/manifest | `62a287e` | All six sites moved. **Finding:** a killed `git commit` leaves `index.lock` and `next-index-*.lock`, so the undo's `git reset` failed and `stop` could be reported with the commit still on HEAD. `_clear_killed_locks` runs only after a `GitTimeout`. The `sleep 5` hook test ends in `stop`, HEAD unchanged, index empty, no lock. 3262 passed. |
+| 5.3 build/remap/docs/inventory/traps | `78d9798` | All sites moved. Inventory no longer falls back to a directory walk on a git timeout (that walk was a guess presented as a result). Six CLI handlers gained `GitError` in their except clauses. 3274 passed. |
+| 5.4 verify fail-closed | `6ab3de6` | Confirmed the fail-open path: `_base_mode` returned `None` for both "no entry" and "git failed", and `_judge_stored` read `(None, None)` as "mode unchanged". Now `None` means only "absent"; a git failure raises, and each helper's docstring states the mapping. `_attr_file_problem` fails the file when `ls-files` exits non-zero. `cli verify` exits 2 with no results on `GitError`. guard_mutants 207/215 killed, 8 equivalent. 3298 passed. |
+| 5.5 exit 2 + comment + AST test | (this commit) | `GitError.subcommand` set at every raise; `cli.git_failure()` prints one line (`git <sub> timed out`); `main()` catches what a handler misses (explorer-status and keep-local call `toplevel` outside their try). **Finding:** the wrong `--no-verify` comment had a twin in code: `_hooks_that_run` reported no hooks under `--skip-hooks`; it now lists `prepare-commit-msg` and `post-commit`. AST test negative-tested with a planted aliased untimed `subprocess.run`. 3324 passed, 1 skipped, coverage 99.73%. |
+
+**DoD (before commit):** ruff check + format (CI paths) clean; `claude plugin validate --strict ./plugins/personal-plugin` and `claude plugin validate .` pass; update-readme `--check`, eval mapping, injections, python invocations, skill budget and schema data all exit 0; root `pytest tests/` 205 passed, 1 skipped; markdownlint (CI form) clean; mypy clean.
+
+**What worked:** sequential dispatch (the note in the parallelization map was right: 5.2–5.4 all touched `cli.py` or `conftest.py`). Each agent widened its own scope where it found the same defect class one step away (lock files, `changes` handler, `cli verify`, `_hooks_that_run`) and said so.
+
+**Pattern:** a timeout that kills a process mid-write leaves that process's locks behind. Any undo that runs after a kill must clear the killed process's locks first, or the undo fails and the reported outcome is false.

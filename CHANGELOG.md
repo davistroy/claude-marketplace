@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v11.13.5] - 2026-12-09
+
+### Fixed
+
+- `document-repo`: every git call has a timeout. One runner (`gitrun.py`) starts git with stdin closed and `GIT_TERMINAL_PROMPT=0`. On a timeout it kills the whole process tree (POSIX process group, `taskkill /T` on Windows). Reads stop after 60 s, and `git commit` after 300 s, because hooks run inside it. A commit that times out ends in `stop`. Its staging is undone, the lock files the killed git left are cleared, and HEAD is unchanged.
+- `document-repo` verification fails closed on a git failure (D74). Before this release, a timeout in `_base_mode` returned the same `None` as "no entry", so the mode check could pass. Each helper now raises on a git failure and keeps `None` for an absent object, and its docstring says which result means what. `guard_mutants.py`: 207 of 215 mutants were killed, and the other 8 are equivalent.
+- `document-repo` CLI: a git failure or timeout in any subcommand exits 2 with one stderr line that names the git subcommand. Before this release, some subcommands ended in a traceback with exit 1. Inventory no longer falls back to a directory walk after a git timeout.
+- `document-repo`: under `--skip-hooks`, the hook report now lists `prepare-commit-msg` and `post-commit`, because `--no-verify` skips only `pre-commit` and `commit-msg`. The code comment that said otherwise is corrected.
+- `document-repo`: a new AST test fails on any subprocess call outside `gitrun.py` that has no `timeout=`.
+
 ## [personal-plugin v11.13.4] - 2026-12-09
 
 ### Fixed

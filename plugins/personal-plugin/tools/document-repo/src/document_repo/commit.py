@@ -77,8 +77,12 @@ from .verify import (
     verify_file,
 )
 
-#: Hooks ``git commit`` runs unless ``--no-verify`` is given (``post-commit`` cannot refuse).
+#: Hooks that can refuse a commit. ``--no-verify`` skips only ``pre-commit`` and ``commit-msg``:
+#: ``prepare-commit-msg`` still runs (and can abort the commit), and so does ``post-commit``,
+#: which cannot refuse.
 COMMIT_HOOKS = ("pre-commit", "prepare-commit-msg", "commit-msg")
+#: The subset ``--no-verify`` skips.
+VERIFY_HOOKS = ("pre-commit", "commit-msg")
 #: Phrases git prints when it cannot sign a commit (gpg, ssh and x509 formats).
 SIGNING_MARKERS = ("gpg failed to sign", "failed to sign", "signing failed", "gpg.program")
 #: The most ignored files the refusal names; it counts the rest.
@@ -135,7 +139,7 @@ def _out(top: Path, *args: str) -> str:
     proc = _run(top, *args)
     if proc.returncode != 0:
         msg = proc.stderr.decode("utf-8", "replace").strip()
-        raise GitError(f"git {' '.join(args)} failed: {msg}")
+        raise GitError(f"git {' '.join(args)} failed: {msg}", subcommand(args))
     return proc.stdout.decode("utf-8", "surrogateescape")
 
 
@@ -326,7 +330,7 @@ def _differs(top: Path, source: str, roots: list[str]) -> list[str]:
             proc = run_git(top, *args, extra_env=env)
             if proc.returncode != 0:
                 msg = proc.stderr.decode("utf-8", "replace").strip()
-                raise GitError(f"git {args[0]} failed: {msg}")
+                raise GitError(f"git {args[0]} failed: {msg}", args[0])
             raw = proc.stdout.decode("utf-8", "surrogateescape")
             return [p for p in raw.split("\0") if p]
 
@@ -352,21 +356,27 @@ def _restore(top: Path, source: str, roots: list[str]) -> list[str]:
         if rel not in present:
             disk = _misspelled(top, rel, precompose)
             if disk is not None:
-                raise GitError(f"refusing to delete {rel}: spelled differently on disk ({disk})")
+                raise GitError(
+                    f"refusing to delete {rel}: spelled differently on disk ({disk})", "restore"
+                )
             path = top / rel
             if path.is_symlink() or path.is_file():
                 path.unlink()
     left = _differs(top, source, roots)
     if left:
-        raise GitError(f"could not restore {', '.join(left)} from {source[:12]}")
+        raise GitError(f"could not restore {', '.join(left)} from {source[:12]}", "restore")
     return differing
 
 
-def _hooks_that_run(top: Path) -> list[str]:
+def _hooks_that_run(top: Path, skip_hooks: bool = False) -> list[str]:
     hooks = Path(_out(top, "rev-parse", "--git-path", "hooks").strip())
     if not hooks.is_absolute():
         hooks = top / hooks
-    return [h for h in COMMIT_HOOKS if os.access(hooks / h, os.X_OK)]
+    return [
+        h
+        for h in COMMIT_HOOKS
+        if not (skip_hooks and h in VERIFY_HOOKS) and os.access(hooks / h, os.X_OK)
+    ]
 
 
 def _commit_failure(top: Path, output: str, skip_hooks: bool) -> str:
@@ -376,7 +386,7 @@ def _commit_failure(top: Path, output: str, skip_hooks: bool) -> str:
             "git could not sign the commit (commit.gpgsign or a signing key is set and the "
             "signing program failed). Skipping hooks does not help: fix signing, then run again"
         )
-    hooks = [] if skip_hooks else _hooks_that_run(top)
+    hooks = _hooks_that_run(top, skip_hooks)
     if hooks:
         return (
             f"git commit failed; these hooks ran and one may have refused: {', '.join(hooks)}. "
@@ -437,7 +447,9 @@ def _stream(top: Path, *args: str) -> Iterator[str]:
             yield tail.decode("utf-8", "surrogateescape")
     if git.returncode != 0:
         msg = git.stderr.decode("utf-8", "replace").strip()
-        raise GitError(f"git {subcommand(args)} failed with exit {git.returncode}: {msg}")
+        raise GitError(
+            f"git {subcommand(args)} failed with exit {git.returncode}: {msg}", subcommand(args)
+        )
 
 
 def ignore_rules(top: Path, paths: list[str]) -> dict[str, str]:
@@ -456,7 +468,7 @@ def ignore_rules(top: Path, paths: list[str]) -> dict[str, str]:
     proc = run_git(top, "check-ignore", "--no-index", "-v", "-z", "--stdin", input=given)
     if proc.returncode not in (0, 1):  # 1: none of them is ignored
         msg = proc.stderr.decode("utf-8", "replace").strip()
-        raise GitError(f"git check-ignore failed: {msg}")
+        raise GitError(f"git check-ignore failed: {msg}", "check-ignore")
     fields = proc.stdout.decode("utf-8", "surrogateescape").split("\0")
     rules: dict[str, str] = {}
     for i in range(0, len(fields) - 1, 4):  # source, line, pattern, path; one NUL after each
@@ -915,7 +927,7 @@ def backstop(repo: Path, base: str) -> dict[str, Any]:
         on_disk = changed_files(top, sha)
     except subprocess.CalledProcessError as exc:
         why = (exc.stderr or b"").decode("utf-8", "replace").strip() or str(exc)
-        raise GitError(f"git failed while listing the branch's changes: {why}") from exc
+        raise GitError(f"git failed while listing the branch's changes: {why}", "diff") from exc
     committed = {
         p
         for p in _paths(top, "diff", "--name-only", "-z", "--no-renames", sha, tip, "--")

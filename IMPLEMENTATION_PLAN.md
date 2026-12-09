@@ -1103,9 +1103,9 @@ The `verify.py` sites are near lines 76, 90, 109, 138, 267, 690, 712 and 945. Se
 
 ---
 
-#### 5.5 Exit 2 on git failure, correct the hook comment, release
+#### 5.5 Exit 2 on git failure, correct the hook comment, release ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 7; investigation finding (`--skip-hooks` comment)
 **Depends On:** 5.2, 5.3, 5.4
@@ -1123,30 +1123,30 @@ The `verify.py` sites are near lines 76, 90, 109, 138, 267, 690, 712 and 945. Se
 
 **Tasks:**
 
-1. [ ] Catch `GitError` in each handler: print one stderr line that names the git subcommand, and exit 2.
-2. [ ] Correct the comment.
-3. [ ] `tests/test_no_untimed_subprocess.py`: walk the AST of `src/` and fail on any subprocess call outside `gitrun.py` that lacks `timeout=` (the TypeScript runner already passes `TS_TIMEOUT`). Negative-test it.
-4. [ ] `/bump-version personal-plugin patch`; fill the CHANGELOG entries.
+1. [x] Catch `GitError` in each handler: print one stderr line that names the git subcommand, and exit 2.
+2. [x] Correct the comment.
+3. [x] `tests/test_no_untimed_subprocess.py`: walk the AST of `src/` and fail on any subprocess call outside `gitrun.py` that lacks `timeout=` (the TypeScript runner already passes `TS_TIMEOUT`). Negative-test it.
+4. [x] `/bump-version personal-plugin patch`; fill the CHANGELOG entries.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a git call times out in any subcommand THEN the CLI SHALL exit 2 with one stderr line naming the git subcommand.
-- [ ] WHEN an untimed subprocess call is added outside `gitrun.py` THEN `test_no_untimed_subprocess.py` SHALL fail.
+- [x] WHEN a git call times out in any subcommand THEN the CLI SHALL exit 2 with one stderr line naming the git subcommand.
+- [x] WHEN an untimed subprocess call is added outside `gitrun.py` THEN `test_no_untimed_subprocess.py` SHALL fail.
 
 ---
 
 ### Phase 5 Testing Requirements
 
-- [ ] A slow pre-commit hook ends in `stop` with the undo applied (item 5.2).
-- [ ] Each `None`-returning verify helper fails the file on a timeout (item 5.4).
-- [ ] `guard_mutants.py` reports 0 result-changing survivors.
+- [x] A slow pre-commit hook ends in `stop` with the undo applied (item 5.2).
+- [x] Each `None`-returning verify helper fails the file on a timeout (item 5.4).
+- [x] `guard_mutants.py` reports 0 result-changing survivors.
 
 ### Phase 5 Completion Checklist
 
-- [ ] All work items complete
-- [ ] All tests passing
-- [ ] No regressions introduced
-- [ ] PR merged; merged line in the notebook
+- [x] All work items complete
+- [x] All tests passing
+- [x] No regressions introduced
+- [x] PR merged; merged line in the notebook
 
 ### Definition of Done (Runnable)
 <!-- BEGIN DOD -->
