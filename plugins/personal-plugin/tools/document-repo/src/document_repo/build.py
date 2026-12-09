@@ -18,13 +18,13 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from .fsutil import write_bytes_atomic
+from .gitrun import run_git
 from .inventory import OUTPUT_DIR
 from .manifest import MANIFEST_FILE, manifest_bytes, manifest_matches, validate_manifest
 from .schema import ID_HINT, ID_PATTERN, SCHEMA_VERSION, validate
@@ -104,7 +104,7 @@ def normalize_remote(url: str | None) -> str | None:
 def _git(repo: Path, *args: str) -> str | None:
     # Bytes decoded with surrogateescape, as in verify.py: a path or remote that is not UTF-8
     # must not raise. text=True would raise UnicodeDecodeError.
-    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+    proc = run_git(repo, *args)  # a timeout raises GitTimeout: no value is guessed
     if proc.returncode != 0:
         return None
     return proc.stdout.decode("utf-8", "surrogateescape").strip()

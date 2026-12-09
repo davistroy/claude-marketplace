@@ -27,6 +27,11 @@ depends on the language, and is exact only where a real tokenizer is used:
 
 A label inside code (``print("Traps: x")``) is not a trap.
 
+When git fails, traps stops with ``GitError`` and writes nothing: the ``traps`` subcommand exits 2
+and prints no partial list. A git that outlives its timeout (``gitrun.READ_TIMEOUT``) is the same
+case, since ``GitTimeout`` is a ``GitError``; a list built from a killed ``git diff`` would pass
+for the traps the branch added.
+
 What a trap's text is: the label's text, then the lines after it that are comment lines of the
 same comment (the same ``//`` or ``#`` run, the same block comment, the same docstring), were
 added too, are not blank, and do not start another header label. Exactly one comment marker is
@@ -62,7 +67,6 @@ import os
 import re
 import stat
 import subprocess
-import tempfile
 import tokenize
 from bisect import bisect_right
 from collections import Counter
@@ -72,6 +76,7 @@ from pathlib import Path
 from typing import Any
 
 from .commit import GitError, _resolve_commit, _top
+from .gitrun import stream_git
 from .jscomments import comment_lines
 from .languages import Lang, detect
 from .remap import split_lines
@@ -266,34 +271,27 @@ def _git_added_ranges(top: Path, sha: str, rel: str) -> list[tuple[int, int]]:
 
     Git's diff does not slow down on many equal lines, and nothing of the file is held here: the
     output is read a line at a time and only the ``@@`` headers are kept. A file with a diff driver
-    or an attribute that says binary is still diffed as text. ``GitError`` if git fails.
+    or an attribute that says binary is still diffed as text. ``GitError`` if git fails, and
+    ``GitTimeout`` (a ``GitError``) if it outlives its timeout.
 
     For an insert the ranges are difflib's, with one exception: when the base's last line has no
     newline and lines follow it, git calls that line changed (``c`` and ``c`` + newline differ),
     which difflib does not. A trap on that one line would be listed as added.
     """
-    argv = ["git", "--literal-pathspecs", "-C", str(top), "diff", "-U0", "--inter-hunk-context=0"]
-    argv += ["--no-ext-diff"]
-    argv += ["--no-textconv", "--no-color", "--no-renames", "--text", sha, "--", rel]
+    args = ["diff", "-U0", "--inter-hunk-context=0", "--no-ext-diff"]
+    args += ["--no-textconv", "--no-color", "--no-renames", "--text", sha, "--", rel]
     found: list[tuple[int, int]] = []
-    with tempfile.TemporaryFile() as err:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err)
-        assert proc.stdout is not None
-        try:
-            for raw in proc.stdout:
-                hunk = _HUNK.match(raw)
-                if hunk:
-                    start = int(hunk.group(1)) - 1
-                    count = int(hunk.group(2)) if hunk.group(2) is not None else 1
-                    if count:  # a hunk with no added lines only deleted some
-                        found.append((start, start + count))
-        finally:
-            proc.stdout.close()
-            code = proc.wait()
-        if code != 0:
-            err.seek(0)
-            why = err.read().decode("utf-8", "replace").strip()
-            raise GitError(f"git diff failed with exit {code} for {rel}: {why}")
+    with stream_git(top, *args, literal_pathspecs=True) as git:
+        for raw in git.stdout:
+            hunk = _HUNK.match(raw)
+            if hunk:
+                start = int(hunk.group(1)) - 1
+                count = int(hunk.group(2)) if hunk.group(2) is not None else 1
+                if count:  # a hunk with no added lines only deleted some
+                    found.append((start, start + count))
+    if git.returncode != 0:
+        why = git.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"git diff failed with exit {git.returncode} for {rel}: {why}")
     return found
 
 

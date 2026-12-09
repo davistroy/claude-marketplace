@@ -48,11 +48,12 @@ def load_json(path: Path) -> Any:
 
 
 def _cmd_inventory(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
     from .inventory import build_inventory
 
     try:
         inventory = build_inventory(args.repo)
-    except NotADirectoryError as exc:
+    except (NotADirectoryError, GitError) as exc:
         print(f"inventory: {exc}", file=sys.stderr)
         return 2
     emit(inventory, args.out)
@@ -121,6 +122,7 @@ def _register_verify(sub: Any) -> None:
 
 def _cmd_assemble(args: argparse.Namespace) -> int:
     from .build import assemble_model, read_object
+    from .gitrun import GitError
     from .schema import validate
 
     if not args.repo.is_dir():
@@ -131,7 +133,7 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
         model, notes = assemble_model(args.run_dir, args.repo, base_model=base)
         emit(model, args.run_dir / "model.json")
         emit(notes, args.run_dir / "file-notes.json")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, GitError) as exc:
         sys.stderr.write(f"assemble: {exc}\n")
         return 2
     errors = validate(model)
@@ -156,6 +158,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         read_json,
         write_explorer_data,
     )
+    from .gitrun import GitError
     from .manifest import record_manifest
     from .schema import validate
     from .verify import toplevel
@@ -187,7 +190,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         if args.template:
             install_template(args.template, args.explorer_dir)
         state = write_explorer_data(model, args.explorer_dir / "data", manifest)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, GitError) as exc:
         sys.stderr.write(f"build: {exc}\n")
         return 2
     emit(state)
@@ -231,6 +234,7 @@ def _vouched_manifest(path: Path) -> dict[str, Any]:
 
 
 def _cmd_remap(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
     from .remap import RemapError, remap_model, write_model
 
     try:
@@ -246,7 +250,7 @@ def _cmd_remap(args: argparse.Namespace) -> int:
     try:
         remapped, warnings = remap_model(model, args.repo, args.to, manifest)
         write_model(args.model, remapped)
-    except (OSError, RemapError) as exc:
+    except (OSError, RemapError, GitError) as exc:
         sys.stderr.write(f"remap: {exc}\n")
         return 2
     emit({"warnings": warnings})
@@ -270,11 +274,12 @@ def _register_remap(sub: Any) -> None:
 
 def _cmd_upsert_section(args: argparse.Namespace) -> int:
     from .docs import upsert_file
+    from .gitrun import GitError
 
     try:
         body = args.content_file.read_text(encoding="utf-8")
         upsert_file(args.file, args.section, body, args.repo)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, GitError) as exc:
         sys.stderr.write(f"upsert-section: {exc}\n")
         return 2
     return 0
@@ -304,6 +309,7 @@ def _load_input(path: Path) -> Any:
 
 def _cmd_changes(args: argparse.Namespace) -> int:
     from .changes import compute_changes, work_tree
+    from .gitrun import GitError
     from .inventory import OUTPUT_DIR
     from .manifest import load_manifest
 
@@ -316,7 +322,7 @@ def _cmd_changes(args: argparse.Namespace) -> int:
         model = _load_input(data / "model.json")
         manifest = load_manifest(data, state) if isinstance(state, dict) else None
         result = compute_changes(args.repo, state, model, manifest)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, GitError) as exc:
         sys.stderr.write(f"changes: {exc}\n")
         return 2
     emit(result)

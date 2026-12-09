@@ -1042,9 +1042,9 @@ Escalate to opus if a site's environment handling has no clear reason in the cod
 
 ---
 
-#### 5.3 Move build, remap, docs, inventory and traps to the runner
+#### 5.3 Move build, remap, docs, inventory and traps to the runner ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 7
 **Depends On:** 5.1
@@ -1062,14 +1062,14 @@ The sites are `build._git` (near line 107), `remap` (near line 97), `docs._git_d
 
 **Tasks:**
 
-1. [ ] Move each site to the runner, keeping its environment flags.
-2. [ ] Test that `inventory.list_files` and `build._git` raise on a timeout.
-3. [ ] Record the traps behaviour on a git timeout in its module docstring.
+1. [x] Move each site to the runner, keeping its environment flags.
+2. [x] Test that `inventory.list_files` and `build._git` raise on a timeout.
+3. [x] Record the traps behaviour on a git timeout in its module docstring.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN `git ls-files` times out in inventory THEN the `inventory` subcommand SHALL exit 2 and never print an empty file list.
-- [ ] WHEN `git` times out in traps THEN traps SHALL behave as it does today for a git failure.
+- [x] WHEN `git ls-files` times out in inventory THEN the `inventory` subcommand SHALL exit 2 and never print an empty file list.
+- [x] WHEN `git` times out in traps THEN traps SHALL behave as it does today for a git failure.
 
 ---
 

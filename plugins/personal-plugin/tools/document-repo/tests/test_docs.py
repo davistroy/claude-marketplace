@@ -699,14 +699,34 @@ def test_an_unknown_git_directory_fails_closed(tmp_path: Path, monkeypatch) -> N
     import document_repo.docs as docs_mod
 
     repo = _git_dir_init(tmp_path)
-    real_run = subprocess.run
 
-    def no_git_dir(cmd, *a, **k):
-        if "--git-common-dir" in cmd:
-            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal")
-        return real_run(cmd, *a, **k)
+    def no_git_dir(top, *args, **kwargs):
+        return subprocess.CompletedProcess(["git", *args], 128, b"", b"fatal")
 
-    monkeypatch.setattr(docs_mod.subprocess, "run", no_git_dir)
+    monkeypatch.setattr(docs_mod, "run_git", no_git_dir)
     with pytest.raises(ValueError, match="cannot locate the git directory"):
         upsert_file(repo / "README.md", "a", "gen", repo)
+    assert not (repo / "README.md").exists()
+
+
+def test_a_git_that_times_out_fails_closed_and_writes_nothing(tmp_path: Path, hang_git) -> None:
+    from document_repo.gitrun import GitTimeout
+
+    repo = _git_dir_init(tmp_path)
+    hang_git("rev-parse")
+    with pytest.raises(GitTimeout, match="rev-parse"):
+        upsert_file(repo / "README.md", "a", "gen", repo)
+    assert not (repo / "README.md").exists()
+
+
+def test_cli_upsert_section_exits_2_when_git_times_out(
+    tmp_path: Path, hang_git, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _git_dir_init(tmp_path)
+    body = tmp_path / "body.md"
+    body.write_text("gen\n")
+    hang_git("rev-parse")
+    args = ["upsert-section", "--file", str(repo / "README.md"), "--section", "a"]
+    assert main([*args, "--content-file", str(body), "--repo", str(repo)]) == 2
+    assert "timed out" in capsys.readouterr().err
     assert not (repo / "README.md").exists()
