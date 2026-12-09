@@ -57,12 +57,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import gitrun
 from .changes import require_matches_head, require_plain_index_entry, work_tree
 
 # GitError lives in gitrun (verify, which this module imports, needs it too); re-exported here so
 # ``commit.GitError`` stays the name callers and tests use.
 from .gitrun import GitError as GitError
 from .gitrun import GitTimeout as GitTimeout
+from .gitrun import run_git, stream_git, subcommand
 from .inventory import OUTPUT_DIR, SKIP_DIRS
 from .verify import (
     GITATTRIBUTES,
@@ -124,8 +126,9 @@ class Outcome:
         return 0 if self.status in ("ok", "skip") else 1
 
 
-def _run(top: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", "-C", str(top), *args], capture_output=True, check=False)
+def _run(top: Path, *args: str, timeout: float | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run git through the runner: a timeout, and the process tree killed when it passes."""
+    return run_git(top, *args, timeout=timeout)
 
 
 def _out(top: Path, *args: str) -> str:
@@ -317,12 +320,10 @@ def _differs(top: Path, source: str, roots: list[str]) -> list[str]:
     match ``source``) cannot hide or invent a difference.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
 
         def paths(*args: str) -> list[str]:
-            proc = subprocess.run(
-                ["git", "-C", str(top), *args], capture_output=True, check=False, env=env
-            )
+            proc = run_git(top, *args, extra_env=env)
             if proc.returncode != 0:
                 msg = proc.stderr.decode("utf-8", "replace").strip()
                 raise GitError(f"git {args[0]} failed: {msg}")
@@ -417,32 +418,26 @@ def _refuse_source(top: Path, changed: list[str]) -> None:
     )
 
 
-def _stream(argv: list[str]) -> Iterator[str]:
-    """The NUL-separated paths ``argv`` prints, one at a time.
+def _stream(top: Path, *args: str) -> Iterator[str]:
+    """The NUL-separated paths ``git -C top args`` prints, one at a time.
 
-    ``GitError`` after the last path when the command fails: a list cut short must not read as a
-    complete one. A reader that stops early ends the command (the pipe closes, the writer gets
-    SIGPIPE).
+    ``GitError`` after the last path when the command fails, ``GitTimeout`` when it outlives the
+    runner's timeout (the whole loop, including the caller's time between paths): a list cut
+    short must not read as a complete one. A reader that stops early ends the command (its tree
+    is killed).
     """
-    with tempfile.TemporaryFile() as err:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err)
-        assert proc.stdout is not None
-        try:
-            tail = b""
-            while chunk := proc.stdout.read(_CHUNK):
-                *whole, tail = (tail + chunk).split(b"\0")
-                for raw in whole:
-                    if raw:
-                        yield raw.decode("utf-8", "surrogateescape")
-            if tail:
-                yield tail.decode("utf-8", "surrogateescape")
-        finally:
-            proc.stdout.close()
-            code = proc.wait()
-        if code != 0:
-            err.seek(0)
-            msg = err.read().decode("utf-8", "replace").strip()
-            raise GitError(f"{argv[0]} failed with exit {code}: {msg}")
+    with stream_git(top, *args) as git:
+        tail = b""
+        while chunk := git.stdout.read(_CHUNK):
+            *whole, tail = (tail + chunk).split(b"\0")
+            for raw in whole:
+                if raw:
+                    yield raw.decode("utf-8", "surrogateescape")
+        if tail:
+            yield tail.decode("utf-8", "surrogateescape")
+    if git.returncode != 0:
+        msg = git.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"git {subcommand(args)} failed with exit {git.returncode}: {msg}")
 
 
 def ignore_rules(top: Path, paths: list[str]) -> dict[str, str]:
@@ -458,8 +453,7 @@ def ignore_rules(top: Path, paths: list[str]) -> dict[str, str]:
     if not paths:
         return {}
     given = b"".join(p.encode("utf-8", "surrogateescape") + b"\0" for p in paths)
-    argv = ["git", "-C", str(top), "check-ignore", "--no-index", "-v", "-z", "--stdin"]
-    proc = subprocess.run(argv, input=given, capture_output=True, check=False)
+    proc = run_git(top, "check-ignore", "--no-index", "-v", "-z", "--stdin", input=given)
     if proc.returncode not in (0, 1):  # 1: none of them is ignored
         msg = proc.stderr.decode("utf-8", "replace").strip()
         raise GitError(f"git check-ignore failed: {msg}")
@@ -544,8 +538,8 @@ def _ignored_in(top: Path, roots: list[str]) -> tuple[list[str], int]:
     total = 0
     done: list[str] = []
     for root in dirs:
-        argv = ["git", "-C", str(top), "ls-files", "--others", "--ignored", "--exclude-standard"]
-        for path in _stream([*argv, "-z", "--", *_spec([root])]):
+        listing = ("ls-files", "--others", "--ignored", "--exclude-standard")
+        for path in _stream(top, *listing, "-z", "--", *_spec([root])):
             if _under(path, done) or not _carried(top, path, path[len(root) + 1 :]):
                 continue  # counted under a directory listed before it, or not ours to carry
             total += 1
@@ -684,7 +678,9 @@ def commit_paths(
     try:
         # The commit call is inside the try: an interrupt while it waits may come after the
         # commit landed.
-        return _after_commit(run, _run(top, *argv, "--", *_spec(roots)))
+        # git commit runs hooks, so it gets the long timeout; read at call time.
+        proc = _run(top, *argv, "--", *_spec(roots), timeout=gitrun.COMMIT_TIMEOUT)
+        return _after_commit(run, proc)
     except BaseException as exc:  # any failure here may leave a commit on HEAD
         return _after_exception(run, exc)
 
@@ -841,6 +837,19 @@ def _undo(
     )
 
 
+def _clear_killed_locks(top: Path) -> None:
+    """Remove the index locks a killed ``git commit`` left, so the undo can take the index.
+
+    ``GitTimeout`` means the runner killed git's whole process tree with SIGKILL, and git does not
+    clean up after that: ``index.lock`` (and ``next-index-*.lock`` for ``--only``) stay behind
+    and every later git that writes the index refuses until they are gone. Called only after a
+    commit timeout, when the process that held them is known to be dead.
+    """
+    git_dir = Path(_out(top, "rev-parse", "--absolute-git-dir").strip())
+    for lock in [git_dir / "index.lock", *git_dir.glob("next-index-*.lock")]:
+        lock.unlink(missing_ok=True)
+
+
 def _after_exception(run: _Run, exc: BaseException) -> Outcome:
     """Any failure once ``git commit`` ran: take our commit back if it is on HEAD, then ``stop``.
 
@@ -850,6 +859,8 @@ def _after_exception(run: _Run, exc: BaseException) -> Outcome:
     why = f"{type(exc).__name__}: {exc}"
     sha: str | None = None
     try:
+        if isinstance(exc, GitTimeout):
+            _clear_killed_locks(run.top)
         sha = _resolve_commit(run.top, "HEAD", "HEAD")
         parents = _out(run.top, "rev-list", "--parents", "-n", "1", sha).split()[1:]
         if sha == run.pre:

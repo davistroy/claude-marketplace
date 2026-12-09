@@ -38,6 +38,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .gitrun import run_git
 from .languages import detect
 from .manifest import Entry, blob_present, entries_of, require_matches_commit, tree_entries
 from .verify import is_exempt, toplevel, verify_blob_ids, verify_file
@@ -100,11 +101,7 @@ def _git(top: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     # --no-optional-locks: this only reads, so it must not rewrite the index of a repo in use.
     # GIT_LITERAL_PATHSPECS: a path here is a file name, never pathspec magic (":(top)x.py") or a
     # glob ("w[1].py").
-    return subprocess.run(
-        ["git", "--no-optional-locks", "-C", str(top), *args],
-        capture_output=True,
-        env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
-    )
+    return run_git(top, *args, literal_pathspecs=True, optional_locks=False)
 
 
 def _git_out(top: Path, *args: str) -> bytes:

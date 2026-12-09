@@ -20,6 +20,9 @@ from typing import Any
 import pytest
 
 import document_repo.commit as commit_mod
+from document_repo import changes as changes_mod
+from document_repo import gitrun
+from document_repo import manifest as manifest_mod
 from document_repo.cli import main
 
 M = "x = 1\n"
@@ -1101,8 +1104,8 @@ def test_interrupt_during_git_commit_is_stop_r2m4(make_repo, git, capsys, monkey
     (repo / "m.py").write_text(M_COMMENTED)
     real = commit_mod._run
 
-    def interrupted(top: Path, *args: str) -> Any:
-        proc = real(top, *args)
+    def interrupted(top: Path, *args: str, **kw: Any) -> Any:
+        proc = real(top, *args, **kw)
         if args[0] == "commit":
             raise KeyboardInterrupt("Ctrl-C after the commit landed")
         return proc
@@ -1406,8 +1409,8 @@ def test_nested_listed_directories_count_each_ignored_file_once(make_repo, git, 
 def test_listing_only_files_never_asks_git_about_ignored_files(
     make_repo, git, capsys, monkeypatch
 ) -> None:
-    def boom(argv: list[str]) -> Any:
-        raise AssertionError(f"unexpected scan: {argv}")
+    def boom(top: Path, *args: str) -> Any:
+        raise AssertionError(f"unexpected scan: {args}")
 
     repo = make_repo(_ignoring_data({"a/m.py": M}))
     (repo / "a/m.py").write_text(M_COMMENTED)
@@ -1419,7 +1422,7 @@ def test_listing_only_files_never_asks_git_about_ignored_files(
 def test_a_git_failure_while_looking_for_ignored_files_commits_nothing(
     make_repo, git, capsys, monkeypatch
 ) -> None:
-    def fail(argv: list[str]) -> Any:
+    def fail(top: Path, *args: str) -> Any:
         raise commit_mod.GitError("git ls-files failed: index file corrupt")
         yield  # pragma: no cover - makes this a generator, like the real one
 
@@ -1435,47 +1438,72 @@ def test_a_git_failure_while_looking_for_ignored_files_commits_nothing(
     assert _snapshot(git, repo) == before
 
 
-# The streaming reader, on commands that are not git so every edge can be built exactly.
+# The streaming reader. It runs git, so each edge is built with a stand-in for the runner's
+# stream: a real ``git`` process whose stdout is a fixed payload (``git`` itself is replaced by
+# a script through ``gitrun._popen``).
 
 
-def _printf(payload: bytes, code: int = 0, err: str = "") -> list[str]:
+def _printf(
+    monkeypatch: pytest.MonkeyPatch, payload: bytes, code: int = 0, err: str = "", body: str = ""
+) -> None:
     script = (
         "import sys; sys.stdout.buffer.write(%r); sys.stdout.buffer.flush(); "
         "sys.stderr.write(%r); sys.exit(%d)" % (payload, err, code)
     )
-    return [sys.executable, "-c", script]
+    real = gitrun._popen
+
+    def popen(argv: list[str], **kwargs: Any) -> Any:
+        return real([sys.executable, "-c", body or script], **kwargs)
+
+    monkeypatch.setattr(gitrun, "_popen", popen)
 
 
-def test_stream_yields_each_nul_separated_path() -> None:
-    got = list(commit_mod._stream(_printf(b"a/b.md\0c d.md\0\0e.md\0")))
-    assert got == ["a/b.md", "c d.md", "e.md"]
+def test_stream_yields_each_nul_separated_path(monkeypatch, tmp_path) -> None:
+    _printf(monkeypatch, b"a/b.md\0c d.md\0\0e.md\0")
+    assert list(commit_mod._stream(tmp_path, "ls-files")) == ["a/b.md", "c d.md", "e.md"]
 
 
-def test_stream_joins_a_path_split_across_reads(monkeypatch) -> None:
+def test_stream_joins_a_path_split_across_reads(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(commit_mod, "_CHUNK", 3)
-    got = list(commit_mod._stream(_printf("dir/ünï.md\0second.md\0".encode())))
-    assert got == ["dir/ünï.md", "second.md"]
+    _printf(monkeypatch, "dir/ünï.md\0second.md\0".encode())
+    assert list(commit_mod._stream(tmp_path, "ls-files")) == ["dir/ünï.md", "second.md"]
 
 
-def test_stream_keeps_a_last_path_that_has_no_terminator() -> None:
-    assert list(commit_mod._stream(_printf(b"a.md\0b.md"))) == ["a.md", "b.md"]
+def test_stream_keeps_a_last_path_that_has_no_terminator(monkeypatch, tmp_path) -> None:
+    _printf(monkeypatch, b"a.md\0b.md")
+    assert list(commit_mod._stream(tmp_path, "ls-files")) == ["a.md", "b.md"]
 
 
-def test_stream_keeps_bytes_that_are_not_utf8() -> None:
-    (got,) = commit_mod._stream(_printf(b"a\xffb.md\0"))
+def test_stream_keeps_bytes_that_are_not_utf8(monkeypatch, tmp_path) -> None:
+    _printf(monkeypatch, b"a\xffb.md\0")
+    (got,) = commit_mod._stream(tmp_path, "ls-files")
     assert got.encode("utf-8", "surrogateescape") == b"a\xffb.md"
 
 
-def test_stream_raises_when_git_fails_so_a_short_list_never_reads_as_complete() -> None:
+def test_stream_raises_when_git_fails_so_a_short_list_never_reads_as_complete(
+    monkeypatch, tmp_path
+) -> None:
+    _printf(monkeypatch, b"a.md\0", code=128, err="fatal: boom")
     with pytest.raises(commit_mod.GitError, match="boom"):
-        list(commit_mod._stream(_printf(b"a.md\0", code=128, err="fatal: boom")))
+        list(commit_mod._stream(tmp_path, "ls-files"))
 
 
-def test_stream_stops_the_command_when_the_reader_stops() -> None:
+def test_stream_stops_the_command_when_the_reader_stops(monkeypatch, tmp_path) -> None:
     script = "import sys,time\nwhile True: sys.stdout.write('a\\0'*5000); sys.stdout.flush()\n"
-    gen = commit_mod._stream([sys.executable, "-c", script])
+    _printf(monkeypatch, b"", body=script)
+    gen = commit_mod._stream(tmp_path, "ls-files")
     assert next(gen) == "a"
-    gen.close()  # must not hang: the writer gets SIGPIPE once the pipe is closed
+    gen.close()  # must not hang: the tree is killed when the reader stops
+
+
+def test_stream_that_outlives_the_timeout_is_a_timeout_not_a_short_list(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(gitrun, "READ_TIMEOUT", 1)
+    script = "import sys,time\nsys.stdout.write('a\\0'); sys.stdout.flush(); time.sleep(30)\n"
+    _printf(monkeypatch, b"", body=script)
+    with pytest.raises(commit_mod.GitTimeout):
+        list(commit_mod._stream(tmp_path, "ls-files"))
 
 
 # ignore_rules: the rule git names for each path, negations left out.
@@ -2048,3 +2076,77 @@ def test_precheck_refuses_attributes_outside_the_commit(make_repo, git, capsys) 
     assert code == 1 and out["status"] == "precheck", out
     assert "other/.gitattributes is flagged" in json.dumps(out["verify"]), out
     assert head(git, repo) == pre
+
+
+# --- timeouts: the runner bounds every git this module starts --------------------------------
+
+
+def test_a_pre_commit_hook_that_outlives_the_commit_timeout_is_stop_with_the_undo(
+    make_repo, git, capsys, monkeypatch
+) -> None:
+    repo = make_repo({"m.py": M})
+    pre = head(git, repo)
+    (repo / "m.py").write_text(M_COMMENTED)
+    hook(repo, "pre-commit", "sleep 5\n")
+    monkeypatch.setattr(gitrun, "COMMIT_TIMEOUT", 1)
+    code, out = commit(capsys, repo, "m.py")
+    assert code == 1 and out["status"] == "stop", out
+    assert "GitTimeout" in out["detail"] and "timed out after 1s" in out["detail"], out
+    assert "nothing was committed and the index is empty" in out["detail"], out
+    assert head(git, repo) == pre
+    assert staged(git, repo) == ""
+    assert (repo / "m.py").read_text() == M_COMMENTED  # the edit is still in the work tree
+    assert not (repo / ".git" / "index.lock").exists()
+
+
+def test_the_commit_timeout_is_read_when_commit_runs(make_repo, git, capsys, monkeypatch) -> None:
+    repo = make_repo({"m.py": M})
+    (repo / "m.py").write_text(M_COMMENTED)
+    seen: list[float | None] = []
+    real = gitrun.run_git
+
+    def spy(top: Any, *args: str, **kw: Any) -> Any:
+        if args[0] == "commit":
+            seen.append(kw.get("timeout"))
+        return real(top, *args, **kw)
+
+    monkeypatch.setattr(commit_mod, "run_git", spy)
+    monkeypatch.setattr(gitrun, "COMMIT_TIMEOUT", 123)
+    code, out = commit(capsys, repo, "m.py")
+    assert code == 0 and seen == [123], (out, seen)
+
+
+def _slow_git(monkeypatch: pytest.MonkeyPatch, seconds: int = 30) -> None:
+    """Every git the runner starts becomes a process that sleeps; READ_TIMEOUT is 1 s."""
+    monkeypatch.setattr(gitrun, "READ_TIMEOUT", 1)
+    real = gitrun._popen
+
+    def popen(argv: list[str], **kwargs: Any) -> Any:
+        return real([sys.executable, "-c", f"import time; time.sleep({seconds})"], **kwargs)
+
+    monkeypatch.setattr(gitrun, "_popen", popen)
+
+
+def test_a_timeout_in_the_commit_helpers_is_a_git_error(tmp_path, monkeypatch) -> None:
+    _slow_git(monkeypatch)
+    for call in (
+        lambda: commit_mod._run(tmp_path, "status"),
+        lambda: commit_mod._out(tmp_path, "status"),
+        lambda: commit_mod._differs(tmp_path, "HEAD", ["m.py"]),
+        lambda: commit_mod.ignore_rules(tmp_path, ["a.md"]),
+        lambda: list(commit_mod._stream(tmp_path, "ls-files")),
+    ):
+        with pytest.raises(commit_mod.GitError, match="timed out"):
+            call()
+
+
+def test_a_timeout_in_changes_and_manifest_is_a_git_error(tmp_path, monkeypatch) -> None:
+    _slow_git(monkeypatch)
+    for call in (
+        lambda: changes_mod._git(tmp_path, "status"),
+        lambda: changes_mod._git_out(tmp_path, "rev-parse", "HEAD"),
+        lambda: manifest_mod._git(tmp_path, "cat-file", "-e", "x"),
+        lambda: manifest_mod.resolve_commit(tmp_path, "HEAD"),
+    ):
+        with pytest.raises(gitrun.GitTimeout):
+            call()

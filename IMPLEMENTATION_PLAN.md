@@ -1008,9 +1008,9 @@ Items 5.2–5.4 depend on this contract; Phase 6 wraps `run_git` to count git pr
 
 ---
 
-#### 5.2 Move commit, changes and manifest to the runner
+#### 5.2 Move commit, changes and manifest to the runner ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 7
 **Depends On:** 5.1
@@ -1027,14 +1027,14 @@ The sites are `commit._run` (near line 127), `_differs.paths` (near line 322), `
 
 **Tasks:**
 
-1. [ ] Move each site to `run_git` or `stream_git`, keeping its environment flags exactly.
-2. [ ] Test: a pre-commit hook that runs `sleep 5`, with `COMMIT_TIMEOUT` patched to 1 second, ends in `stop` with HEAD unchanged and the index restored.
-3. [ ] Test that a timeout at each other site propagates as `GitError` and never as an empty result.
+1. [x] Move each site to `run_git` or `stream_git`, keeping its environment flags exactly.
+2. [x] Test: a pre-commit hook that runs `sleep 5`, with `COMMIT_TIMEOUT` patched to 1 second, ends in `stop` with HEAD unchanged and the index restored.
+3. [x] Test that a timeout at each other site propagates as `GitError` and never as an empty result.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a pre-commit hook outlives the commit timeout THEN `commit` SHALL report `stop`, undo its staging, and leave HEAD where it was.
-- [ ] WHEN any moved site times out THEN the error SHALL propagate as `GitError`.
+- [x] WHEN a pre-commit hook outlives the commit timeout THEN `commit` SHALL report `stop`, undo its staging, and leave HEAD where it was.
+- [x] WHEN any moved site times out THEN the error SHALL propagate as `GitError`.
 
 **Notes:**
 
