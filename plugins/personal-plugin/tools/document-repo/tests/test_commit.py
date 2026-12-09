@@ -2248,3 +2248,303 @@ def test_backstop_fails_every_file_when_the_first_check_fails(
     assert code == 1 and not out["ok"], out
     bad = {r["path"] for r in out["verify"] if "git diff failed" in r["detail"]}
     assert bad == {"a/m.py", "b/n.py", ".gitattributes"}, out
+
+
+# --- plan v15 item 6.3: the backstop reads in batches --------------------------------------------
+
+#: Names that a line-based protocol could misread: a space, a quote, a backslash, a leading quote,
+#: a newline and a trailing carriage return. Not valid file names on Windows.
+ODD_NAMES = ["sp ace.up", 'quo"te.up', "back\\slash.up", '"lead.up', "new\nline.up", "cr\r.up"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the odd names are not Windows file names")
+def test_hash_object_stdin_paths_applies_the_filters_of_each_path_u2(make_repo, git) -> None:
+    """U2: ``hash-object --stdin-paths`` hashes each file through its own path's filters, exactly
+    as ``hash-object --path=<path>`` does, so the backstop may batch the work-tree hash."""
+    files: dict[str, str | bytes] = {
+        ".gitattributes": "*.txt text eol=crlf\n*.up filter=up\n",
+        "a.txt": b"a\r\nb\r\n",
+        "x.up": "hello\n",
+        "plain.py": M,
+        "sub/.gitattributes": "*.dat filter=up\n",
+        "sub/q.dat": "lower\n",
+        "sub/q.txt": "lower\n",
+        **{name: f"{name}\n" for name in ODD_NAMES},
+    }
+    repo = make_repo({"seed.py": M})
+    git(repo, "config", "filter.up.clean", "tr a-z A-Z")
+    git(repo, "config", "filter.up.smudge", "cat")
+    for rel, content in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes(content if isinstance(content, bytes) else content.encode())
+    paths = sorted(p for p in files if not p.endswith(".gitattributes"))
+    one_by_one = [
+        git(repo, "hash-object", f"--path={p}", "--", str(repo / p)).strip() for p in paths
+    ]
+    unfiltered = [git(repo, "hash-object", "--no-filters", "--", p).strip() for p in paths]
+    assert changes_mod.work_tree_blob_ids(repo, paths) == one_by_one
+    # Not vacuous: the filters changed most of these hashes, and left plain.py alone.
+    changed = {p for p, a, b in zip(paths, one_by_one, unfiltered, strict=True) if a != b}
+    assert changed == set(paths) - {"plain.py", "sub/q.txt"}, changed
+
+
+def test_work_tree_blob_ids_fails_the_batch(make_repo, monkeypatch) -> None:
+    repo = make_repo({"m.py": M, "n.py": N})
+    assert changes_mod.work_tree_blob_ids(repo, []) == []
+    with pytest.raises(ValueError, match="hash-object failed"):
+        changes_mod.work_tree_blob_ids(repo, ["m.py", "gone.py", "n.py"])
+    real = changes_mod.run_git
+
+    def short(top: Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        proc = real(top, *args, **kwargs)
+        return subprocess.CompletedProcess(proc.args, 0, proc.stdout.split(b"\n")[0] + b"\n", b"")
+
+    monkeypatch.setattr(changes_mod, "run_git", short)
+    with pytest.raises(ValueError, match="printed 1 ids for 2 files"):
+        changes_mod.work_tree_blob_ids(repo, ["m.py", "n.py"])
+
+
+def test_index_tags_reads_what_the_one_path_check_reads(make_repo, git, monkeypatch) -> None:
+    repo = make_repo({"m.py": M, "flag.py": M, "d/x.py": M, "d/y.py": M, "e-f.py": M})
+    git(repo, "update-index", "--assume-unchanged", "flag.py")
+    git(repo, "update-index", "--skip-worktree", "d/x.py")
+    paths = ["m.py", "flag.py", "d", "e", "gone.py", "d/y.py"]
+    monkeypatch.setattr(verify_mod_(), "_PATHSPEC_CHUNK", 6)  # several ls-files calls
+    tags = changes_mod.index_tags(repo, paths)
+    # "d" is a directory in the index: its first entry's tag, as a literal pathspec reads it.
+    assert tags == {"m.py": "H", "flag.py": "h", "d": "S", "d/y.py": "H"}, tags
+    for path in paths:
+        try:
+            changes_mod.require_plain_index_entry(repo, path)
+            one = None
+        except ValueError as exc:
+            one = str(exc)
+        assert changes_mod.index_entry_problem(path, tags.get(path, "")) == one, path
+
+
+def verify_mod_() -> Any:
+    import document_repo.verify as verify_mod
+
+    return verify_mod
+
+
+def _mixed_branch(
+    make_repo: Callable[..., Path], git: Callable[..., str]
+) -> tuple[Path, str, str, list[str]]:
+    """A branch whose commit holds every kind of proof result, and the paths it changed."""
+    base_files: dict[str, str | bytes] = {
+        "ok.py": M,
+        "deep/a/b/ok2.py": M,
+        "we ird.py": M,
+        "code.py": M,
+        "mode.sh": SH,
+        "crlf.sh": SH,
+        "bin.py": M,
+        "gone.py": M,
+        "data.xyz": "x\n",
+        "db/migrations/001.sql": "select 1;\n",
+        "hidden.py": M,
+        "stale.py": M,
+        "missing.py": M,
+        "asdir.py": M,
+    }
+    if sys.platform != "win32":
+        base_files["link.py"] = M
+    repo = make_repo(base_files)
+    base = head(git, repo)
+    for rel in ("ok.py", "deep/a/b/ok2.py", "we ird.py", "hidden.py", "stale.py", "missing.py"):
+        (repo / rel).write_text(M_COMMENTED)
+    (repo / "asdir.py").write_text(M_COMMENTED)
+    (repo / "code.py").write_text(M_CHANGED)
+    (repo / "mode.sh").write_text(SH_COMMENTED)
+    (repo / "crlf.sh").write_bytes(SH_COMMENTED.replace("\n", "\r\n").encode())
+    (repo / "bin.py").write_bytes(b"x = 1  # \xff\n")
+    (repo / "gone.py").unlink()
+    (repo / "new.py").write_text(M_COMMENTED)
+    (repo / "data.xyz").write_text("# x\nx\n")
+    (repo / "db/migrations/001.sql").write_text("-- one\nselect 1;\n")
+    if sys.platform != "win32":
+        (repo / "link.py").unlink()
+        (repo / "link.py").symlink_to("ok.py")
+    git(repo, "add", "-A")
+    git(repo, "update-index", "--chmod=+x", "mode.sh")
+    git(repo, "commit", "-q", "-m", "docs")
+    tip = head(git, repo)
+    # After the commit: a flag that hides a code change, a work tree that differs, one gone, and
+    # one that is now a directory.
+    (repo / "hidden.py").write_text(M_CHANGED)
+    git(repo, "update-index", "--assume-unchanged", "hidden.py")
+    (repo / "stale.py").write_text(M_CHANGED)
+    (repo / "missing.py").unlink()
+    (repo / "asdir.py").unlink()
+    (repo / "asdir.py").mkdir()
+    (repo / "asdir.py" / "x").write_text("x\n")
+    rels = sorted(p for p in git(repo, "diff", "--name-only", "-z", base, tip).split("\0") if p)
+    return repo, base, tip, rels
+
+
+@pytest.mark.parametrize("round_size", [128, 3])
+def test_batched_proofs_equal_the_per_file_proofs(make_repo, git, monkeypatch, round_size) -> None:
+    """Every per-file verdict and detail is unchanged by the batching (item 6.3)."""
+    repo, base, tip, rels = _mixed_branch(make_repo, git)
+    checked = frozenset(rels)
+    one_by_one = {rel: commit_mod.committed_proof(repo, base, tip, rel, checked) for rel in rels}
+    monkeypatch.setattr(commit_mod, "_PROOF_ROUND", round_size)
+    seen: list[list[str]] = []
+    real = gitrun._popen
+
+    def popen(argv: list[str], **kwargs: object) -> object:
+        seen.append(argv)
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(gitrun, "_popen", popen)
+    batched = commit_mod._committed_proofs(repo, base, tip, rels, checked)
+    assert batched == one_by_one
+    passed = {rel for rel, r in batched.items() if r["ok"]}
+    assert passed == {"ok.py", "deep/a/b/ok2.py", "we ird.py"}, batched
+    details = {r["detail"].split(":")[0] for r in batched.values() if not r["ok"]}
+    assert len(details) >= 8, details  # not vacuous: many kinds of failure, each as before
+    # The git processes come per round, not per file.
+    rounds = -(-len(rels) // round_size)
+    assert sum("--batch" in a for a in seen) == rounds, seen
+    assert sum("--stdin-paths" in a for a in seen) <= rounds, seen
+    assert sum("ls-tree" in a for a in seen) == 2, seen
+    # The one-file fallback runs only where a passing blob proof meets a work-tree path that is
+    # not a readable file (missing.py is gone, asdir.py is a directory).
+    single = [a[-1] for a in seen if "hash-object" in a and "--stdin-paths" not in a]
+    assert sorted(Path(p).name for p in single) == ["asdir.py", "missing.py"], single
+
+
+def test_backstop_fails_only_the_files_whose_proof_fails(
+    make_repo, git, commit_files, capsys
+) -> None:
+    repo = make_repo({"m.py": M, "mode.sh": SH, "code.py": M})
+    base = head(git, repo)
+    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "mode.sh").write_text(SH_COMMENTED)
+    (repo / "code.py").write_text(M_CHANGED)
+    git(repo, "add", "-A")
+    git(repo, "update-index", "--chmod=+x", "mode.sh")
+    git(repo, "commit", "-q", "-m", "docs")
+    code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
+    assert code == 1 and not out["ok"], out
+    verdicts = {r["path"]: r["ok"] for r in out["verify"]}
+    assert verdicts == {"code.py": False, "m.py": True, "mode.sh": False}, out
+    assert "file mode changed: 100644 -> 100755" in json.dumps(out["verify"]), out
+
+
+#: A git that fails, by a token only the batched call it stands for carries.
+BATCHED_CALLS = {
+    "ls-files -v": lambda argv: "-v" in argv and "--literal-pathspecs" not in argv,
+    "ls-tree -r": lambda argv: "ls-tree" in argv and "-r" in argv,
+    "cat-file --batch": lambda argv: "--batch" in argv,
+    "hash-object --stdin-paths": lambda argv: "--stdin-paths" in argv,
+}
+
+
+@pytest.mark.parametrize("call", list(BATCHED_CALLS))
+def test_backstop_fails_every_file_when_a_batched_call_fails_d74(
+    make_repo, git, commit_files, capsys, monkeypatch, call
+) -> None:
+    repo = make_repo({"a/m.py": M, "b/n.py": N})
+    base = head(git, repo)
+    commit_files(repo, {"a/m.py": M_COMMENTED, "b/n.py": N_COMMENTED}, "docs")
+    real = gitrun._popen
+    hits: list[list[str]] = []
+
+    def popen(argv: list[str], **kwargs: object) -> object:
+        if BATCHED_CALLS[call](argv):
+            hits.append(argv)
+            argv = [sys.executable, "-c", "import sys; sys.stderr.write('fatal: boom'); exit(128)"]
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(gitrun, "_popen", popen)
+    code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
+    assert hits, f"{call} never ran"
+    assert code == 1 and not out["ok"], out
+    assert [r["path"] for r in out["verify"]] == ["a/m.py", "b/n.py"], out
+    assert all(not r["ok"] and "boom" in r["detail"] for r in out["verify"]), out
+
+
+@pytest.mark.parametrize("token", ["ls-tree", "--batch", "--stdin-paths"])
+def test_backstop_timeout_in_a_batched_call_returns_no_result_d74(
+    make_repo, git, commit_files, capsys, hang_git, token
+) -> None:
+    repo = make_repo({"m.py": M})
+    base = head(git, repo)
+    commit_files(repo, {"m.py": M_COMMENTED}, "docs")
+    seen = hang_git(token)
+    code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
+    assert any(token in argv for argv in seen), seen
+    assert code == 2 and "timed out" in out["_err"] and "verify" not in out, out
+
+
+def test_read_blobs_maps_each_answer(make_repo, git) -> None:
+    import document_repo.verify as verify_mod
+
+    repo = make_repo({"m.py": M, "bad.py": b"\xff\n"})
+    text = git(repo, "rev-parse", "HEAD:m.py").strip()
+    binary = git(repo, "rev-parse", "HEAD:bad.py").strip()
+    tree = git(repo, "rev-parse", "HEAD^{tree}").strip()
+    absent = "0" * 39 + "1"
+    assert verify_mod.read_blobs(repo, []) == {}
+    got = verify_mod.read_blobs(repo, [text, binary, tree, absent, text])
+    assert got == {text: M, binary: None, tree: None, absent: None}
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        b"",
+        b"other blob 2\nx\n",
+        b"{oid} blob\n",
+        b"{oid} blob 9\nx\n",
+        b"{oid} blob 1\nxy",
+        b"{oid} blob 1\nx\nextra",
+    ],
+)
+def test_read_blobs_refuses_output_it_does_not_understand(make_repo, monkeypatch, stdout) -> None:
+    import document_repo.verify as verify_mod
+
+    repo = make_repo({"m.py": M})
+    oid = "1" * 40
+    canned = subprocess.CompletedProcess([], 0, stdout.replace(b"{oid}", oid.encode()), b"")
+    monkeypatch.setattr(verify_mod, "run_git", lambda *a, **k: canned)
+    with pytest.raises(commit_mod.GitError, match="cat-file"):
+        verify_mod.read_blobs(repo, [oid])
+    failed = subprocess.CompletedProcess([], 128, b"", b"fatal: boom")
+    monkeypatch.setattr(verify_mod, "run_git", lambda *a, **k: failed)
+    with pytest.raises(commit_mod.GitError, match="boom"):
+        verify_mod.read_blobs(repo, [oid])
+
+
+def test_tree_blobs_keeps_the_wanted_blobs_only(make_repo, git) -> None:
+    import document_repo.verify as verify_mod
+
+    repo = make_repo({"m.py": M, "d/n.py": N, "other.py": M})
+    tip = head(git, repo)
+    got = verify_mod.tree_blobs(repo, tip, {"m.py", "d/n.py", "d", "gone.py"})
+    assert got == {
+        "m.py": ("100644", git(repo, "rev-parse", "HEAD:m.py").strip()),
+        "d/n.py": ("100644", git(repo, "rev-parse", "HEAD:d/n.py").strip()),
+    }
+    with pytest.raises(commit_mod.GitError, match="ls-tree failed"):
+        verify_mod.tree_blobs(repo, "0" * 40, {"m.py"})
+
+
+@pytest.mark.parametrize("raw", [b"100644 blob abc\0", b"100644 blob abc\tm.py"])
+def test_tree_blobs_refuses_output_it_does_not_understand(make_repo, monkeypatch, raw) -> None:
+    import io
+    from contextlib import contextmanager
+
+    import document_repo.verify as verify_mod
+
+    repo = make_repo({"m.py": M})
+
+    @contextmanager
+    def canned(*args: Any, **kwargs: Any) -> Any:
+        yield gitrun.GitStream(args=[], stdout=io.BytesIO(raw), returncode=0)
+
+    monkeypatch.setattr(verify_mod, "stream_git", canned)
+    with pytest.raises(commit_mod.GitError, match="unexpected git ls-tree output"):
+        verify_mod.tree_blobs(repo, "HEAD", {"m.py"})

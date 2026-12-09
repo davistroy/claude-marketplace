@@ -52,12 +52,12 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .gitrun import GitError, run_git
+from .gitrun import GitError, run_git, stream_git
 from .guards import common_guards, context_guard
 from .inventory import OUTPUT_DIR, is_migration
 from .languages import Lang, detect
@@ -132,6 +132,93 @@ def git_blob(repo: Path, ref: str, rel: str) -> str | None:
         return None
 
 
+#: Bytes read from a streamed git listing at a time.
+_READ_CHUNK = 1 << 16
+
+
+def tree_blobs(top: Path, ref: str, wanted: Collection[str]) -> dict[str, tuple[str, str]]:
+    """``{path: (mode, object id)}`` for each path of ``wanted`` that ``ref`` holds as a blob.
+
+    The batched form of ``git_blob``'s lookup and ``_base_mode``: one streamed
+    ``ls-tree -r -z --full-tree`` reads the whole tree, and only the wanted paths are kept, so
+    memory follows ``wanted``, not the tree. A path that is absent, a directory or a submodule
+    (a ``commit`` entry) is left out; ``git_blob`` reads none of those either.
+
+    ``GitError`` when git exits non-zero or prints a record this does not understand, a listing
+    cut off before its last NUL included: a partial listing would read as "absent". The caller
+    fails every path of the batch on it (D74). ``GitTimeout`` propagates.
+    """
+    found: dict[str, tuple[str, str]] = {}
+
+    def take(record: bytes) -> None:
+        head, tab, name = record.partition(b"\t")
+        fields = head.split(b" ")
+        if not tab or not name or len(fields) != 3:
+            raise GitError(f"unexpected git ls-tree output: {record[:200]!r}", "ls-tree")
+        path = name.decode("utf-8", "surrogateescape")
+        if fields[1] == b"blob" and path in wanted:
+            found[path] = (fields[0].decode("ascii", "replace"), fields[2].decode("ascii"))
+
+    with stream_git(top, "ls-tree", "-r", "-z", "--full-tree", ref) as git:
+        tail = b""
+        while chunk := git.stdout.read(_READ_CHUNK):
+            *whole, tail = (tail + chunk).split(b"\0")
+            for record in whole:
+                take(record)
+        if tail:
+            raise GitError("unexpected git ls-tree output: cut off before its last NUL", "ls-tree")
+    if git.returncode != 0:
+        why = git.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"git ls-tree failed for {ref}: {why}", "ls-tree")
+    return found
+
+
+def read_blobs(top: Path, oids: Iterable[str]) -> dict[str, str | None]:
+    """The stored bytes of each blob in ``oids`` as UTF-8 text, through one ``cat-file --batch``.
+
+    The batched form of ``git_blob``: no filters, so each text is the blob exactly as git stores
+    it. None for an object git reports ``missing``, one that is not a blob, or bytes that are not
+    UTF-8: the cases where ``git_blob`` returns None, which the caller fails the file on.
+
+    ``GitError`` when git exits non-zero or its output is not one record per object asked for, in
+    order: the caller fails every path of the batch (D74). ``GitTimeout`` propagates.
+    """
+    asked = list(dict.fromkeys(oids))
+    if not asked:
+        return {}
+    proc = run_git(top, "cat-file", "--batch", input="".join(f"{o}\n" for o in asked).encode())
+    if proc.returncode != 0:
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise GitError(
+            f"git cat-file --batch failed with exit {proc.returncode}: {why}", "cat-file"
+        )
+    out, pos = proc.stdout, 0
+    texts: dict[str, str | None] = {}
+    for oid in asked:
+        end = out.find(b"\n", pos)
+        header = out[pos:end].decode("ascii", "replace").split(" ") if end >= 0 else []
+        if not header or header[0] != oid:
+            raise GitError(f"unexpected git cat-file --batch output for {oid}", "cat-file")
+        pos = end + 1
+        if header[1:] == ["missing"]:
+            texts[oid] = None
+            continue
+        if len(header) != 3 or not header[2].isdigit():
+            raise GitError(f"unexpected git cat-file --batch header for {oid}", "cat-file")
+        size = int(header[2])
+        data = out[pos : pos + size]
+        if len(data) != size or out[pos + size : pos + size + 1] != b"\n":
+            raise GitError(f"git cat-file --batch output for {oid} is cut off", "cat-file")
+        pos += size + 1
+        try:
+            texts[oid] = data.decode("utf-8") if header[1] == "blob" else None
+        except UnicodeDecodeError:
+            texts[oid] = None
+    if pos != len(out):
+        raise GitError("unexpected git cat-file --batch output after the last object", "cat-file")
+    return texts
+
+
 #: The name git reads per-directory attributes from. Compared case-insensitively: on a
 #: case-insensitive file system ``.GitAttributes`` is opened as ``.gitattributes``.
 GITATTRIBUTES = ".gitattributes"
@@ -197,7 +284,7 @@ def _outside_attr_files(top: Path) -> list[Path] | None:
 _PATHSPEC_CHUNK = 8000
 
 
-def _chunks(names: list[str]) -> Iterator[list[str]]:
+def pathspec_chunks(names: list[str]) -> Iterator[list[str]]:
     """``names`` in runs whose total length stays under ``_PATHSPEC_CHUNK`` (one name per run at
     least, whatever its length)."""
     run: list[str] = []
@@ -228,7 +315,7 @@ def _attr_files_problem(top: Path, names: Iterable[str]) -> str | None:
     """
     ordered = sorted(set(names))
     tags: dict[bytes, set[bytes]] = {}
-    for chunk in _chunks(ordered):
+    for chunk in pathspec_chunks(ordered):
         listed = _git_plain(top, "--literal-pathspecs", "ls-files", "-v", "-z", "--", *chunk)
         if listed.returncode != 0:
             return f"git ls-files failed for {', '.join(chunk)}"
@@ -238,7 +325,7 @@ def _attr_files_problem(top: Path, names: Iterable[str]) -> str | None:
                 tags.setdefault(entry[2:], set()).add(entry[:1])
     tracked = sorted(os.fsdecode(p) for p in tags)
     differs: set[bytes] = set()
-    for chunk in _chunks(tracked):
+    for chunk in pathspec_chunks(tracked):
         for extra in ((), ("--cached",)):
             proc = _git_plain(
                 top,
@@ -975,6 +1062,54 @@ def verify_blobs(
         return Result(rel, "none", False, f"file is not in {head} (or is not UTF-8)")
     old, new = _base_mode(top, base, rel), _base_mode(top, head, rel)
     return _judge_stored(top, rel, before, after, (old, new), head, lang)
+
+
+def verify_blob_batch(
+    top: Path,
+    base: str,
+    head: str,
+    rels: list[str],
+    trees: tuple[Mapping[str, tuple[str, str]], Mapping[str, tuple[str, str]]],
+    *,
+    attrs_checked: Collection[str] | None = None,
+) -> list[Result]:
+    """``verify_blobs`` for each of ``rels`` in the work-tree root ``top``, from batched reads.
+
+    ``trees`` is ``tree_blobs`` of ``base`` and of ``head`` over (at least) ``rels``. Every blob
+    is read through one ``read_blobs`` call. The checks, their order and their details are
+    ``verify_blobs``'s: no known comment syntax or a migration, the attribute check for a path not
+    in ``attrs_checked``, a side that is absent or not UTF-8, then the committed mode check and
+    the language's proof (``_judge_stored``). A path absent from a tree has no mode there, which
+    ``verify_blobs`` never reaches either: its blob read fails first.
+
+    ``GitError`` from ``read_blobs`` propagates; the caller fails every path of ``rels`` on it
+    (D74). Results come back in the order of ``rels``.
+    """
+    old, new = trees
+    results: dict[str, Result] = {}
+    langs: dict[str, Lang] = {}
+    for rel in rels:
+        lang = _judgeable(rel)
+        if isinstance(lang, Result):
+            results[rel] = lang
+            continue
+        found = _checked_top(top, rel, top, attrs_checked)
+        if isinstance(found, Result):
+            results[rel] = found
+            continue
+        langs[rel] = lang
+    texts = read_blobs(top, [side[rel][1] for rel in langs for side in trees if rel in side])
+    for rel, lang in langs.items():
+        before = texts.get(old[rel][1]) if rel in old else None
+        after = texts.get(new[rel][1]) if rel in new else None
+        if before is None:
+            results[rel] = Result(rel, "none", False, f"file is not in {base} (or is not UTF-8)")
+        elif after is None:
+            results[rel] = Result(rel, "none", False, f"file is not in {head} (or is not UTF-8)")
+        else:
+            modes = (old[rel][0], new[rel][0])
+            results[rel] = _judge_stored(top, rel, before, after, modes, head, lang)
+    return [results[rel] for rel in rels]
 
 
 def _judge_stored(

@@ -1243,15 +1243,16 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 ---
 
-#### 6.3 Batch the backstop reads
+#### 6.3 Batch the backstop reads ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 9 (PERF-01, PERF-03)
 **Depends On:** 6.2
 **Files Affected:**
 - `plugins/personal-plugin/tools/document-repo/src/document_repo/commit.py` (modify — `backstop` near lines 889–925)
 - `plugins/personal-plugin/tools/document-repo/src/document_repo/verify.py` (modify — blob helpers)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/changes.py` (modify — batched forms of the index-flag and work-tree-hash checks; added during implementation)
 - `plugins/personal-plugin/tools/document-repo/tests/test_commit.py` (modify)
 
 **Description:**
@@ -1260,14 +1261,14 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 **Tasks:**
 
-1. [ ] Read both trees once with `ls-tree -r -z <base>` and `ls-tree -r -z <tip>` (modes and blob ids), the index flags once with `ls-files -v -z`, and the blobs through one `git cat-file --batch`.
-2. [ ] Work-tree hashes: first write a test that shows whether `git hash-object --stdin-paths` applies the same per-path filters as `hash-object --path` (U2). Use it only if the test proves it; otherwise keep the per-file call.
-3. [ ] Keep the combined attribute check at the start and at the end, so two checks bracket the per-file proofs.
+1. [x] Read both trees once with `ls-tree -r -z <base>` and `ls-tree -r -z <tip>` (modes and blob ids), the index flags once with `ls-files -v -z`, and the blobs through one `git cat-file --batch`.
+2. [x] Work-tree hashes: first write a test that shows whether `git hash-object --stdin-paths` applies the same per-path filters as `hash-object --path` (U2). Use it only if the test proves it; otherwise keep the per-file call.
+3. [x] Keep the combined attribute check at the start and at the end, so two checks bracket the per-file proofs.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN any file's mode, blob or work-tree content differs from its proof THEN backstop SHALL fail that file, as before.
-- [ ] WHEN a batched git call fails or times out THEN backstop SHALL fail every file (D74).
+- [x] WHEN any file's mode, blob or work-tree content differs from its proof THEN backstop SHALL fail that file, as before.
+- [x] WHEN a batched git call fails or times out THEN backstop SHALL fail every file (D74).
 
 ---
 
@@ -1785,7 +1786,7 @@ Never give one file to two concurrent agents: two parallel agents once both repo
 | ID | Unknown | Severity | Affects | Resolution Strategy | Status |
 |----|---------|----------|---------|---------------------|--------|
 | U1 | Does Dependabot open npm version PRs for a manifest with no lockfile? | Low | Item 2.5 | Check after the first weekly run; if nothing appears, add a lockfile with `npm install --package-lock-only` | Open |
-| U2 | Does `git hash-object --stdin-paths` apply the same per-path filters as `--path`? | Medium | Item 6.3 | Write the test first; keep per-file hashing unless the test proves it | Open |
+| U2 | Does `git hash-object --stdin-paths` apply the same per-path filters as `--path`? | Medium | Item 6.3 | Write the test first; keep per-file hashing unless the test proves it | Resolved 2026-12-09: yes (`test_hash_object_stdin_paths_applies_the_filters_of_each_path_u2`, git 2.43: eol, clean filter, nested `.gitattributes`, C-quoted odd names); backstop batches it |
 | U3 | How large is the document-repo Windows port? | Medium | Item 8.2 | Do it last; stop and split at twice the estimate | Open |
 | U4 | Exact wording of PERF-01..03 and SEC-04/SR-02 (the report is lost) | Low | Phases 6, 7 | Entry 074 and D79 are binding; Entry 079 records the inference | Accepted |
 | U5 | Will Chocolatey's poppler render within the test tolerances? | Medium | Item 8.1 | Pin the version; widen a tolerance only with a written reason; conda-forge poppler as the fallback | Open |

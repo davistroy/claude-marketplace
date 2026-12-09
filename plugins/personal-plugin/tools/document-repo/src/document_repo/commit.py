@@ -60,7 +60,15 @@ from pathlib import Path
 from typing import Any
 
 from . import gitrun
-from .changes import require_matches_head, require_plain_index_entry, work_tree
+from .changes import (
+    index_entry_problem,
+    index_tags,
+    require_matches_head,
+    require_plain_index_entry,
+    work_tree,
+    work_tree_blob_ids,
+    work_tree_differs,
+)
 
 # GitError lives in gitrun (verify, which this module imports, needs it too); re-exported here so
 # ``commit.GitError`` stays the name callers and tests use.
@@ -76,6 +84,8 @@ from .verify import (
     changed_files,
     is_exempt,
     is_explorer_output_name,
+    tree_blobs,
+    verify_blob_batch,
     verify_blobs,
     verify_file,
 )
@@ -953,12 +963,94 @@ def committed_proof(
     return result.to_dict()
 
 
+#: Files proven per round of batched reads in ``backstop``: one ``cat-file --batch`` and one
+#: ``hash-object --stdin-paths`` per round, so memory holds one round's blobs and each git
+#: process has a bounded amount of work to finish inside its timeout.
+_PROOF_ROUND = 128
+
+
+def _committed_proofs(
+    top: Path, base: str, head: str, rels: list[str], attrs_checked: frozenset[str]
+) -> dict[str, dict[str, Any]]:
+    """``committed_proof`` of each of ``rels``, from batched reads (plan v15 item 6.3).
+
+    The same checks in the same order with the same details: the index flag
+    (``changes.index_tags``), the stored blobs and modes (``verify.verify_blob_batch`` over
+    ``verify.tree_blobs`` of both commits), then the work-tree bytes against ``head``'s blob
+    (``changes.work_tree_blob_ids``). Git runs a fixed number of times per round of
+    ``_PROOF_ROUND`` files, not per file. A batched git that fails fails every path it served
+    (D74); ``GitTimeout`` propagates, so no result is returned at all.
+    """
+    if not rels:
+        return {}
+    try:
+        tags = index_tags(top, rels)
+        trees = (tree_blobs(top, base, set(rels)), tree_blobs(top, head, set(rels)))
+    except GitTimeout:
+        raise
+    except (GitError, ValueError) as exc:
+        return {rel: Result(rel, "none", False, str(exc)).to_dict() for rel in rels}
+    proofs: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(rels), _PROOF_ROUND):
+        group = rels[start : start + _PROOF_ROUND]
+        proofs.update(_prove_round(top, base, head, group, tags, trees, attrs_checked))
+    return proofs
+
+
+def _prove_round(
+    top: Path,
+    base: str,
+    head: str,
+    rels: list[str],
+    tags: dict[str, str],
+    trees: tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]],
+    attrs_checked: frozenset[str],
+) -> dict[str, dict[str, Any]]:
+    """One round of ``_committed_proofs``: one blob read and one work-tree hash for ``rels``."""
+    proofs: dict[str, dict[str, Any]] = {}
+    plain = []
+    for rel in rels:
+        why = index_entry_problem(rel, tags.get(rel, ""))
+        if why:
+            proofs[rel] = Result(rel, "none", False, why).to_dict()
+        else:
+            plain.append(rel)
+    try:
+        judged = verify_blob_batch(top, base, head, plain, trees, attrs_checked=attrs_checked)
+    except GitTimeout:
+        raise
+    except GitError as exc:
+        return {**proofs, **{rel: Result(rel, "none", False, str(exc)).to_dict() for rel in plain}}
+    proofs.update((r.path, r.to_dict()) for r in judged)
+    passed = [r.path for r in judged if r.ok]
+    # A file git cannot open would end the batched hash for all of them, so anything that is not
+    # a readable regular file takes the one-file check, which fails it with git's own message.
+    batch = [rel for rel in passed if os.path.isfile(top / rel) and os.access(top / rel, os.R_OK)]
+    try:
+        found = dict(zip(batch, work_tree_blob_ids(top, batch), strict=True))
+    except ValueError as exc:
+        found = {}
+        for rel in batch:
+            proofs[rel] = {**proofs[rel], "ok": False, "detail": str(exc)}
+    for rel in passed:
+        if rel in found:
+            if found[rel] != trees[1][rel][1]:
+                proofs[rel] = {**proofs[rel], "ok": False, "detail": work_tree_differs(rel)}
+        elif rel not in batch:
+            try:
+                require_matches_head(top, head, rel)
+            except ValueError as exc:
+                proofs[rel] = {**proofs[rel], "ok": False, "detail": str(exc)}
+    return proofs
+
+
 def backstop(repo: Path, base: str) -> dict[str, Any]:
     """Verify every change on the branch since ``base`` and check the tree is clean.
 
-    Every path committed since ``base`` is judged from the commits (``committed_proof``), not
-    from the work tree. A path that differs from ``base`` only in the work tree (one ``git
-    status`` was told to hide, or an untracked file) fails too: nothing committed explains it.
+    Every path committed since ``base`` is judged from the commits (``committed_proof``'s checks,
+    run batched by ``_committed_proofs``), not from the work tree. A path that differs from
+    ``base`` only in the work tree (one ``git status`` was told to hide, or an untracked file)
+    fails too: nothing committed explains it.
     Returns ``{"ok", "base", "verify", "status"}``. ``InputError`` for a bad repo or base.
     """
     top = _top(repo)
@@ -984,11 +1076,11 @@ def backstop(repo: Path, base: str) -> dict[str, Any]:
     # them; a problem either time fails every judged path (D74).
     judged = sorted(committed | set(on_disk))
     attrs = attribute_source_problem(top, judged) if judged else None
-    checked = frozenset() if attrs else frozenset(judged)
+    proofs = {} if attrs else _committed_proofs(top, sha, tip, sorted(committed), frozenset(judged))
     results = [
         Result(rel, "none", False, attrs).to_dict()
         if attrs
-        else committed_proof(top, sha, tip, rel, checked)
+        else proofs[rel]
         if rel in committed
         else Result(
             rel, "none", False, f"differs from {sha[:12]} in the work tree but not in any commit"

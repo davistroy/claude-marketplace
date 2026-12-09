@@ -41,7 +41,7 @@ from typing import Any
 from .gitrun import run_git
 from .languages import detect
 from .manifest import Entry, blob_present, entries_of, require_matches_commit, tree_entries
-from .verify import is_exempt, toplevel, verify_blob_ids, verify_file
+from .verify import is_exempt, pathspec_chunks, toplevel, verify_blob_ids, verify_file
 
 #: A SHA-1 or SHA-256 object name. ``HEAD`` or a branch would diff a commit against itself (or
 #: against a moving target) and report that nothing changed, so only a full hash is accepted.
@@ -198,13 +198,24 @@ def require_plain_index_entry(top: Path, path: str) -> None:
     ``git status`` reports such a file as clean whatever is on disk. ``git ls-files -v`` shows an
     ordinary tracked file as ``H``; a lowercase tag means assume-unchanged, ``S`` skip-worktree
     (``s``: both). Anything else is refused as well, because it is not what the clean-tree check
-    assumed.
+    assumed (``index_entry_problem``).
     """
     # GIT_LITERAL_PATHSPECS makes the path match itself and nothing else, so the first record is
     # this file's; the tag is its first byte (empty when git lists nothing for it).
     tag = _git_out(top, "ls-files", "-v", "-z", "--", path)[:1].decode("ascii", "replace")
+    why = index_entry_problem(path, tag)
+    if why:
+        raise ValueError(why)
+
+
+def index_entry_problem(path: str, tag: str) -> str | None:
+    """Why the ``git ls-files -v`` tag ``tag`` of ``path`` makes its work tree untrustworthy.
+
+    None for ``H``, an ordinary tracked file. The one judgment behind
+    ``require_plain_index_entry`` and the batched ``index_tags``.
+    """
     if tag == "H":
-        return
+        return None
     flags = []
     if tag.islower():
         flags.append("assume-unchanged")
@@ -214,11 +225,36 @@ def require_plain_index_entry(top: Path, path: str) -> None:
         " and ".join(flags)
         or f"in an unexpected index state (git ls-files -v tag: {tag or 'none'})"
     )
-    raise ValueError(
+    return (
         f"{path} is {what}: git status cannot see edits to it, so its comment-only check cannot "
         "be trusted. Clear it (git update-index --no-assume-unchanged --no-skip-worktree "
         "<file>, or widen a sparse checkout) and run again"
     )
+
+
+def index_tags(top: Path, paths: list[str]) -> dict[str, str]:
+    """The ``git ls-files -v`` tag ``require_plain_index_entry`` reads for each of ``paths``.
+
+    Batched: one ``ls-files -v -z`` per ``verify.pathspec_chunks`` run of literal pathspecs. Each
+    path gets the tag of the first record its pathspec matches, as the one-path call reads it: the
+    path itself, or else the first index entry under a directory of that name. A path git lists
+    nothing for is absent (``index_entry_problem`` of ``""``). ``ValueError`` when git fails: the
+    caller fails every path of the batch (D74).
+    """
+    tags: dict[str, str] = {}
+    for chunk in pathspec_chunks(sorted(set(paths))):
+        wanted = set(chunk)
+        out = _git_out(top, "ls-files", "-v", "-z", "--", *chunk)
+        for record in out.split(b"\0"):
+            if not record:
+                continue
+            tag = record[:1].decode("ascii", "replace")
+            parts = record[2:].decode("utf-8", "surrogateescape").split("/")
+            for depth in range(len(parts), 0, -1):
+                name = "/".join(parts[:depth])
+                if name in wanted:
+                    tags.setdefault(name, tag)
+    return tags
 
 
 def require_matches_head(top: Path, head: str, path: str) -> None:
@@ -231,11 +267,63 @@ def require_matches_head(top: Path, head: str, path: str) -> None:
     blob = _git_out(top, "rev-parse", "--verify", f"{head}:{path}").decode("ascii").strip()
     found = _git_out(top, "hash-object", f"--path={path}", "--", str(top / path))
     if found.decode("ascii").strip() != blob:
-        raise ValueError(
-            f"{path} differs from HEAD although git status reports a clean tree (a stale "
-            "filesystem monitor or stat cache?): its comment-only check would read the wrong "
-            "file. Run git update-index --really-refresh, or restore the file, and run again"
-        )
+        raise ValueError(work_tree_differs(path))
+
+
+def work_tree_differs(path: str) -> str:
+    """The refusal of ``require_matches_head`` and its batched form ``work_tree_blob_ids``."""
+    return (
+        f"{path} differs from HEAD although git status reports a clean tree (a stale "
+        "filesystem monitor or stat cache?): its comment-only check would read the wrong "
+        "file. Run git update-index --really-refresh, or restore the file, and run again"
+    )
+
+
+def _c_quoted(path: str) -> bytes:
+    """``path`` as one C-style quoted line, as ``hash-object --stdin-paths`` unquotes it.
+
+    Every path is quoted, so a name that starts with a quote, holds a newline or ends in a
+    carriage return means itself; bytes outside printable ASCII go as octal escapes.
+    """
+    out = bytearray(b'"')
+    for byte in os.fsencode(path):
+        if byte in (0x22, 0x5C):
+            out += b"\\" + bytes([byte])
+        elif byte < 0x20 or byte >= 0x7F:
+            out += b"\\%03o" % byte
+        else:
+            out.append(byte)
+    return bytes(out) + b'"\n'
+
+
+def work_tree_blob_ids(top: Path, paths: list[str]) -> list[str]:
+    """The blob id ``git add`` would store for each work-tree file of ``paths``, in order.
+
+    The batched form of ``require_matches_head``'s ``hash-object --path``: one
+    ``hash-object --stdin-paths`` at the top level, which runs each file through the filters of
+    its own path (line endings, attributes), as ``--path`` does. Each path must be a readable
+    regular file (or a link to one); the caller sends anything else through
+    ``require_matches_head``, because one file git cannot open ends the whole call.
+    ``ValueError`` when git fails or prints a line per path it was not asked for: the caller fails
+    every path of the batch (D74). ``GitTimeout`` propagates.
+    """
+    if not paths:
+        return []
+    proc = run_git(
+        top,
+        "hash-object",
+        "--stdin-paths",
+        input=b"".join(_c_quoted(p) for p in paths),
+        literal_pathspecs=True,
+        optional_locks=False,
+    )
+    if proc.returncode != 0:
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise ValueError(f"git hash-object failed: {why}")
+    ids = proc.stdout.decode("ascii", "replace").split()
+    if len(ids) != len(paths):
+        raise ValueError(f"git hash-object printed {len(ids)} ids for {len(paths)} files")
+    return ids
 
 
 def _comment_only(top: Path, head: str, since: str, path: str) -> bool:
