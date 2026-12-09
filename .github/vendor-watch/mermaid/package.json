@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "dependencies": {
+    "mermaid": "11.17.2"
+  }
+}

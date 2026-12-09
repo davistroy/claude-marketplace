@@ -242,7 +242,9 @@ def _self_test_positive_fixtures() -> list[str]:
             outcome = "no finding" if finding is None else finding.reason
             print(f"  [{status}] model: {alias} -> {outcome}")
             if finding is not None:
-                failures.append(f"alias {alias!r} (from ALLOWED_MODEL_ALIASES) was flagged: {finding}")
+                failures.append(
+                    f"alias {alias!r} (from ALLOWED_MODEL_ALIASES) was flagged: {finding}"
+                )
     return failures
 
 
@@ -280,9 +282,7 @@ def _self_test_negative_fixtures() -> list[str]:
         _write_fixture_agent(bad_root, "dot-claude", "bad-pinned", "model: claude-opus-4-7")
         bad_result = scan(bad_root)
         if not bad_result.findings:
-            failures.append(
-                "scan() over a tree containing only a pinned-ID agent found 0 issues"
-            )
+            failures.append("scan() over a tree containing only a pinned-ID agent found 0 issues")
 
         good_root = Path(tmp) / "good-tree"
         _write_fixture_agent(good_root, "dot-claude", "good-inherit", "model: inherit")
@@ -303,7 +303,10 @@ def self_test() -> int:
     print(f"-- Positive fixtures, one per ALLOWED_MODEL_ALIASES entry ({aliases}) --")
     failures = _self_test_positive_fixtures()
 
-    print("\n-- Negative fixtures (pinned ID x2, out-of-set value, missing model line) + scan() wiring --")
+    print(
+        "\n-- Negative fixtures (pinned ID x2, out-of-set value, missing model line) "
+        "+ scan() wiring --"
+    )
     failures += _self_test_negative_fixtures()
 
     print("\n-- Real repo tree (must be green: all 13 agent files are already alias-compliant) --")

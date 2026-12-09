@@ -102,21 +102,31 @@ _SCENARIO_TITLE_RE = re.compile(r"^S\d+\b")
 COVERAGE_ALLOWLIST: dict[str, str] = {
     # Fleet-ops skills read live state from specific personal-fleet hosts over
     # SSH; there is no CI-reachable equivalent of that hardware.
-    "fleet-health": "reads live status from 5 specific home-fleet hosts over SSH -- not runnable in CI",
+    "fleet-health": (
+        "reads live status from 5 specific home-fleet hosts over SSH -- not runnable in CI"
+    ),
     "spark-audit": "SSH to the DGX Spark host specifically -- not runnable in CI",
     "spark-recon": "SSH to the DGX Spark host specifically -- not runnable in CI",
     "jetson-audit": "SSH to the Jetson host specifically -- not runnable in CI",
     "jetson-recon": "SSH to the Jetson host specifically -- not runnable in CI",
     # slide-gen surfaces that shell out to the external `sg` engine, which
     # requires image-generation API keys per ADR-0008 (not present in CI).
-    "build-cfa-deck": "needs the external slide-gen engine + API keys (ADR-0008) -- not runnable in CI",
-    "sg-generate-images": "needs the external slide-gen engine + Gemini API key (ADR-0008) -- not runnable in CI",
-    "sg-validate-graphics": "needs the external slide-gen engine (ADR-0008) -- not runnable in CI",
+    "build-cfa-deck": (
+        "needs the external slide-gen engine + API keys (ADR-0008) -- not runnable in CI"
+    ),
+    "sg-generate-images": (
+        "needs the external slide-gen engine + Gemini API key (ADR-0008) -- not runnable in CI"
+    ),
+    "sg-validate-graphics": (
+        "needs the external slide-gen engine (ADR-0008) -- not runnable in CI"
+    ),
     # Has an eval file (so it is not a mapping/coverage gap on its own merits),
     # but its scenarios pin a machine-specific Windows path and cannot
     # actually execute in CI -- documented here for the same reason the
     # SSH-only and engine-only surfaces above are.
-    "evaluate-pipeline-output": "has an eval, but its scenarios pin a machine-specific Windows path -- unrunnable in CI",
+    "evaluate-pipeline-output": (
+        "has an eval, but its scenarios pin a machine-specific Windows path -- unrunnable in CI"
+    ),
 }
 
 
@@ -269,7 +279,9 @@ def main() -> int:
             file_stem = eval_file.name[: -len(EVAL_SUFFIX)]
             cmd = frontmatter.get("command")
             if not cmd:
-                errors.append(f"{rel}: cross-cutting eval is missing required `command` frontmatter field")
+                errors.append(
+                    f"{rel}: cross-cutting eval is missing required `command` frontmatter field"
+                )
             elif cmd != file_stem:
                 errors.append(
                     f"{rel}: cross-cutting eval's `command: {cmd}` must equal its own "

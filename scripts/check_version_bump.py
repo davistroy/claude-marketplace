@@ -29,6 +29,13 @@ The rules:
       If `plugins/<name>/.claude-plugin/plugin.json`'s `version` changed, then
       `plugins/<name>/CHANGELOG.md` MUST contain an entry for the NEW version.
 
+  Rule 3 (root-changelog-required)
+      If `plugins/<name>/.claude-plugin/plugin.json`'s `version` changed, then
+      the ROOT `CHANGELOG.md` at head MUST contain a heading
+      `## [<name> v<version>]` (a trailing ` - date` is tolerated). Rule 2 reads
+      only the per-plugin file, which is how the root file silently missed
+      slide-gen 1.4.0 (#244).
+
 `plugins/<name>/CHANGELOG.md` is EXEMPT from Rule 1 and MANDATORY under
 Rule 2. That conditional is the entire reason these are not two gates: this
 plan's own item 1.1 was a CHANGELOG-only backfill with no version bump, and a
@@ -73,6 +80,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -97,6 +105,17 @@ CHANGELOG_REL = "CHANGELOG.md"
 # EXCEPT these. Paths are relative to `plugins/<name>/` and always POSIX.
 #
 # CHANGELOG.md is exempt here and mandatory under Rule 2 -- see module docstring.
+#
+# D82: tool lockfiles (`requirements*-lock.txt`, dev locks included) are exempt.
+#      They are CI `pip-audit` inputs; users install from `pyproject.toml`, so a
+#      lockfile edit changes nothing an installed plugin runs. Without this every
+#      pip Dependabot PR fails the required check and can never merge alone.
+#      `pyproject.toml` stays bump-worthy: its ranges change what users install.
+# D84: `examples/**` is NOT exempt. The bpmn skills read `../examples/` at run
+#      time, and an update reaches an installed cache only when the version
+#      string changes, so an exempt edit there is never delivered.
+#
+# An exempt path never reaches an installed cache on its own.
 # ---------------------------------------------------------------------------
 EXEMPT_EXACT: tuple[str, ...] = (
     CHANGELOG_REL,
@@ -111,7 +130,7 @@ EXEMPT_EXACT: tuple[str, ...] = (
 # named `tests`. The exemption is for a tool's own top-level test suite only.
 EXEMPT_GLOBS: tuple[str, ...] = (
     "tools/*/tests/**",
-    "examples/**",
+    "tools/*/requirements*-lock.txt",
 )
 
 
@@ -129,7 +148,9 @@ def _glob_matches(glob: str, rel_path: str) -> bool:
             return False
         if seg == "*":
             continue
-        if seg != parts[i]:
+        # A segment may carry `*` inside it (`requirements*-lock.txt`); it
+        # still never spans `/` because matching is per segment.
+        if not fnmatch.fnmatchcase(parts[i], seg):
             return False
     return len(parts) == len(pattern)
 
@@ -212,6 +233,7 @@ def plugins_at(repo: Path, ref: str) -> list[str]:
 RULE_LABELS = {
     "R1": "Rule 1: bump-required",
     "R2": "Rule 2: changelog-required",
+    "R3": "Rule 3: root-changelog-required",
     "R0": "Rule 0: unreadable manifest",
 }
 
@@ -269,6 +291,17 @@ def changelog_has_entry(text: str, version: str) -> bool:
     return bool(pattern.search(text))
 
 
+def root_changelog_has_heading(text: str, plugin: str, version: str) -> bool:
+    """True if the root changelog has `## [<plugin> v<version>]` (any heading
+    level; a trailing ` - date` is tolerated). The closing bracket anchors the
+    version, so `v1.1.1` cannot match a `v1.1.10` heading."""
+    pattern = re.compile(
+        r"^\s{0,3}#{1,6}[ \t]+\[" + re.escape(f"{plugin} v{version}") + r"\]",
+        re.MULTILINE,
+    )
+    return bool(pattern.search(text))
+
+
 def check(repo: Path, base: str, head: str) -> list[Finding]:
     findings: list[Finding] = []
     changed = changed_paths(repo, base, head)
@@ -320,7 +353,7 @@ def check(repo: Path, base: str, head: str) -> list[Finding]:
         assert new_version is not None
 
         version_changed = old_version != new_version
-        bump_worthy = sorted(p for p in touched if is_bump_worthy(p[len(prefix):]))
+        bump_worthy = sorted(p for p in touched if is_bump_worthy(p[len(prefix) :]))
 
         # --- Rule 1 --------------------------------------------------------
         if bump_worthy and not version_changed:
@@ -374,6 +407,26 @@ def check(repo: Path, base: str, head: str) -> list[Finding]:
                             f"add a `## [{new_version}] - YYYY-MM-DD` section to "
                             f"{changelog_path} (/bump-version {plugin} <level> adds the "
                             f"placeholder; fill it in before pushing)"
+                        ),
+                    )
+                )
+
+        # --- Rule 3 --------------------------------------------------------
+        if version_changed:
+            heading = f"## [{plugin} v{new_version}]"
+            root_text = show(repo, head, CHANGELOG_REL)
+            if root_text is None or not root_changelog_has_heading(root_text, plugin, new_version):
+                why = "does not exist" if root_text is None else "has no such heading"
+                findings.append(
+                    Finding(
+                        rule="R3",
+                        plugin=plugin,
+                        summary=(
+                            f"version changed {old_version or '(new plugin)'} -> {new_version} "
+                            f"but root {CHANGELOG_REL} {why}: missing `{heading}` (#244)."
+                        ),
+                        remediation=(
+                            f"add a `{heading} - YYYY-MM-DD` section to the root {CHANGELOG_REL}"
                         ),
                     )
                 )
@@ -499,7 +552,7 @@ def run(
     emit(f"  base {base_sha[:7]} ... head {head_sha[:7]}")
 
     if not findings:
-        emit("  OK -- every changed plugin is bumped, and every bump has a CHANGELOG entry.")
+        emit("  OK -- every changed plugin is bumped and has plugin and root CHANGELOG entries.")
         return 0
 
     emit()
@@ -516,9 +569,7 @@ def run(
         "  Rule 2 (changelog-required): a version bump requires a matching entry in that "
         "plugin's CHANGELOG.md (#210)."
     )
-    emit(
-        f"  Exempt from Rule 1: {', '.join(EXEMPT_EXACT)}, {', '.join(EXEMPT_GLOBS)}."
-    )
+    emit(f"  Exempt from Rule 1: {', '.join(EXEMPT_EXACT)}, {', '.join(EXEMPT_GLOBS)}.")
     return 1
 
 
@@ -557,9 +608,7 @@ FIXTURE_GIT_ENV = {
 def _fixture_git(repo: Path, *args: str) -> None:
     env = dict(os.environ)
     env.update(FIXTURE_GIT_ENV)
-    proc = subprocess.run(
-        ["git", *args], cwd=str(repo), capture_output=True, text=True, env=env
-    )
+    proc = subprocess.run(["git", *args], cwd=str(repo), capture_output=True, text=True, env=env)
     if proc.returncode != 0:
         raise GitError(f"fixture git {' '.join(args)}: {proc.stderr.strip()}")
 
@@ -577,6 +626,22 @@ def _changelog(plugin: str, versions: list[str]) -> str:
     return "\n".join(body)
 
 
+def _root_changelog(entries: list[tuple[str, str]]) -> str:
+    body = ["# Changelog\n\n## [Unreleased]\n"]
+    for plugin, v in entries:
+        body.append(f"## [{plugin} v{v}] - 2026-01-01\n\n- entry for {plugin} {v}\n")
+    return "\n".join(body)
+
+
+def _add_root_entry(root: Path, plugin: str, version: str) -> None:
+    path = root / CHANGELOG_REL
+    marker = "\n## [Unreleased]\n"
+    text = path.read_text(encoding="utf-8")
+    entry = f"\n## [{plugin} v{version}] - 2026-07-30\n\n- entry for {plugin} {version}\n"
+    assert marker in text
+    path.write_text(text.replace(marker, marker + entry, 1), encoding="utf-8")
+
+
 def _manifest(plugin: str, version: str) -> str:
     data = {"name": plugin, "description": "fixture", "version": version}
     return json.dumps(data, indent=2) + "\n"
@@ -592,12 +657,13 @@ def _glob_fixture_path(glob: str) -> str:
         elif seg == "*":
             parts.append("demo")
         else:
-            parts.append(seg)
+            parts.append(seg.replace("*", "demo"))
     return "/".join(parts)
 
 
 def _build_base_tree(root: Path) -> None:
     _write(root, "README.md", "repo root readme\n")
+    _write(root, CHANGELOG_REL, _root_changelog([("alpha", "1.0.0"), ("beta", "2.0.0")]))
     for plugin, version in (("alpha", "1.0.0"), ("beta", "2.0.0")):
         base = f"{PLUGINS_DIR}/{plugin}"
         _write(root, f"{base}/{MANIFEST_REL}", _manifest(plugin, version))
@@ -610,8 +676,12 @@ def _build_base_tree(root: Path) -> None:
             _write(root, f"{base}/{_glob_fixture_path(glob)}", "fixture\n")
 
 
-def _bump(root: Path, plugin: str, version: str) -> None:
+def _bump(root: Path, plugin: str, version: str, *, root_entry: bool = True) -> None:
+    """Bump a manifest. Adds the root-CHANGELOG heading too (so Rule 3 stays
+    satisfied) unless a case is deliberately testing Rule 3's failure."""
     _write(root, f"{PLUGINS_DIR}/{plugin}/{MANIFEST_REL}", _manifest(plugin, version))
+    if root_entry:
+        _add_root_entry(root, plugin, version)
 
 
 def _add_changelog_entry(root: Path, plugin: str, version: str) -> None:
@@ -653,6 +723,51 @@ def _m_exempt_globs(root: Path) -> None:
         _touch(root, f"{PLUGINS_DIR}/alpha/{_glob_fixture_path(glob)}")
 
 
+def _m_lockfiles_only(root: Path) -> None:
+    # D82: real lockfile names, both the runtime and the dev lock.
+    for name in ("requirements-lock.txt", "requirements-dev-lock.txt"):
+        _touch(root, f"{PLUGINS_DIR}/alpha/tools/demo/{name}")
+
+
+def _m_pyproject_edit(root: Path) -> None:
+    _touch(root, f"{PLUGINS_DIR}/alpha/tools/demo/pyproject.toml")
+
+
+def _m_requirements_txt_edit(root: Path) -> None:
+    _touch(root, f"{PLUGINS_DIR}/alpha/tools/demo/requirements.txt")
+
+
+def _m_examples_edit(root: Path) -> None:
+    # D84: examples/ is read by skills at run time, so it needs a bump.
+    _touch(root, f"{PLUGINS_DIR}/alpha/examples/sample.bpmn")
+
+
+def _m_bump_without_root_heading(root: Path) -> None:
+    _touch(root, f"{PLUGINS_DIR}/alpha/skills/demo/SKILL.md")
+    _bump(root, "alpha", "1.1.0", root_entry=False)
+    _add_changelog_entry(root, "alpha", "1.1.0")
+
+
+def _m_bump_root_heading_wrong_plugin(root: Path) -> None:
+    # Root heading exists for the version but names the OTHER plugin.
+    _touch(root, f"{PLUGINS_DIR}/alpha/skills/demo/SKILL.md")
+    _bump(root, "alpha", "1.1.0", root_entry=False)
+    _add_changelog_entry(root, "alpha", "1.1.0")
+    _add_root_entry(root, "beta", "1.1.0")
+
+
+def _m_bump_root_heading_trailing_digit(root: Path) -> None:
+    _bump(root, "alpha", "1.1.1", root_entry=False)
+    _add_changelog_entry(root, "alpha", "1.1.1")
+    _add_root_entry(root, "alpha", "1.1.10")
+
+
+def _m_bump_root_changelog_missing(root: Path) -> None:
+    _bump(root, "alpha", "1.1.0", root_entry=False)
+    _add_changelog_entry(root, "alpha", "1.1.0")
+    (root / CHANGELOG_REL).unlink()
+
+
 def _m_tools_src_edit(root: Path) -> None:
     _touch(root, f"{PLUGINS_DIR}/alpha/tools/demo/src/app.py")
 
@@ -665,6 +780,7 @@ def _m_bump_without_entry(root: Path) -> None:
 def _m_new_plugin_no_changelog(root: Path) -> None:
     _write(root, f"{PLUGINS_DIR}/gamma/{MANIFEST_REL}", _manifest("gamma", "1.0.0"))
     _write(root, f"{PLUGINS_DIR}/gamma/skills/x/SKILL.md", "---\nname: x\n---\n")
+    _add_root_entry(root, "gamma", "1.0.0")  # isolate Rule 2: Rule 3 is satisfied
 
 
 def _m_clean_bump(root: Path) -> None:
@@ -751,6 +867,65 @@ SELF_TEST_CASES: tuple[Case, ...] = (
         None,
         1,
         frozenset({("R1", "alpha")}),
+    ),
+    Case("rule1-exempt-lockfiles (D82)", _m_lockfiles_only, PR_ENV, None, 0, frozenset()),
+    Case(
+        "rule1-fires-on-pyproject (out-of-set neighbour of lockfile glob)",
+        _m_pyproject_edit,
+        PR_ENV,
+        None,
+        1,
+        frozenset({("R1", "alpha")}),
+    ),
+    Case(
+        "rule1-fires-on-requirements-txt (out-of-set neighbour of lockfile glob)",
+        _m_requirements_txt_edit,
+        PR_ENV,
+        None,
+        1,
+        frozenset({("R1", "alpha")}),
+    ),
+    Case(
+        "rule1-fires-on-examples (D84)",
+        _m_examples_edit,
+        PR_ENV,
+        None,
+        1,
+        frozenset({("R1", "alpha")}),
+    ),
+    Case(
+        "rule3-violation-no-root-heading",
+        _m_bump_without_root_heading,
+        PR_ENV,
+        None,
+        1,
+        frozenset({("R3", "alpha")}),
+        ("Rule 3: root-changelog-required", "## [alpha v1.1.0]"),
+    ),
+    Case(
+        "rule3-violation-heading-names-other-plugin",
+        _m_bump_root_heading_wrong_plugin,
+        PR_ENV,
+        None,
+        1,
+        frozenset({("R3", "alpha")}),
+    ),
+    Case(
+        "rule3-violation-trailing-digit (bump 1.1.1, root documents 1.1.10)",
+        _m_bump_root_heading_trailing_digit,
+        PR_ENV,
+        None,
+        1,
+        frozenset({("R3", "alpha")}),
+    ),
+    Case(
+        "rule3-violation-root-changelog-missing",
+        _m_bump_root_changelog_missing,
+        PR_ENV,
+        None,
+        1,
+        frozenset({("R3", "alpha")}),
+        ("does not exist",),
     ),
     Case(
         "rule2-violation-bump-without-entry",
@@ -873,8 +1048,10 @@ def self_test() -> int:
     import io
 
     print("=== check_version_bump.py --self-test ===\n")
-    print(f"-- Rule 1 exemptions under test (derived from constants): "
-          f"{list(EXEMPT_EXACT)} + {list(EXEMPT_GLOBS)} --\n")
+    print(
+        f"-- Rule 1 exemptions under test (derived from constants): "
+        f"{list(EXEMPT_EXACT)} + {list(EXEMPT_GLOBS)} --\n"
+    )
 
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="check_version_bump_selftest_") as tmpdir:
@@ -936,8 +1113,10 @@ def self_test() -> int:
             print(f"  - {f}")
         return 1
 
-    print("\nself-test PASSED -- every violation exits 1, every exemption exits 0, "
-          "and the push leg no-ops on a tree the PR leg rejects.")
+    print(
+        "\nself-test PASSED -- every violation exits 1, every exemption exits 0, "
+        "and the push leg no-ops on a tree the PR leg rejects."
+    )
     return 0
 
 

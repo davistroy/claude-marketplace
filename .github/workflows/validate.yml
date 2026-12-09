@@ -264,11 +264,11 @@ jobs:
 
       - name: Ruff lint check
         run: |
-          ruff check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/check_python_invocations.py --output-format=github
+          ruff check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/ --output-format=github
 
       - name: Ruff format check
         run: |
-          ruff format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/check_python_invocations.py
+          ruff format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/
 
   lint-markdown:
     name: Lint Markdown
@@ -413,6 +413,11 @@ jobs:
         # Requires the `fetch-depth: 0` checkout above.
         # IMPLEMENTATION_PLAN.md 2.4.
         run: python3 scripts/check_version_bump.py
+
+      - name: Self-test the version-bump gate (negative-tests every rule)
+        # A gate that cannot fail is worse than none; this proves each rule and
+        # exemption in check_version_bump.py still fires. IMPLEMENTATION_PLAN.md 2.2.
+        run: python3 scripts/check_version_bump.py --self-test
 
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0

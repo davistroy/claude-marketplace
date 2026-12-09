@@ -354,7 +354,7 @@ The snippet lives in a skill body, so `check_python_invocations.py` and `check_i
 
 #### 2.1 Lint and format all of scripts/ with ruff
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Prime 5 (ruff skips most of `scripts/`)
 **Depends On:** None
@@ -391,7 +391,7 @@ Escalate to sonnet if a wrap needs a logic change. Root `scripts/` is outside `p
 
 #### 2.2 Bump rule: exempt lockfiles, cover examples, guard the root CHANGELOG
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** D82, D84, A25, issue #244 (root cause)
 **Depends On:** 2.1
@@ -429,7 +429,7 @@ Phase 3 depends on this item being on `main`: a Dependabot PR picks up the new r
 
 #### 2.3 Reduce the root test and lint configuration to what is used
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Prime 5 (root testpaths, coverage floor, known-first-party)
 **Depends On:** None
@@ -463,7 +463,7 @@ A bare `pytest` at the root no longer needs numpy, OpenCV, reportlab, poppler or
 
 #### 2.4 Dependabot entries for task-sync and research-sse
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Prime 5 (audit gaps); investigation finding (E079)
 **Depends On:** None
@@ -494,7 +494,7 @@ After item 2.2, a PR that changes only lockfiles merges without a version bump.
 
 #### 2.5 Watch the vendored Mermaid version
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 8; D75, D80
 **Depends On:** 2.4
