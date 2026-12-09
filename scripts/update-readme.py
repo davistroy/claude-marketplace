@@ -235,16 +235,16 @@ def rewrite_prose_counts(section_content: str,
 
     # "**N Commands:**" table header (optional existing count prefix).
     section_content = re.sub(
-        r'\*\*(?:\d+ )?Commands:\*\*',
-        f'**{n_commands} Commands:**',
+        r'\*\*(?:\d+ )?Commands?:\*\*',
+        f'**{n_commands} {"Command" if n_commands == 1 else "Commands"}:**',
         section_content,
         count=1,
     )
 
     # "**M Skills:**" table header (optional existing count prefix).
     section_content = re.sub(
-        r'\*\*(?:\d+ )?Skills:\*\*',
-        f'**{n_skills} Skills:**',
+        r'\*\*(?:\d+ )?Skills?:\*\*',
+        f'**{n_skills} {"Skill" if n_skills == 1 else "Skills"}:**',
         section_content,
         count=1,
     )
@@ -284,7 +284,7 @@ def update_readme_section(readme_content: str, plugin_name: str,
         # Tolerates an optional "N " count prefix on the header, e.g.
         # "**23 Commands:**", since rewrite_prose_counts() may have just
         # written one (or the README may already carry one).
-        commands_pattern = r'(\*\*(?:\d+ )?Commands:\*\*\n)((?:\|[^\n]+\n)+)'
+        commands_pattern = r'(\*\*(?:\d+ )?Commands?:\*\*\n)((?:\|[^\n]+\n)+)'
         commands_match = re.search(commands_pattern, section_content)
 
         if commands_match:
@@ -305,7 +305,7 @@ def update_readme_section(readme_content: str, plugin_name: str,
 
         # Pattern to match existing skills table (header + separator + rows).
         # Tolerates an optional "N " count prefix on the header, same as above.
-        skills_pattern = r'(\*\*(?:\d+ )?Skills:\*\*\n)((?:\|[^\n]+\n)+)'
+        skills_pattern = r'(\*\*(?:\d+ )?Skills?:\*\*\n)((?:\|[^\n]+\n)+)'
         skills_match = re.search(skills_pattern, section_content)
 
         if skills_match:

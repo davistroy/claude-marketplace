@@ -190,7 +190,7 @@ jobs:
               print('\nAll command frontmatter is valid!')
           "
 
-      - name: Validate version synchronization
+      - name: Validate version and description synchronization
         run: |
           python -c "
           import json
@@ -225,23 +225,29 @@ jobs:
 
               plugin_name = plugin_data.get('name', plugin_dir.name)
               plugin_version = plugin_data.get('version')
+              plugin_description = plugin_data.get('description')
 
               if plugin_name in marketplace_plugins:
                   marketplace_version = marketplace_plugins[plugin_name].get('version')
+                  marketplace_description = marketplace_plugins[plugin_name].get('description')
                   if marketplace_version != plugin_version:
                       errors.append(f'{plugin_name}: Version mismatch - plugin.json has {plugin_version}, marketplace.json has {marketplace_version}')
                   else:
                       print(f'{plugin_name}: Version {plugin_version} synchronized')
+                  if marketplace_description != plugin_description:
+                      errors.append(f'{plugin_name}: Description mismatch - plugin.json has {plugin_description!r}, marketplace.json has {marketplace_description!r}')
+                  else:
+                      print(f'{plugin_name}: Description synchronized')
               else:
                   print(f'{plugin_name}: Not in marketplace.json (standalone plugin)')
 
           if errors:
-              print('\nVersion synchronization errors:')
+              print('\nVersion and description synchronization errors:')
               for error in errors:
                   print(f'  - {error}')
               sys.exit(1)
           else:
-              print('\nAll versions are synchronized!')
+              print('\nAll versions and descriptions are synchronized!')
           "
 
   python-lint:

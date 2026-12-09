@@ -24,7 +24,6 @@
 ---
 description: {{DESCRIPTION}}
 argument-hint: "[<scope>] [--focus <area>] [--quick]"
-effort: high
 allowed-tools: Read, Glob, Grep, Bash
 # context: fork          # Uncomment to dispatch deep-analysis phases to isolated subagent
 # agent: Explore         # Uncomment to specialize subagent role for read-heavy analysis
