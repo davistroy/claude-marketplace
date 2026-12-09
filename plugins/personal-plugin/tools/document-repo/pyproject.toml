@@ -25,7 +25,7 @@ dev = [
     "pyyaml>=6.0",
     # Headless-browser tests of the explorer (tests/test_explorer_browser.py). Pinned exactly:
     # each release pins its own Chromium build. Then: python -m playwright install chromium.
-    "playwright==1.65.2",
+    "playwright==1.65.3",
 ]
 
 [tool.setuptools.packages.find]

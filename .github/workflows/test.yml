@@ -467,6 +467,19 @@ jobs:
           pip-audit --requirement plugins/personal-plugin/tools/task-sync/requirements-lock.txt
           pip-audit --requirement plugins/sewing/tools/patternlib/requirements-lock.txt
           pip-audit --requirement plugins/personal-plugin/tools/research-sse/requirements-lock.txt
+          # Dev locks: test and lint tooling runs in CI with the same trust as runtime code.
+          pip-audit --requirement plugins/bpmn-plugin/tools/bpmn2drawio/requirements-dev-lock.txt
+          pip-audit --requirement plugins/personal-plugin/tools/visual-explainer/requirements-dev-lock.txt
+
+      - name: Audit document-repo dev extra (compiled, no committed lock)
+        run: |
+          # document-repo's runtime is the standard library and it has no lock,
+          # but its dev extra pins Playwright. Compile it to a temp file and audit that.
+          pip install uv
+          uv pip compile --python-version 3.11 --extra=dev \
+            --output-file="$RUNNER_TEMP/document-repo-dev.txt" \
+            plugins/personal-plugin/tools/document-repo/pyproject.toml
+          pip-audit --requirement "$RUNNER_TEMP/document-repo-dev.txt"
 
   schema-validation:
     name: Schema Validation

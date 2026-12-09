@@ -1,7 +1,7 @@
 {
   "name": "sewing",
   "description": "Sewing and craft pattern tools: turn tiled print-at-home pattern PDFs into full-size, assembled pattern pieces on large-format sheets (A0/A1/ARCH-E). Includes the bundled patternlib Python tool.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "Troy Davis",
     "email": "troy.e.davis@gmail.com"
