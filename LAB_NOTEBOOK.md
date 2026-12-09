@@ -96,6 +96,9 @@ Decisions are tracked here with their lifecycle. When a decision is revisited, u
 | D79 | **SR-02 is fixed with a tool-held lock + branch check + a do-not-edit warning, not a git worktree.** The tool takes a lock under `--git-common-dir`, records the run branch, and `commit`/`backstop` refuse (exit 2) on a branch mismatch or a foreign lock. Residual: owner edits during a run can still be reverted; the warning covers it. | 2026-11-30 | ACTIVE | E074 | Dedicated git worktree -- rejected for now: breaks 9 things (kept-local explorer, gitignored deps and hooks, `repo_name`, run.py's interpreter check, cwd of every test command) |
 | D80 | **The explorer gives Mermaid's label sanitizer an allow list (text markup, KaTeX MathML, `class` only) and strips URL tags and attributes from each drawn SVG, so a model diagram cannot make the page request any URL.** Owner chose A (2026-12-01). Mermaid strict mode keeps `<img src>` in htmlLabels; the CSP stops remote URLs but on `file://` Chromium lets `'self'` match any local file (E077). Fix inside the label sanitizer, not only after render, because Mermaid draws into a hidden node in the document while it measures labels. | 2026-12-01 | ACTIVE | E077 | Document only and keep the CSP as the one guard -- rejected: leaves local-file requests and a false contract line; drop `'self'` from `img-src` (SEC-09) -- later, wider change |
 | D81 | **`make-pattern` ships in a new `sewing` plugin with `patternlib` as a bundled tool** behind the ADR-0013 launcher (tests, CI job, lockfile, pip-audit, Dependabot), not as a code block the model writes out each run. Its CI job is ubuntu-only and non-required at first | 2026-12-09 | ACTIVE | E078 | Keep the code block in SKILL.md -- rejected: ~600-line body over the budget gate, unisolated `python3 patternlib.py` fails `check_python_invocations.py`, and CI would never test the geometry. Windows CI leg -- deferred: no poppler on the runner, so every geometry test would skip and the coverage floor would fail |
+| D82 | **Lockfiles (`requirements*-lock.txt`) are exempt from the version-bump rule** -- they are CI-audit inputs, never what an installed plugin runs | 2026-12-09 | ACTIVE | E079 | Keep bump-worthy -- rejected: Dependabot PRs can never merge alone; exempt pyproject too -- rejected: ranges change installs |
+| D83 | **Plan v15 includes the document-repo Windows port and the patternlib Windows leg**, then promotes proven legs to required checks after a protection-JSON backup | 2026-12-09 | ACTIVE | E079 | Defer the port to its own plan -- rejected by owner |
+| D84 | **`examples/**` is no longer bump-exempt** (A25) -- bpmn skills read `../examples/` at run time | 2026-12-09 | ACTIVE | E079 | Document the cache consequence only -- rejected: leaves stale examples in installed caches |
 
 Status values: ACTIVE · SUPERSEDED (by D#) · REVERSED (in E#) · OPEN (undecided, tracked)
 
@@ -809,3 +812,43 @@ The banner carries the Rule 4 bidirectional pointer: v13's outcome, its merge SH
 **What worked:** the ADR-0013 launcher and its test suite transferred to a new `NEEDS_SITE` tool with a constants-block edit only; the registration checklist from one Explore pass was complete (every gate passed first time except ruff style and the README quote).
 
 **Follow-ups:** Windows leg for `patternlib` (needs poppler on the runner; A27 has the same Windows gap for document-repo); promote `Sewing Patternlib Tests (ubuntu-latest)` to required once green; uninstall the separately installed `make-pattern` plugin once `sewing` is installed, so one copy answers `/make-pattern`.
+
+### Entry 079 — Plan v15: remediate every item from the 2026-12-09 prime [plan] [decision] [cleanup]
+
+**Date:** 2026-12-09 · **Environment:** branch `plan/v15-prime-remediation` off main `99bb20c` (= origin/main, CI green); personal-plugin 11.13.1, bpmn-plugin 4.5.0, slide-gen 1.5.1, sewing 1.0.0, marketplace 3.3.0
+
+**Objective:** The owner asked to address ALL issues/actions from today's `/prime`. `/ultra-plan` over 11 items; Phase 1 used 6 parallel Explore agents.
+
+**Hypothesis:** The items group into 7 change sets (hygiene; CI/config; lockfile rule + Dependabot; subprocess timeouts; document-repo PERF; document-repo SEC-04 + SR-02; Windows legs + required checks), and the plan can be written from the investigated shape. Success = plan v15 written, v14 archived (D46), owner approves.
+
+**Rollback Plan:** plan-only branch; nothing executable changes. Undo = delete the branch; `IMPLEMENTATION_PLAN.md` is restored from main.
+
+**Investigation corrections (vs the prime report):**
+- Every pip Dependabot PR fails the required `Validate Plugins (official CLI)` check: `check_version_bump.py` treats lockfile and pyproject changes as bump-worthy. Not visible from the prime.
+- visual-explainer's **dev** lock still pins cryptography 49.0.0 (PYSEC-2026-3552) and anyio 4.14.1; #266 fixed only the runtime lock. No dev lock is audited.
+- Dependabot does not watch task-sync or research-sse, which have audited lockfiles.
+- #272 would downgrade certifi; #249 conflicts and is superseded by main's 50.0.2; #177 updates only 10 of 12 setup-python pins.
+- **A27's acceptance half was already done** (E070 :561-572: open-brain 10/10 incl. `--update`; retire 9/10 after a traps fix via a Student/Grader re-run); only its row was never closed. The Windows half is open (~45 text-mode failures).
+- The document-repo arch-review report (E071) was never committed and is gone; PERF-01/02 meanings are inferred from E074 and the code.
+- A git timeout in `_base_mode` would read as "absent" and pass the mode check (fail-open). The timeout helper must raise.
+- `--skip-hooks` maps to `--no-verify`, which does not stop `prepare-commit-msg`/`post-commit`; `commit.py:73-74`'s comment is wrong.
+- All 7 named stale branches are squash-merged with identical trees; plus `claude/opus5-plugin-optimization-mf4ycb` (content on main via #207).
+
+**Decisions (owner, 2026-12-09):**
+- **D82:** `requirements*-lock.txt` (and dev locks) are exempt from the version-bump rule: lockfiles are CI-audit inputs and never change what an installed plugin runs (users install from `pyproject.toml`). **Alternatives:** keep them bump-worthy -- rejected: every Dependabot PR then needs a hand-added bump + CHANGELOG commit and can never merge on its own; exempt `pyproject.toml` too -- rejected: its ranges do change what users install.
+- **D83:** plan v15 **includes** the document-repo Windows port (~45 failing tests) and the patternlib Windows leg, followed by promoting the proven legs to required checks (after a branch-protection JSON backup). **Alternative:** defer the port to its own plan -- rejected by the owner ("address ALL").
+- **D84:** `examples/**` is removed from the bump exemption (A25): bpmn skills read `../examples/` at run time, so a stale cached copy is a correctness gap. **Alternative:** document only -- rejected: leaves the gap.
+
+**Done so far:** plan v14 archived to `docs/archive/IMPLEMENTATION_PLAN-v14.md` (banner, `git add -f`, no stub left at the default path, per the v13 precedent).
+
+**Result (2026-12-09):** plan v15 written to `IMPLEMENTATION_PLAN.md`: **8 phases, 38 items**. Verified: `grep -E '^## Phase [0-9]+:'` finds 8 (the regex `/implement-plan` uses for `plan_identity`), the `N.M` item ids number 38, and `markdownlint-cli@0.45.0` passes on the plan, this notebook and the v14 archive.
+
+- **Why 8 phases, not 7 change sets:** `/implement-plan` finds phases with `^## Phase [0-9]+:`, so a lettered sub-phase ("4a") would be invisible to it. Change set 4 became Phase 4 (task-sync, patternlib, visual-explainer) and Phase 5 (the document-repo git runner that Phases 6-7 build on). Phase 7 (SEC-04 + SR-02) stays one phase despite ~20 files: contract 3 and the skill text that checks it must merge in one PR.
+- **Regrouped:** D82's lockfile exemption moved from change set 3 into item 2.2, next to D84 -- same `EXEMPT_GLOBS` constant, same self-test. Phase 2 merges before Phase 3 rebases any Dependabot PR.
+- **Added root-cause guards (beyond the approved summary):** 1.4 compares `description` between `plugin.json` and `marketplace.json` inside the existing version-sync step; 2.2 adds Rule 3 (a version change needs a root-CHANGELOG heading `## [<plugin> v<version>]`), because issue #244 exists only because nothing checks the root file.
+- **Facts gathered for the plan:** branch protection `strict=false`, 17 contexts (listed in item 1.3's source); no skill, script or workflow installs from a `requirements*-lock.txt` (grep over `plugins/` md/py/sh/toml and `.github/`), which confirms D82's premise; #277 and #279-#283 change `pyproject.toml` and stay bump-worthy, so they ship in one release PR (3.4); `setup-python` has 12 pins (11 in test.yml, 1 in validate.yml); visual-explainer's four `anthropic.Anthropic` clients use the SDK default (10-minute read timeout, 2 retries; checked via Context7) and the largest call is `max_tokens=4096`, which the SDK's own estimator allows ~115 s, so the dead `claude_timeout_seconds` default of 60 s rises to 180 s when wired (4.3); `make-pattern` is installed as `make-pattern@synced` (a claude.ai-synced plugin), so its removal is owner action O1, not a work item; `check_version_bump.py` diffs `base...head` (merge-base), so `--base origin/main` is safe on a branch behind main; CI does not run `--self-test` (U9, item 2.2).
+- **Design point recorded for 7.4:** the reader agent gets `Read, Glob, Grep` only. Write cannot be path-scoped for a plugin agent, and a steered writer could plant `.git/hooks/pre-commit`, which `git status --porcelain` never shows and the tool's own commits run. Cost: the readers' JSON passes through the orchestrator's context (U8, measure first; tool-mediated `put` is the fallback).
+
+**What Worked:** the text reload of `/ultra-plan` brought back its original arguments, so the 5d check ran against the real 11 prime items, not a summary of them.
+
+**Duration:** ~1.5 h for Phase 5 (recon, design, writing, verification).
