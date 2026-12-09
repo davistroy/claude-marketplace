@@ -1,1322 +1,1844 @@
 # Implementation Plan
 
-**Generated:** 2026-07-31
-**Completed:** 2026-07-31
-**Based On:** `/ultra-plan` over the 5-issue remainder (#200, #199, #238, #216, #198), LAB_NOTEBOOK E067. Phase 1 dispatched **6 parallel Explore agents** clustered by shared code path. **Every cluster returned corrections**, two of them by reading the shipped Claude Code binary rather than inferring from prose. This plan encodes the *investigated* shape of each item, not the filed text — in several cases the investigated shape is the opposite of the filed one. Prior plan (close-the-loop + hygiene, 18/19 COMPLETE) archived at `docs/archive/IMPLEMENTATION_PLAN-v13.md`.
+**Generated:** 2026-12-09 11:40:00
+**Based On:** plan v15 — `/ultra-plan` over the 2026-12-09 `/prime` findings (Prime 1–11, listed in the appendix), action items A25, A27 and A31, and issues #243–#246. Design record and decisions: LAB_NOTEBOOK Entry 079 (D82, D83, D84). Prior plan v14 is archived at `docs/archive/IMPLEMENTATION_PLAN-v14.md`.
 **Total Phases:** 8
-**Archived notebook entries:** E051–E063 cited below are in `docs/archive/LAB_NOTEBOOK-E051-E063.md`.
-**Estimated Total Effort:** ~30 work sites across ~40 files — predominantly markdown behavior-surfaces, plus one new bundled Python tool with an offline fixture suite, one new CI gate, and one backward-compatible config change in `visual-explainer`
+**Estimated Total Effort:** ~5,400 LOC across ~90 files
 
 ---
 
 ## Executive Summary
 
-Five issues went into investigation. **A large fraction of their filed content is wrong**, consistent with the 22-of-24 base rate E060 established for this audit lineage. Three findings the fan-out produced are worth more than anything that was filed, and two of them were obtained by reading the harness binary rather than reasoning from documentation.
+Plan v15 closes every finding from the 2026-12-09 `/prime` report. Phases 1–3 make the repository's records and gates true again. The notebook, README, SECURITY.md and ADR-0013 state current facts. Eight merged branches are deleted. Ruff lints every file in `scripts/`. The version-bump rule stops blocking lockfile-only Dependabot PRs (D82) and starts covering `examples/` (D84). The 18 Dependabot PRs open on 2026-12-09 are merged or closed.
 
-**1. The `ultrathink` keyword is LIVE, and three in-repo surfaces say it is dead.** Recovered from Claude Code 2.1.220: the matcher is `/\bultrathink\b/i` — case-insensitive, word-bounded — applied to the *expanded body* of every command and skill at load. #199, `LAB_NOTEBOOK.md:1385`, and the E052 audit all assert it is "a no-op on the current model family." A **second live site** exists that no one found: `commands/plan-improvements.md:34` reads `### Phase 1: Deep Codebase Analysis (Ultrathink)`, which fires because the regex is case-insensitive and parentheses are word boundaries. That command therefore carries **two stacking escalations** — `effort: max` in frontmatter *and* a live injection in its body. And `references/templates/planning.md:66` is the mould that mints the pattern into every planning command built from it.
+Phases 4–5 put a timeout on every subprocess and network call that can hang: `gh` and git in task-sync, `pdftoppm` in patternlib, the Anthropic clients in visual-explainer, and every git call in document-repo. Phases 6–7 finish the document-repo hardening that Entry 074 ordered. The backstop stops spawning 13–21 git processes per judged file (PERF-01..03). A tool-held run lock, a branch check and read-only analysis before the approval gate close SEC-04 and SR-02, with the tool contract going from 2 to 3. Phase 8 adds windows-latest legs for patternlib and document-repo and promotes the proven legs to required checks (D83).
 
-**2. An absent `effort:` field is exactly equivalent to `effort: high`.** Proven through the resolver, the model catalog (`claude-opus-5 → default_effort: "high"`), and the final coercion. Consequence: **all three of #199's `high` recommendations are no-ops**, its priority ordering is inverted (only the `low`/`medium` items produce any behavioural delta, and they are *downgrades* the issue never labels as such), and its headline — "the deepest-reasoning skill has the least effort configuration" — is backwards, because `ultra-plan` runs at default `high` **plus** the live injection.
-
-**3. SKILL.md bodies are not always-loaded.** The harness's own skill-doctor legend reads *"full SKILL.md loads only when it runs."* Only the one-line description sits in the system prompt per turn. So #238's cost model — and the E052 audit finding it inherited — is wrong: extracting 116 lines from `lab-notebook` saves nothing until someone invokes it. `LAB_NOTEBOOK.md:166` (E032) already recorded this as *"a house rule, not a CI gate"* and the repo forgot. The 500-line budget is a real Anthropic **authoring** best-practice that this repo mislabelled as "the official 500-line budget."
-
-**The gate in #238 survives anyway, on an argument the issue never makes.** Both over-budget files crossed the line in **one commit** (`1382a8a`), in a PR whose own plan explicitly verified a line budget for a *different* file. That is a documented-step-with-no-gate defect, which is this repo's most-repeated failure class — it is just not a context-economy defect.
-
-Three scope decisions were taken by the owner before generation and are not re-litigated here: **#216 ships the transport rewrite only, keeping the existing ladder**; **#238 ships as a reframed authoring gate**; **#198 ships Rule 17 only, with no replay experiment**.
-
-Two constraints bind throughout. **ADR-0005 rule 2 forbids naming model generations in prose**, so the Rule 17 fix must be expressed in *task properties*, never "Sonnet 5 is now capable of X" — writing it the other way re-creates the exact staleness class ADR-0005 eliminated. And **documenting the `ultrathink` mechanism inside a skill or command body would trigger it**, the E061 name-don't-render lesson in a new form; only Phase 2's own edits may contain the literal token, and only as deletions.
+Three findings share root causes, and each root cause is fixed once. The bump rule's path list caused both the Dependabot deadlock and the stale-`examples/` cache gap, so item 2.2 edits that list once. One git runner in document-repo carries the timeout (Phase 5), the process-count hook for the performance budget (Phase 6) and the hooks-off branch creation for the run lock (Phase 7). A timeout must never read as success: document-repo helpers that map any git failure to `None` would turn a timed-out `ls-tree` into "mode unchanged", so the runner raises and item 5.4 audits every caller.
 
 ---
 
 ## Plan Overview
 
-Ordering is driven by four constraints established in Phase 2 interaction mapping.
+The phases run in order. Phases 1–3 are cheap and remove noise, and Phase 2 must be on `main` before Phase 3 rebases Dependabot PRs, because the lockfile exemption (D82) lands in Phase 2. Phase 5 builds the git runner that Phases 6 and 7 extend, so the three document-repo phases run in that order. Phase 8 comes last because a check can become required only after it has passed on `main`.
 
-**Constraint 1 — corrected doctrine precedes action.** Phase 1 fixes the three surfaces that assert `ultrathink` is dead and the surfaces that assert bodies are always-loaded. Later phases act on the corrected understanding; landing them first would mean implementers reading a false rationale while editing against it.
+**Phase count.** The approved summary had seven change sets. `/implement-plan` finds phases with `grep -E '^## Phase [0-9]+:'`, so a lettered sub-phase such as "Phase 4a" would be invisible to it. Change set 4 (timeouts) is therefore two phases: Phase 4 for task-sync, patternlib and visual-explainer, and Phase 5 for the document-repo runner. Phase 7 is not split, although it touches about 20 files: tool contract 3 and the skill text that checks for contract 3 must merge in one PR, or `main` holds a skill that refuses its own tool.
 
-**Constraint 2 — `commands/plan-improvements.md` is touched by three issues at four separate line regions** and must be serialized: `:4` and `:34` (Phase 2, #199), `:350` (closed as wrong-as-filed, Phase 5), `:414-421` (Phase 4, #200). Phase 2 lands before Phase 4.
+**Changes from the approved summary.** D82's lockfile exemption moved from change set 3 into item 2.2, next to D84, because both edit the same constant and the same self-test. Two root-cause guards were added: item 1.4 compares plugin descriptions between `plugin.json` and `marketplace.json`, and item 2.2 adds a root-CHANGELOG rule, because issue #244 exists only because nothing checks the root file.
 
-**Constraint 3 — `skills/visual-explainer/SKILL.md` is touched by Phase 5 (env-var docs) and Phase 7 (body extraction).** Phase 5 lands before Phase 7.
+### Phase protocol
 
-**Constraint 4 — the #238 gate must be green on arrival.** Both over-budget files are fixed in the same phase as the gate, ordered before it. A red-on-arrival gate reddens `main`'s own push build, which is the D55 deadlock hazard.
+Every phase follows these steps. Phase 3 differs only in step 5.
+
+1. Start from a fresh `origin/main`: `git fetch origin && git switch -c <branch> origin/main`.
+2. Write the LAB_NOTEBOOK entry (Objective, Hypothesis, Rollback Plan) before the first change (Rule 1). Log each result as it happens (Rule 2).
+3. Any change under `plugins/<name>/` that `scripts/check_version_bump.py` does not exempt needs `/bump-version` and entries in the plugin CHANGELOG and the root CHANGELOG, in the same PR.
+4. Commit, then run the phase's Definition of Done. The release-integrity row diffs committed refs, so it checks nothing useful before the commit.
+5. Open one PR. Write `Closes #N` once for each issue number. Squash-merge after every required check passes. After the merge, check that each issue closed, and add the merged line (SHA, PR, date) to the notebook entry.
+
+Tool test rows assume a virtual environment, created outside the repository tree, with that tool's `pip install -e ".[dev]"`. The `run.py` launcher refuses an interpreter inside the repository tree (ADR-0013), so a venv under the repo fails the launcher tests.
+
+### Expected versions
+
+The release numbers below are the expectation. Derive the real number from `origin/main` when each phase starts.
+
+| Phase | personal-plugin | sewing |
+|-------|-----------------|--------|
+| 1 | 11.13.2 | — |
+| 2 | — | — |
+| 3 | 11.13.3 | 1.0.1 |
+| 4 | 11.13.4 | 1.0.2 |
+| 5 | 11.13.5 | — |
+| 6 | 11.14.0 | — |
+| 7 | 12.0.0 (MAJOR: contract 3, required `--run-dir`, narrowed tools; D44) | — |
+| 8 | 12.0.1 if document-repo `src/` changes | 1.0.3 if the skill text changes |
+
+### Owner actions (not work items)
+
+These steps need the owner's account or hardware. `/implement-plan` records them and does not run them.
+
+- **O1 (A31):** after installing `sewing@troys-plugins`, remove the separately installed `make-pattern@synced` plugin (path `~/.claude/plugins/synced/.../make-pattern`, a plugin synced from the claude.ai account), so one copy answers `/make-pattern`.
+- **O2 (A27):** run `/document-repo` end to end on the Windows laptop.
+- **O3 (A27):** decide whether retire's 9/10 counts. That score came from re-running only the Student and Grader on a `--phase docs` branch after a traps fix (Entry 070), not from a full skill run.
 
 ### Phase Summary Table
 
-| Phase | Title | Items | Depends On | Execution Mode |
-|---|---|---|---|---|
-| 1 | Correct the false doctrine | 2 | None | Sequential |
-| 2 | The `ultrathink` set — mould and castings | 3 | Phase 1 | Sequential |
-| 3 | Effort calibration — only what changes behaviour | 3 | Phase 1 | Parallel with 4 |
-| 4 | Context thresholds that are genuinely stale | 4 | Phase 2 | Sequential |
-| 5 | Tier-routing prose + the visual-explainer knob | 3 | None | Parallel with 3/4 |
-| 6 | `/research-topic` streaming transport | 5 | None | Sequential |
-| 7 | SKILL.md body budget — fix, then gate | 3 | Phase 5 | Sequential |
-| 8 | Release and issue reconciliation | 2 | All | Sequential |
+| Phase | Focus Area | Key Deliverables | Est. Complexity | Dependencies | Execution Mode |
+|-------|------------|------------------|-----------------|--------------|----------------|
+| 1 | Repo hygiene and documentation | Notebook baseline, 8 branches deleted, README/SECURITY/ADR-0013 fixes, description gate, issues #243 #244 #246 | S-M (~13 files, ~250 LOC) | None | Sequential |
+| 2 | CI gates, bump rule, dependency watch | Ruff over `scripts/`, D82 + D84 + root-CHANGELOG rule, root config cleanup, Dependabot for task-sync and research-sse, Mermaid watch | M (~16 files, ~500 LOC) | Phase 1 | Sequential |
+| 3 | Dependabot backlog | 18 PRs merged or closed, one pyproject release PR, visual-explainer dev lock clean, dev locks audited | M (~10 files, ~150 LOC plus lock churn) | Phase 2 | Sequential |
+| 4 | Timeouts outside document-repo | Bounded `gh`, Gitea and git in task-sync; bounded `pdftoppm`; live visual-explainer client timeout | M (~18 files, ~500 LOC) | Phase 3 | Sequential |
+| 5 | document-repo git runner | One runner with timeouts and process-tree kill; fail-closed verify; exit 2 on git failure | L (~17 files, ~900 LOC) | Phase 4 | Sequential |
+| 6 | document-repo performance | Git-process budget test, batched attribute and backstop reads, one diff per judgment, size caps | L (~14 files, ~1,000 LOC) | Phase 5 | Sequential |
+| 7 | document-repo run lock and read-only analysis | `begin`/`end`, writer guards, contract 3, reader agent, owner-approved commands, evals | L (~20 files, ~1,500 LOC) | Phase 6 | Sequential |
+| 8 | Windows legs and required checks | patternlib and document-repo on windows-latest; 5 checks promoted (17 → 22) | L (~15 files, ~600 LOC) | Phase 7 (item 8.1 needs only Phase 3) | Sequential |
 
 ### Execution Hints
 
-- **Default model tier:** `sonnet`. Phase 1's investigation found direct evidence that this repo has been *over*-provisioning `opus`: across plans v12 and v13, 15 `sonnet` items touched ≥3 files each (max 10) with **zero** escalations, while two v13 `opus` items were a one-line `fetch-depth: 0` edit and a zero-file verification task. Tiers here are assigned on task properties, not on file count.
-- **Phase overrides:** Phase 5 item 5.2 and all of Phases 6 and 7.3 override to `opus` — new bundled tool with 13 enumerated failure modes, a new CI gate requiring negative tests, and a backward-compatible config redesign with a live test surface.
-- **Phases 3 and 5 are independent of Phase 2's file** and of each other; run them concurrently with Phase 4 where the orchestrator has capacity.
-- **Context budget:** every phase is self-contained. No phase requires reading another phase's output.
+| Phase | Model Tier | Context Budget | Notes |
+|-------|------------|----------------|-------|
+| All (default) | `sonnet` | Standard | Per-item Model Tier fields take precedence |
+| 3 | `sonnet` | Minimal | Operations on existing PRs; most steps are `gh` commands |
+| 5 | `opus` | Extended | Items 5.1 and 5.4 set the fail-closed contract that Phases 6–7 build on |
+| 6 | `opus` | Extended | Verifier internals; guard mutants must stay at 0 result-changing survivors |
+| 7 | `opus` | Extended | Security design plus a breaking contract change across tool, skill and evals |
+| 8 | `sonnet` | Extended | Item 8.2 is `opus`; the Windows port size is unknown (U3) |
+
+### Milestones
+
+| Milestone | Phases | Description |
+|-----------|--------|-------------|
+| Clean baseline | 1–3 | Records match `main`, every gate covers its files, the Dependabot queue is empty |
+| No hangs | 4–5 | Every subprocess and network call in the bundled tools has a timeout, and a timeout fails closed |
+| document-repo hardened | 6–7 | The backstop has a measured git-process budget; analysis before the gate is read-only; a tool-held lock guards every write |
+| Windows and gates | 8 | patternlib and document-repo pass on windows-latest; 22 required checks |
+
+<!-- BEGIN PHASES -->
 
 ---
 
-## Phase 1: Correct the False Doctrine
+## Phase 1: Repo hygiene and documentation accuracy
+
+**Estimated Complexity:** S-M (~13 files, ~250 LOC)
+**Dependencies:** None
+**Execution Mode:** Sequential
 
 ### Goals
 
-Fix the assertions later phases would otherwise be edited against. Both items are documentation-only and change no runtime behaviour, but both correct facts that this repo has been reasoning from incorrectly for weeks.
+- LAB_NOTEBOOK's living sections match `main`.
+- Only active branches remain on the remote and locally.
+- README, SECURITY.md, ADR-0013 and `marketplace.json` state current facts, and a CI step keeps the plugin descriptions in agreement.
+- Issues #243, #244 and #246 close.
 
 ### Work Items
 
-#### 1.1 Correct the "`ultrathink` is a no-op" claim in every live surface ✅ Completed 2026-07-31
+#### 1.1 Refresh the LAB_NOTEBOOK living sections
 
-**Status: COMPLETE 2026-07-31**
+**Status: PENDING**
 **Model Tier: sonnet**
-**Recommendation Ref:** #199 item 1 (inverted)
+**Requirement Refs:** Prime 1; A27
 **Depends On:** None
 **Files Affected:**
-- `LAB_NOTEBOOK.md` (modify — Decision Log and E067)
-- `CLAUDE.md` (modify — add a Verified Operational Rule)
+- `LAB_NOTEBOOK.md` (modify)
 
 **Description:**
 
-Three in-repo surfaces assert that the bare keyword at `skills/ultra-plan/SKILL.md:9` is "a pre-adaptive-thinking mechanism that is a no-op on the current model family." That is false. Recovered from Claude Code 2.1.220: a case-insensitive, word-bounded matcher is applied to the expanded body of every command and skill on load, and emits a system-reminder requesting deeper reasoning. The guard that would exempt plugin content returns true only for MCP and memory-store sources — plugin skills and commands are **not** exempt.
-
-Correct the two **live** surfaces. Do **not** edit `docs/model-optimization-audit-opus5-sonnet5-20260728.md`: it is a dated historical report, and editing it to remove a finding it genuinely made would falsify the record — the same mis-scoping E063's Phase 8 correctly refused. Reference it as superseded instead.
+Entry 077 (PR #270) and Entry 078 (PR #278) have no merged line. The Current Baseline section still shows personal-plugin 11.13.0 and has no sewing 1.0.0, seven tools or 42 skills. Line 3 and the Prior Work paragraph say three plugins and 40 skills. Action item A27 is still open, but its acceptance half finished in November: Entry 070 records open-brain at 10/10 including `--update`, and retire at 9/10 after a traps fix. A27's Windows half is still open and moves to item 8.2 and owner action O2.
 
 **Tasks:**
 
-1. [x] Correct `LAB_NOTEBOOK.md:1385`'s "no-op on the current model family" **in place** per Rule 4 — strike through, do not delete, and point at this plan's Phase 2.
-2. [x] Add a Verified Operational Rule to `CLAUDE.md` stating: the keyword is live and matched case-insensitively with word boundaries against expanded command/skill bodies; it is a **prompt-level attachment**, entirely separate from the `effort` frontmatter field, and the two stack additively; and — per the E061 name-don't-render lesson — prose that *contains* the token inside a skill or command body **fires it**, so the mechanism must be named, never rendered, in any component body.
-3. [x] Record that the feature is behind a server-controllable gate that currently defaults on, so this is current behaviour and not a stable contract.
+1. [ ] Add a merged line to Entry 077 and Entry 078. Take each SHA and date from `gh pr view <N> --json mergeCommit,mergedAt`, never from this plan.
+2. [ ] Refresh Current Baseline from live sources: versions from each `plugin.json` and `marketplace.json`; component counts from `python3 scripts/update-readme.py` output; tool test counts from each tool's latest CI log or `pytest --collect-only -q`; required checks from `gh api repos/davistroy/claude-marketplace/branches/main/protection --jq '.required_status_checks.contexts'`; the open issue count from `gh issue list --state open`.
+3. [ ] Correct line 3 and the Prior Work paragraph to four plugins and the derived skill count.
+4. [ ] Rewrite the A27 row so it names only the Windows CI leg (item 8.2) and owner actions O2 and O3. Cite Entry 070 for the finished acceptance runs.
+5. [ ] Under Entry 070's sentence that `feat/document-repo` is kept so commit IDs resolve, add that item 1.2 deletes the branch and that `refs/pull/265/head` keeps those commits reachable.
 
 **Acceptance Criteria:**
 
-- [x] WHEN a reader consults `CLAUDE.md`'s Verified Operational Rules THEN they SHALL find the keyword documented as live, with the frontmatter/attachment distinction stated
-- [x] WHEN `LAB_NOTEBOOK.md` is read at the corrected line THEN the original claim SHALL still be visible as struck-through text with a pointer, not removed
-- [x] `docs/model-optimization-audit-opus5-sonnet5-20260728.md` is byte-identical to its state at `main`
-- [x] No file under `plugins/` is modified by this item
+- [ ] WHEN a reader compares Current Baseline with the `plugin.json` files THEN every version SHALL match.
+- [ ] WHEN a reader opens Entry 077 or Entry 078 THEN the entry SHALL carry a merged line with SHA, PR number and date.
+- [ ] WHEN a reader opens the A27 row THEN it SHALL name only the open Windows work.
+- [ ] Corrections follow Rule 4: superseded text is struck through or annotated, never deleted.
 
 **Notes:**
 
-This item is the reason Phase 1 exists. Phase 2 deletes the instances; without this, the next reader re-derives the wrong conclusion from the notebook and re-adds them.
+Phase 8 changes the required-check count again (17 → 22). Item 8.3 updates the baseline a second time.
 
-#### 1.2 Correct the "SKILL.md bodies are always-loaded" premise ✅ Completed 2026-07-31
+---
 
-**Status: COMPLETE 2026-07-31**
+#### 1.2 Delete merged branches after a content check
+
+**Status: PENDING**
 **Model Tier: sonnet**
-**Recommendation Ref:** #238 (premise)
+**Requirement Refs:** Prime 2
 **Depends On:** None
 **Files Affected:**
-- `CLAUDE.md` (modify — the body-budget rule's rationale)
-- `LAB_NOTEBOOK.md` (modify — Decision Log entry)
+- `LAB_NOTEBOOK.md` (modify — record each tip SHA before deletion)
 
 **Description:**
 
-`CLAUDE.md`'s body-budget rule is read as a context-economy rule. It is not one. The harness loads a SKILL.md body **only on invocation**; only the one-line description is in the system prompt every turn. The harness's own skill-doctor legend states this verbatim. There is no platform line limit for plugin skills — `claude plugin validate --strict` passes at 540 lines today — and the 500 figure is an Anthropic *authoring* best-practice about progressive disclosure that entered this repo's `CLAUDE.md` labelled "the official 500-line budget," with no citation.
+Eight branches hold work that is already on `main` through squash merges:
 
-`LAB_NOTEBOOK.md:166` (E032) already records the correct version — *"a house rule, not a CI gate"* — so this is a regression in the repo's own understanding, not a new discovery.
+| Branch | Location | PR |
+|--------|----------|----|
+| `feat/document-repo` | remote | #265 |
+| `fix/dependency-audit` | remote | #266 |
+| `test/document-repo-explorer-browser` | remote | #270 |
+| `claude/opus5-plugin-optimization-mf4ycb` | remote | #207 |
+| `feature/close-the-loop-backlog` | local and remote | #236 |
+| `fix/plan-identity-fingerprint` | local and remote | #237 |
+| `investigate/232-loader-version-resolution` | local and remote | #239 |
+| `plan/v14-remaining-backlog` | local and remote | #240 |
 
-Re-frame the rule as **authoring quality** (keep instructions scannable; push bulk to `references/` so the model reads it on demand) and state explicitly that the always-loaded surface is the `description`, which is why the ≤1024-character half of the same rule has real teeth.
+A remote branch deletion is hard to reverse, so each tip SHA goes into the notebook before any deletion.
 
 **Tasks:**
 
-1. [x] Rewrite the rationale on `CLAUDE.md`'s body-budget rule: authoring quality, not context economy; description is the always-loaded surface.
-2. [x] Add a Decision Log row recording the correction, citing E032 as the prior statement the repo lost track of.
-3. [x] Do **not** delete the line budget — Phase 7 still gates it, on the authoring-quality argument.
+1. [ ] `git fetch --prune origin`.
+2. [ ] For each branch, confirm its PR with `gh pr list --head <branch> --state merged --json number,mergeCommit` and prove that every path the branch changed has the same content at the PR's merge commit (snippet in Notes). Stop and report any branch with a differing path.
+3. [ ] Record a table of branch, tip SHA, PR, merge SHA and check result in the Phase 1 notebook entry.
+4. [ ] Delete: `git push origin --delete <branch>` for remote copies; `git branch -D <branch>` for local copies (`-D` because a squash merge is not an ancestry merge).
 
 **Acceptance Criteria:**
 
-- [x] WHEN `CLAUDE.md`'s body-budget rule is read THEN it SHALL NOT claim the body is loaded every turn
-- [x] WHEN the rule is read THEN it SHALL state that the `description` is the always-loaded surface
-- [x] The `<500` figure itself is unchanged (Phase 7 depends on it)
-- [x] A Decision Log row exists citing E032
+- [ ] WHEN a branch changed a path whose content differs at the PR's merge commit THEN the item SHALL stop for that branch and report the path.
+- [ ] WHEN the item completes THEN `git ls-remote --heads origin` SHALL list none of the eight names.
+- [ ] The notebook SHALL hold each tip SHA. Rollback is `git push origin <sha>:refs/heads/<branch>`.
 
 **Notes:**
 
-Correcting this *before* Phase 7 matters: Phase 7's gate comment must state the right rationale, and a gate that ships explaining itself with a false premise is worse than one that ships silently.
+```bash
+b=feat/document-repo; pr=265
+tip=$(git rev-parse "origin/$b")
+mc=$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)
+base=$(git merge-base "$mc^" "$tip")
+git diff --name-only "$base" "$tip" | xargs -r git diff --quiet "$tip" "$mc" -- && echo "$b: content on main"
+```
+
+---
+
+#### 1.3 Correct README, SECURITY.md and ADR-0013
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 6
+**Depends On:** None
+**Files Affected:**
+- `README.md` (modify)
+- `scripts/update-readme.py` (modify)
+- `SECURITY.md` (modify)
+- `docs/adr/0013-*.md` (modify)
+- `CLAUDE.md` (modify only if the generator rewrites its lists)
+
+**Description:**
+
+The README Documentation list (near line 213) has no CONTRIBUTING.md link. The README structure tree has no personal-plugin `agents/` (10) or `hooks/` lines, and its slide-gen part (near line 184) omits `build-cfa-deck` and `references/`. README near line 210 says every bundled tool's tests run on Ubuntu and Windows; document-repo and patternlib run on Ubuntu only until Phase 8. The generator prints "**1 Skills:**" for sewing (`scripts/update-readme.py` near lines 239 and 247). SECURITY.md near line 357 lists three Dependabot tool directories (the real number is five plus the root actions entry), and near lines 361 and 365 it says "14 required checks" (the real number is 17). ADR-0013 near line 36 says "six bundled tools"; patternlib is the seventh.
+
+**Tasks:**
+
+1. [ ] README: add the CONTRIBUTING.md link; add `agents/` (10) and `hooks/` under personal-plugin and `build-cfa-deck` plus `references/` under slide-gen in the hand-written tree; state that document-repo and patternlib run on Ubuntu only.
+2. [ ] `scripts/update-readme.py`: print "Command" and "Skill" when the count is 1. Run `python3 scripts/update-readme.py` and commit every file it rewrites.
+3. [ ] SECURITY.md: list the Dependabot directories from `.github/dependabot.yml`; replace the required-check count and list with the live list from the protection API.
+4. [ ] ADR-0013: "seven bundled tools", and name them.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN `python3 scripts/update-readme.py --check` runs THEN it SHALL exit 0.
+- [ ] WHEN a plugin has exactly one skill THEN the generated header SHALL read "**1 Skill:**".
+- [ ] WHEN SECURITY.md is compared with the protection API THEN both SHALL list the same 17 checks.
+
+**Notes:**
+
+README tables and counts are generated. Edit only the hand-written tree and prose by hand. Item 2.4 and item 2.5 add Dependabot directories, and item 8.3 adds required checks; each of those items updates SECURITY.md again.
+
+---
+
+#### 1.4 Make the manifest descriptions agree and gate them
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 6 (slide-gen description); sewing showed the same drift
+**Depends On:** None
+**Files Affected:**
+- `.claude-plugin/marketplace.json` (modify)
+- `.github/workflows/validate.yml` (modify)
+
+**Description:**
+
+The slide-gen and sewing descriptions differ between each plugin's `plugin.json` and its `marketplace.json` entry. The drift exists because the step "Validate version synchronization" (validate.yml near line 193) compares only `version`. Changing `marketplace.json` needs no plugin bump; changing `plugin.json` would.
+
+**Tasks:**
+
+1. [ ] Copy each `plugin.json` description into its `marketplace.json` entry.
+2. [ ] Extend the inline script of "Validate version synchronization" to compare `description` as well, and rename the step "Validate version and description synchronization". The job and its required check name stay the same (D28).
+3. [ ] Negative-test the step locally: copy the inline script to a scratch file, run it against a temporary copy of the repo with one description changed (expect exit 1), then unchanged (expect exit 0). Log both runs.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN a `plugin.json` description differs from its `marketplace.json` entry THEN the step SHALL exit 1 and name the plugin.
+- [ ] WHEN every description agrees THEN the step SHALL exit 0.
+- [ ] No file under `plugins/` changes.
+
+**Notes:**
+
+Add the check to the existing step, not a new job: a new job creates a new required-check name that must be coordinated with branch protection.
+
+---
+
+#### 1.5 Fix issues #243 and #246, add the missing CHANGELOG entry for #244, release
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** issues #243, #244, #246
+**Depends On:** 1.3
+**Files Affected:**
+- `plugins/personal-plugin/skills/summarize-feedback/SKILL.md` (modify)
+- `plugins/personal-plugin/references/templates/planning.md` (modify)
+- `CHANGELOG.md` (modify)
+- `plugins/personal-plugin/CHANGELOG.md` (modify)
+- `plugins/personal-plugin/.claude-plugin/plugin.json` (modify)
+- `.claude-plugin/marketplace.json` (modify)
+
+**Description:**
+
+Issue #243: summarize-feedback (near line 243) resolves its tool with `${CLAUDE_PLUGIN_ROOT:-$(find ~ ...)}`. Its `allowed-tools` grants only `Bash(python:*)` and `Bash(pip:*)`, so the `find` fallback is refused whenever `CLAUDE_PLUGIN_ROOT` is unset. CLAUDE.md forbids `find ~` for this purpose and gives the base-directory pattern instead. Issue #246: `references/templates/planning.md` (near line 27) puts `effort: high` into every planning command cast from it; an absent `effort:` already resolves to `high` (D67), so the line does nothing. Issue #244: the root CHANGELOG has no `slide-gen v1.4.0` entry; item 2.2 adds the guard that prevents a repeat.
+
+**Tasks:**
+
+1. [ ] Issue #243: replace the fallback with the pattern that `plugins/personal-plugin/skills/task-sync/SKILL.md` uses (near lines 36–43): read the loader's "Base directory for this skill" line, fall back to `${CLAUDE_PLUGIN_ROOT:+$CLAUDE_PLUGIN_ROOT/skills/summarize-feedback}`, stop with a message when neither resolves, and build the `run.py` path from the skill directory. Copy task-sync's `allowed-tools` grants for the commands the snippet runs.
+2. [ ] Issue #246: delete the `effort: high` line from `planning.md`. Check that no test asserts the line.
+3. [ ] Issue #244: add `## [slide-gen v1.4.0] - 2026-07-30` to the root CHANGELOG, in date order, with the content of `plugins/slide-gen/CHANGELOG.md`'s 1.4.0 entry.
+4. [ ] `/bump-version personal-plugin patch`; fill the plugin and root CHANGELOG entries.
+5. [ ] PR body: `Closes #243`, `Closes #244`, `Closes #246`, each on its own line.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN `CLAUDE_PLUGIN_ROOT` is unset and the loader supplied the base directory THEN the summarize-feedback snippet SHALL find `run.py` without running `find`.
+- [ ] WHEN neither source resolves THEN the snippet SHALL stop with a message.
+- [ ] WHEN `planning.md` is read THEN it SHALL contain no `effort:` line.
+- [ ] WHEN the PR merges THEN issues #243, #244 and #246 SHALL be closed (check each with `gh issue view`).
+
+**Notes:**
+
+The snippet lives in a skill body, so `check_python_invocations.py` and `check_injections.py` gate it. Do not write any dynamic-injection syntax into the skill while editing it (ADR-0011).
+
+---
 
 ### Phase 1 Testing Requirements
 
-Documentation-only. Verification is the lint gate plus a content assertion that the false claims are gone from live surfaces and intact in the historical one.
+- [ ] The description-sync step fails on a planted mismatch and passes without it (item 1.4, logged).
+- [ ] The summarize-feedback snippet resolves the tool in a shell with `CLAUDE_PLUGIN_ROOT` unset (item 1.5).
 
 ### Phase 1 Completion Checklist
 
-- [ ] Both items COMPLETE
-- [ ] The audit report is untouched
-- [ ] No `plugins/` file modified, so no version bump is required for this phase
+- [ ] All work items complete
+- [ ] All tests passing
+- [ ] Documentation updated
+- [ ] No regressions introduced
+- [ ] PR merged; issues #243, #244 and #246 closed; merged line in the notebook
 
 ### Definition of Done (Runnable)
-
 <!-- BEGIN DOD -->
 
-| Check | Command | Pass criteria |
-|---|---|---|
-| Lint (mirrors CI exactly) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | exit 0 |
-| Audit report untouched | `git diff --quiet main -- docs/model-optimization-audit-opus5-sonnet5-20260728.md` | exit 0 |
-| No plugin change this phase | `git diff --quiet main -- plugins/` | exit 0 |
-| Release gate (no-op expected) | `python3 scripts/check_version_bump.py --base main` | exit 0 |
+| Check | Command | Pass Criteria |
+|-------|---------|---------------|
+| Root tests | `pytest tests/ -v --tb=short` | Exit code 0 |
+| README in sync | `python3 scripts/update-readme.py --check` | Exit code 0 |
+| Eval mapping | `python3 scripts/check_eval_mapping.py` | Exit code 0 |
+| Injection gate | `python3 scripts/check_injections.py` | Exit code 0 |
+| Python invocations | `python3 scripts/check_python_invocations.py` | Exit code 0 |
+| Skill budget | `python3 scripts/check_skill_budget.py` | Exit code 0 |
+| Schema data | `python3 scripts/validate_schema_data.py` | Exit code 0 |
+| Release integrity (after commit) | `git fetch origin && python3 scripts/check_version_bump.py --base origin/main` | Exit code 0 |
+| Plugin manifests | `claude plugin validate --strict ./plugins/personal-plugin && claude plugin validate .` | Exit code 0 |
+| Markdown (mirrors CI) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | Exit code 0 |
 
 <!-- END DOD -->
 
 ---
 
-## Phase 2: The `ultrathink` Set — Mould and Castings
+## Phase 2: CI gates, bump rule and dependency watch
+
+**Estimated Complexity:** M (~16 files, ~500 LOC)
+**Dependencies:** Phase 1
+**Execution Mode:** Sequential
 
 ### Goals
 
-Remove the live keyword from both component bodies and from the generator template that mints it. All three move together: fixing the two instances without the template guarantees the next planning command re-introduces it.
-
-**Handling note for the implementer:** these edits necessarily involve the literal token. That is unavoidable for a deletion. Do **not** add explanatory prose containing the token to any file under `plugins/` — explain in the commit message and the notebook instead. This is ADR-0011's name-don't-render rule applied to a different mechanism.
+- Ruff lints and format-checks every file in `scripts/`.
+- The version-bump rule exempts lockfiles (D82), covers `examples/` (D84) and guards the root CHANGELOG.
+- The root test configuration describes only the root tests.
+- Dependabot watches task-sync, research-sse and the vendored Mermaid version.
 
 ### Work Items
 
-#### 2.1 Remove the bare keyword from `ultra-plan` and decide its `effort:` ✅ Completed 2026-07-31
+#### 2.1 Lint and format all of scripts/ with ruff
 
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #199 item 1
+**Status: PENDING**
+**Model Tier: haiku**
+**Requirement Refs:** Prime 5 (ruff skips most of `scripts/`)
 **Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/skills/ultra-plan/SKILL.md` (modify)
+- `scripts/update-readme.py` (modify — format)
+- `scripts/check_version_bump.py` (modify — format)
+- `scripts/check_agent_models.py` (modify — format and wrap)
+- `scripts/check_eval_mapping.py` (modify — format and wrap)
+- `scripts/validate_schema_data.py` (modify — wrap)
+- `.github/workflows/validate.yml` (modify)
 
 **Description:**
 
-`:9` is a bare keyword on its own line as the first line of the body. It fires on every invocation. Delete it.
-
-The frontmatter question is **not** "add the missing field" — the skill already runs at `high` by default, so adding `effort: high` changes nothing. The real decision is whether `/ultra-plan` should run *above* the default. Its work is deep multi-file investigation with synthesis, which is the profile the sanctioned guidance calls intelligence-sensitive. Set `effort: xhigh` explicitly and record the reasoning, or leave the field absent and accept `high`. Do not set `effort: high` — it is a no-op that also pins a value where the default already provides it.
+The "Python Lint & Format" job (validate.yml near lines 261 and 265) lints one script, `scripts/check_python_invocations.py`. On 2026-12-09, `ruff check scripts/` reported 8 E501 findings (5 in `check_eval_mapping.py`, 2 in `check_agent_models.py`, 1 in `validate_schema_data.py`), and `ruff format --check scripts/` would rewrite 4 files (about 304 lines, 266 of them in `update-readme.py`).
 
 **Tasks:**
 
-1. [x] Delete line 9 and any orphaned blank line.
-2. [x] Add `effort: xhigh` to frontmatter, with a Decision Log entry recording that this replaces an implicit escalation with an explicit, sanctioned one — or leave absent and record *that* choice. Do not add `effort: high`.
-3. [x] Verify frontmatter still parses with `yaml.safe_load` and carries a full key set — not merely that `--strict` exits 0 (the E061 lesson).
+1. [ ] `uvx ruff@0.14.10 format scripts/` (CI pins ruff 0.14.10).
+2. [ ] Wrap each E501 line by hand. Take the current list from `uvx ruff@0.14.10 check scripts/`.
+3. [ ] In both validate.yml commands, replace `scripts/check_python_invocations.py` with `scripts/`.
+4. [ ] Prove that formatting changed no behavior: run each script's own check mode (`update-readme.py --check`, `check_version_bump.py --self-test`, `check_injections.py --self-test` where it exists, and the plain gate runs) before and after, and compare exit codes.
+5. [ ] Commit the formatting on its own, so review can skip it.
 
 **Acceptance Criteria:**
 
-- [x] WHEN `/ultra-plan` is invoked THEN no system-reminder about the keyword SHALL be emitted
-- [x] WHEN the frontmatter is parsed by `yaml.safe_load` THEN `name`, `description`, and every pre-existing key SHALL still be present
-- [x] The frontmatter does NOT contain `effort: high`
-- [x] `claude plugin validate plugins/personal-plugin --strict` exits 0
+- [ ] WHEN the two CI ruff commands run THEN they SHALL cover every file under `scripts/` and exit 0.
+- [ ] WHEN each gate script runs on the repository THEN its exit code SHALL equal its exit code before formatting.
 
 **Notes:**
 
-The escalation the keyword was providing is real; deleting it without a replacement is a de-escalation, not a neutral cleanup. Whichever way the decision goes, it must be recorded as a decision.
+Escalate to sonnet if a wrap needs a logic change. Root `scripts/` is outside `plugins/`, so this item needs no version bump.
 
-#### 2.2 Remove the second live site from `plan-improvements` ✅ Completed 2026-07-31
+---
 
-**Status: COMPLETE 2026-07-31**
+#### 2.2 Bump rule: exempt lockfiles, cover examples, guard the root CHANGELOG
+
+**Status: PENDING**
 **Model Tier: sonnet**
-**Recommendation Ref:** #199 item 1 (site not identified in the issue)
+**Requirement Refs:** D82, D84, A25, issue #244 (root cause)
+**Depends On:** 2.1
+**Files Affected:**
+- `scripts/check_version_bump.py` (modify)
+- `CONTRIBUTING.md` (modify)
+- `.github/workflows/validate.yml` (modify — only if no CI job runs `--self-test`)
+
+**Description:**
+
+`EXEMPT_GLOBS` (near line 112) holds `tools/*/tests/**` and `examples/**`. Lockfiles are not exempt, so every pip Dependabot PR fails the required "Validate Plugins (official CLI)" check and cannot merge alone. Lockfiles change nothing an installed plugin runs: on 2026-12-09 no skill, reference, script or workflow installs from a `requirements*-lock.txt` file (grep over `plugins/` `*.md`, `*.py`, `*.sh`, `*.toml` and `.github/`); CI uses them only as `pip-audit` inputs. The opposite holds for `examples/`: the bpmn skills read `../examples/` at run time (`bpmn-generator/SKILL.md` near line 442, `bpmn-to-drawio/SKILL.md` near line 342), and plugin updates propagate only when the version string changes, so an exempt edit there never reaches an installed cache. Rule 2 checks only the per-plugin CHANGELOG, which is why the root CHANGELOG missed slide-gen 1.4.0 (issue #244).
+
+**Tasks:**
+
+1. [ ] Add `tools/*/requirements*-lock.txt` to `EXEMPT_GLOBS` and remove `examples/**`. Cite D82 and D84 in the comment.
+2. [ ] Add Rule 3: when a plugin's version changes in the diff, the root `CHANGELOG.md` must gain a heading `## [<plugin> v<version>]`. Take the heading form from the existing root file (for example `## [sewing v1.0.0] - 2026-12-09`).
+3. [ ] Extend `--self-test`. Its exemption fixtures are already generated from the constants (near line 536); add out-of-set neighbours that must still fire (`tools/x/pyproject.toml`, `tools/x/requirements.txt`), an `examples/` fixture that must now fire, and Rule 3 pass and fail fixtures.
+4. [ ] Mutation-test the self-test: re-add `examples/**`, then remove the Rule 3 check; each mutation must make `--self-test` exit non-zero. Revert both.
+5. [ ] CONTRIBUTING.md: state that an exempt path never reaches an installed cache, list each remaining exemption with the reason it is safe, and document Rule 3.
+6. [ ] If no CI job runs `--self-test` (search `tests/` and both workflows), add it as a step in the "Validate Plugins (official CLI)" job, not a new job.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN a diff changes only `plugins/<p>/tools/<t>/requirements-lock.txt` or `requirements-dev-lock.txt` THEN the checker SHALL pass without a version bump.
+- [ ] WHEN a diff changes `plugins/<p>/tools/<t>/pyproject.toml` THEN the checker SHALL still require a bump.
+- [ ] WHEN a diff changes a file under `plugins/<p>/examples/` THEN the checker SHALL require a bump.
+- [ ] WHEN a plugin version changes and the root CHANGELOG lacks the matching heading THEN the checker SHALL exit non-zero and name the missing heading.
+- [ ] `--self-test` exits 0, and each planted mutation makes it exit non-zero.
+
+**Notes:**
+
+Phase 3 depends on this item being on `main`: a Dependabot PR picks up the new rule only after `@dependabot rebase` creates a new merge ref.
+
+---
+
+#### 2.3 Reduce the root test and lint configuration to what is used
+
+**Status: PENDING**
+**Model Tier: haiku**
+**Requirement Refs:** Prime 5 (root testpaths, coverage floor, known-first-party)
 **Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/commands/plan-improvements.md` (modify)
+- `pyproject.toml` (modify)
+- `ruff.toml` (modify)
+- `.github/workflows/test.yml` (modify)
 
 **Description:**
 
-`:34` contains the token inside a section heading, capitalised and parenthesised. It fires: the matcher is case-insensitive and `(` / `)` are word boundaries. This command therefore carries **two stacking escalations** — `effort: max` at `:4` and this injection.
-
-Delete the parenthetical from the heading. Leave `effort: max` alone: whether `max` is right is #199 item 3, which remains open as a measurement task and is explicitly **not** an edit in this plan. Removing this line is a prerequisite for that measurement ever being valid — with two escalations stacked, an A/B of the frontmatter value measures a confounded variable.
+The root `[tool.pytest.ini_options]` lists four tool test directories and four tool `src` paths, and sets `asyncio_mode` although pytest-asyncio is not installed in the root job. CI runs `pytest tests/`, which overrides `testpaths`, and the root tests import only the standard library, pytest, jsonschema and yaml. The root "Run Tests" job (test.yml near line 41) passes `--cov=. --cov-report=term-missing` with no coverage configuration, so it measures mostly the test files and enforces nothing. In `ruff.toml`, `known-first-party` (near line 36) lacks three packages, but `src` (near line 11) already decides first-party status: on 2026-12-09 an empty list produced zero import-order findings.
 
 **Tasks:**
 
-1. [x] Delete the parenthetical from the `:34` heading, leaving the heading text otherwise unchanged.
-2. [x] Search the rest of the file for any further occurrence and remove it.
-3. [x] Do NOT modify `:4`.
-4. [x] Do NOT modify `:350` (that claim is closed as wrong-as-filed in Phase 5.3).
-5. [x] Do NOT modify `:414-421` (that is Phase 4.3, and this file is serialized between the two phases).
+1. [ ] `pyproject.toml`: set `testpaths = ["tests"]`, delete the four `pythonpath` entries and `asyncio_mode`. Keep `addopts`, `markers` and the file patterns.
+2. [ ] `test.yml` root "Run Tests" job: delete `--cov=. --cov-report=term-missing`, and delete `pytest-cov` from that job's install line if nothing else in the job uses it. The job name stays.
+3. [ ] `ruff.toml`: delete the `known-first-party` list. Confirm with `uvx ruff@0.14.10 check --select I` over the CI paths that the findings stay at zero.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the file is loaded as a command body THEN no system-reminder about the keyword SHALL be emitted
-- [x] `:4` still reads `effort: max`
-- [x] Lines `:350` and `:414-421` are byte-identical to `main`
-- [x] The heading at `:34` still names the phase it labels
+- [ ] WHEN `pytest` runs with no path argument from the repository root THEN it SHALL collect only `tests/`.
+- [ ] WHEN CI runs `pytest tests/` THEN the collected test count SHALL equal the count before the change.
+- [ ] WHEN ruff runs with the CI paths THEN import-order findings SHALL stay at zero.
+- [ ] Every required check name stays unchanged.
 
 **Notes:**
 
-This is the single most actionable thing in #199, and it exists only because the fan-out disproved the issue's own premise. Both #199 and the E052 audit recommend deleting this line — *because it is dead*. Right action, wrong reason, and the wrong reason is recorded in three files (Phase 1.1 fixes two of them).
+A bare `pytest` at the root no longer needs numpy, OpenCV, reportlab, poppler or Playwright.
 
-#### 2.3 Fix the mould ✅ Completed 2026-07-31
+---
 
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #199 item 1 (ranked lowest in the issue; highest here)
-**Depends On:** 2.2
+#### 2.4 Dependabot entries for task-sync and research-sse
+
+**Status: PENDING**
+**Model Tier: haiku**
+**Requirement Refs:** Prime 5 (audit gaps); investigation finding (E079)
+**Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/references/templates/planning.md` (modify)
+- `.github/dependabot.yml` (modify)
+- `SECURITY.md` (modify)
 
 **Description:**
 
-`:66` emits the same parenthesised heading into every planning command minted from this template. It is inert where it sits — `references/` files are never expanded as a body — but every casting is live. `commands/plan-improvements.md:34` is not a coincidence; it is a casting of this mould.
-
-This is the fourth consecutive plan in which a generator template has had to be fixed alongside its castings (`adr-template.md`, three `references/` consent templates, `update-readme.py`, and now this).
+`.github/dependabot.yml` watches five pip directories and the GitHub Actions. task-sync and research-sse have audited lockfiles but no Dependabot entry, so nothing proposes their updates.
 
 **Tasks:**
 
-1. [x] Remove the parenthetical from `:66`.
-2. [x] Check the template's own `effort:` value at `:27` and confirm it is a deliberate choice, not an inherited default; leave it unless it is provably wrong.
-3. [x] Grep the whole of `plugins/` for any remaining occurrence and confirm the count is zero.
+1. [ ] Add two `package-ecosystem: pip` blocks shaped like the document-repo block (near line 65): directories `/plugins/personal-plugin/tools/task-sync` and `/plugins/personal-plugin/tools/research-sse`, prefixes `deps(task-sync)` and `deps(research-sse)`, the same weekly schedule and minor-patch group naming.
+2. [ ] Add both directories to SECURITY.md's Dependabot list.
+3. [ ] Parse the file: `python3 -I -c "import sys, yaml; yaml.safe_load(open(sys.argv[1]))" .github/dependabot.yml`.
 
 **Acceptance Criteria:**
 
-- [x] WHEN a new planning command is generated from this template THEN its body SHALL NOT contain the keyword
-- [x] Zero occurrences remain anywhere under `plugins/`
-- [x] `python3 scripts/update-readme.py --check` exits 0 (template changes must not disturb generated inventory)
+- [ ] WHEN the YAML parser reads `.github/dependabot.yml` THEN it SHALL succeed.
+- [ ] WHEN Dependabot next runs and updates exist THEN it SHALL open PRs with the two new prefixes.
 
 **Notes:**
 
-Fixing 2.1 and 2.2 without 2.3 guarantees regression on the next planning command. Fixing 2.3 without 2.1/2.2 leaves both live sites firing.
+After item 2.2, a PR that changes only lockfiles merges without a version bump.
+
+---
+
+#### 2.5 Watch the vendored Mermaid version
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 8; D75, D80
+**Depends On:** 2.4
+**Files Affected:**
+- `.github/vendor-watch/mermaid/package.json` (create)
+- `.github/vendor-watch/mermaid/README.md` (create)
+- `.github/dependabot.yml` (modify)
+- `tests/test_vendor_watch.py` (create)
+- `SECURITY.md` (modify)
+
+**Description:**
+
+`skills/document-repo/templates/explorer/vendor/mermaid.min.js` is pinned at 11.17.2: `vendor/README.md` records the version (line 5), the sha256 (line 7) and the upgrade steps (line 10). Nothing alerts on a new release or an advisory. A manifest that Dependabot reads gives both version PRs and security alerts. The manifest must live outside `templates/explorer/`, because `build.py` (near line 633) copies that tree into every repository the tool documents.
+
+**Tasks:**
+
+1. [ ] Create `package.json` with `{"private": true, "dependencies": {"mermaid": "11.17.2"}}`.
+2. [ ] Create a README in that directory: why the manifest exists, and that an upgrade follows `vendor/README.md`'s upgrade line and must re-run the explorer browser test (the sanitizer allow list from D80 and Entry 077).
+3. [ ] Add a Dependabot entry: `package-ecosystem: npm`, directory `/.github/vendor-watch/mermaid`, weekly, prefix `deps(mermaid-watch)`.
+4. [ ] Create `tests/test_vendor_watch.py`: read the manifest version and the `mermaid@X.Y.Z` string from the vendored README, assert they are equal, and print the upgrade steps on failure.
+5. [ ] Negative-test: set the manifest to 11.17.3 (expect a failure), then revert (expect a pass). Log both.
+6. [ ] Add the npm watch to SECURITY.md's Dependabot list.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN the manifest version differs from the vendored README version THEN `pytest tests/test_vendor_watch.py` SHALL fail and print the upgrade steps.
+- [ ] WHEN the two versions match THEN the test SHALL pass.
+- [ ] No file under `plugins/` changes.
+
+**Notes:**
+
+A Dependabot PR that raises the manifest version turns the root tests red until someone re-vendors the file and re-runs the browser test. That red check is the alarm. See U1 for the lockfile question.
+
+---
 
 ### Phase 2 Testing Requirements
 
-The property to assert is **zero occurrences under `plugins/`**, matched case-insensitively, since the live matcher is case-insensitive. A case-sensitive grep would have missed `:34` — that is precisely how the issue missed it.
+- [ ] `check_version_bump.py --self-test` passes, and two planted mutations fail it (item 2.2).
+- [ ] `tests/test_vendor_watch.py` fails on a planted version mismatch (item 2.5).
+- [ ] Every gate script gives the same result before and after formatting (item 2.1).
 
 ### Phase 2 Completion Checklist
 
-- [ ] All three items COMPLETE
-- [ ] Case-insensitive sweep of `plugins/` returns zero
-- [ ] `plan-improvements.md` lines `:4`, `:350`, `:414-421` untouched
-- [ ] Version bumped and CHANGELOG entry added (this phase changes `plugins/`)
+- [ ] All work items complete
+- [ ] All tests passing
+- [ ] CONTRIBUTING.md and SECURITY.md updated
+- [ ] No regressions introduced
+- [ ] PR merged; merged line in the notebook; A25 closed
 
 ### Definition of Done (Runnable)
-
 <!-- BEGIN DOD -->
 
-| Check | Command | Pass criteria |
-|---|---|---|
-| Zero live sites, case-insensitive | `! grep -rniE 'ultrathink' plugins/` | exit 0 (grep finds nothing) |
-| `effort: max` preserved | `grep -qx 'effort: max' plugins/personal-plugin/commands/plan-improvements.md` | exit 0 |
-| Untouched regions in the shared file | `grep -qx 'effort: max' plugins/personal-plugin/commands/plan-improvements.md && grep -q 'Orchestrator note' plugins/personal-plugin/commands/plan-improvements.md && grep -q 'Context Budget' plugins/personal-plugin/commands/plan-improvements.md` | exit 0 (Phase 4 removes the budget table; until then all three must survive) |
-| Frontmatter integrity | `python3 -c "import yaml,pathlib,sys; d=yaml.safe_load(pathlib.Path('plugins/personal-plugin/skills/ultra-plan/SKILL.md').read_text().split('---')[1]); sys.exit(0 if {'name','description'} <= set(d) else 1)"` | exit 0 |
-| Official validation | `claude plugin validate plugins/personal-plugin --strict` | exit 0 |
-| Injections | `python3 scripts/check_injections.py` | exit 0 |
-| Inventory | `python3 scripts/update-readme.py --check` | exit 0 |
-| Release gate | `python3 scripts/check_version_bump.py --base main` | exit 0 |
-| Lint (mirrors CI exactly) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | exit 0 |
-
-**Negative test required before accepting the sweep:** re-introduce the token in a scratch copy of a skill body and confirm the case-insensitive grep exits non-zero. A sweep that cannot fail is worse than none.
+| Check | Command | Pass Criteria |
+|-------|---------|---------------|
+| Root tests | `pytest tests/ -v --tb=short` | Exit code 0 |
+| Bump checker self-test | `python3 scripts/check_version_bump.py --self-test` | Exit code 0 |
+| Release integrity (after commit) | `git fetch origin && python3 scripts/check_version_bump.py --base origin/main` | Exit code 0 |
+| No plugin change | `git diff --quiet origin/main -- plugins/` | Exit code 0 |
+| Ruff lint (new CI paths) | `uvx ruff@0.14.10 check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/` | Exit code 0 |
+| Ruff format (new CI paths) | `uvx ruff@0.14.10 format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/` | Exit code 0 |
+| README in sync | `python3 scripts/update-readme.py --check` | Exit code 0 |
+| Eval mapping | `python3 scripts/check_eval_mapping.py` | Exit code 0 |
+| Injection gate | `python3 scripts/check_injections.py` | Exit code 0 |
+| Markdown (mirrors CI) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | Exit code 0 |
 
 <!-- END DOD -->
 
 ---
 
-## Phase 3: Effort Calibration — Only What Changes Behaviour
+## Phase 3: Dependabot backlog
+
+**Estimated Complexity:** M (~10 files, ~150 LOC plus lock churn)
+**Dependencies:** Phase 2
+**Execution Mode:** Sequential
 
 ### Goals
 
-Apply only the `effort:` values that produce a behavioural delta. **All three of #199's `high` recommendations are dropped** — an absent field already resolves to `high`, so they are no-ops. Every item here is a *downgrade* from an effective `high`, or the single upgrade the issue proposed.
+- None of the 18 Dependabot PRs open on 2026-12-09 is still open.
+- PRs that change only lockfiles or workflows merge without hand edits.
+- PRs that change a `pyproject.toml` ship in one release PR with version bumps.
+- The visual-explainer dev lock has no known-vulnerable pins, and CI audits both dev locks and document-repo's dev extra.
 
 ### Work Items
 
-#### 3.1 Apply `effort: low` to the mechanically-bounded components ✅ Completed 2026-07-31
+#### 3.1 Close superseded and wrong Dependabot PRs
 
-**Status: COMPLETE 2026-07-31**
+**Status: PENDING**
 **Model Tier: haiku**
-**Recommendation Ref:** #199 item 2 (low group)
+**Requirement Refs:** Prime 4
 **Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/skills/unlock/SKILL.md` (modify)
-- `plugins/personal-plugin/skills/fleet-health/SKILL.md` (modify)
-- `plugins/personal-plugin/skills/new-project/SKILL.md` (modify)
-- `plugins/slide-gen/skills/sg-build/SKILL.md`, `sg-draft`, `sg-generate-images`, `sg-optimize`, `sg-outline`, `sg-research`, `sg-validate-graphics` (modify — 7 files)
+- None (GitHub PR state only)
 
 **Description:**
 
-Each of these is a bounded, low-judgment component currently running at the default `high`. `unlock` is four fixed steps of shell-out with zero judgment. `fleet-health` is a fixed 5-host probe set with static thresholds and a sub-60-second contract. `new-project` is pure scaffolding. The seven `sg-*` wrappers are 70–91 lines each with two shell invocations, all real work in the external engine.
+Seven PRs should not merge:
 
-**Excluded deliberately:** `sg-full-workflow` — #199 assigns it *two conflicting values*, listing it under `medium` and again inside "all 8 `sg-*` wrappers → `low`". On merits it is `medium` (169 lines, ten invocations, resume/orchestration judgment) and it is handled in 3.2. `archive-project` and `bpmn-to-drawio` are also excluded: the first branches destructively on a classification it makes itself, the second has a real manual-conversion fallback path. Both are `medium` candidates at best and neither is worth the risk here.
+| PR | Reason |
+|----|--------|
+| #249 | cryptography 49 → 50.0.0 conflicts; `main`'s runtime lock already has 50.0.2; item 3.5 regenerates the dev lock |
+| #259 | anyio; replaced by the visual-explainer group #276 |
+| #261 | urllib3; replaced by #276 |
+| #271 | black (visual-explainer dev lock); replaced by #276 |
+| #272 | certifi; would downgrade the runtime lock from 2026.11.20 to 2026.10.18 |
+| #273 | pyasn1; replaced by #276 |
+| #274 | black (bpmn2drawio dev lock); replaced by the bpmn2drawio group #275 |
 
 **Tasks:**
 
-1. [x] Add `effort: low` to each of the 10 files' frontmatter.
-2. [x] Verify each file's frontmatter still parses with `yaml.safe_load` and retains its full key set.
-3. [x] Confirm `sg-full-workflow` is NOT modified by this item.
+1. [ ] Close each PR with `gh pr close <N> --comment "<reason from the table>"`.
 
 **Acceptance Criteria:**
 
-- [x] WHEN each of the 10 files' frontmatter is parsed THEN `effort` SHALL equal `low` and every pre-existing key SHALL be present
-- [x] `sg-full-workflow/SKILL.md` is byte-identical to `main`
-- [x] `claude plugin validate --strict` exits 0 for all three plugins
+- [ ] WHEN `gh pr list --author app/dependabot --state open` runs THEN none of the seven numbers SHALL appear.
 
 **Notes:**
 
-These are downgrades from an effective `high`, not additions of a missing setting. The commit message must say so.
+Before closing #272, confirm the downgrade with `gh pr diff 272`. If Dependabot later proposes a newer certifi, that PR follows item 3.2.
 
-#### 3.2 Apply `effort: medium` to the defensible orchestrators ✅ Completed 2026-07-31
+---
 
-**Status: COMPLETE 2026-07-31**
-**Model Tier: haiku**
-**Recommendation Ref:** #199 item 2 (medium group, re-scoped)
-**Depends On:** None
+#### 3.2 Merge the lockfile and workflow PRs in order
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 4; D25
+**Depends On:** 3.1
 **Files Affected:**
-- `plugins/personal-plugin/skills/release-plugin/SKILL.md` (modify)
-- `plugins/personal-plugin/skills/jetson-audit/SKILL.md` (modify)
-- `plugins/slide-gen/skills/sg-full-workflow/SKILL.md` (modify)
-- `plugins/personal-plugin/commands/validate-plugin.md` (modify — `high` → `medium`)
-- `plugins/personal-plugin/commands/analyze-transcript.md` (modify — `high` → `medium`)
+- `plugins/personal-plugin/tools/feedback-docx-generator/requirements-lock.txt` (via #253)
+- `plugins/bpmn-plugin/tools/bpmn2drawio/requirements-lock.txt`, `requirements-dev-lock.txt` (via #275)
+- `plugins/personal-plugin/tools/visual-explainer/requirements-lock.txt`, `requirements-dev-lock.txt` (via #276)
+- `.github/workflows/test.yml`, `.github/workflows/validate.yml` (via #262)
 
 **Description:**
 
-`release-plugin` is a three-phase delegator — the heavy reasoning happens inside the commands it invokes, each with its own effort. `jetson-audit` is bounded comparison against known-good configuration over a fixed command allowlist. `sg-full-workflow` is orchestration with resume judgment. `validate-plugin` is a checklist runner across nine-and-a-half phases with deterministic pass/fail and one optional judgment mode. `analyze-transcript` is structured extraction into seven fixed sections and three fixed output formats — the archetypal case where added effort buys little.
-
-**Excluded deliberately, against the issue:** `ship` (contains a code-review-and-fix loop, and can push and merge — fix-loop quality is exactly what effort buys), `jetson-recon` (its own description declares a trust boundary against untrusted web content; adversarial-input discipline is not a downgrade candidate), `wiki` (cross-page synthesis in two of its three modes — wrong granularity), `develop-image-prompt` (the issue's own rationale, "creative composition benefits from thinking," argues against its own recommendation), and `visual-explainer` (it decides what to depict and how *before* the tool renders, and generation is billed per image — downgrading the reasoning that decides what to spend money on is the wrong trade).
+These PRs change only lockfiles or workflow pins, so after item 2.2 they pass release integrity without a bump. Their earlier check runs used the old rule; a re-run reuses the old merge ref, so each PR needs `@dependabot rebase` to pick up the new rule. Branch protection has `strict=false`, so a merge does not force the others to rebase, but lockfile overlaps can still conflict, which sets the order.
 
 **Tasks:**
 
-1. [x] Add `effort: medium` to the three components currently absent.
-2. [x] Change `effort: high` → `effort: medium` in the two commands.
-3. [x] Verify frontmatter integrity on all five with `yaml.safe_load`.
-4. [x] Confirm none of the five excluded components is modified.
+1. [ ] In this order, for #262, #253, #275 and #276: comment `@dependabot rebase`; wait until `gh pr checks <N> --required` reports every required check passing; `gh pr merge <N> --squash`.
+2. [ ] Before merging #276, confirm the pydantic lockstep (D25): the pydantic-core version in the lock must equal the exact `pydantic-core==` requirement of the locked pydantic version on PyPI (`curl -s https://pypi.org/pypi/pydantic/<version>/json`, field `info.requires_dist`).
+3. [ ] Re-list open Dependabot PRs. Apply the same rule to any new PR: lockfile-only or workflow-only PRs merge here; PRs that change a `pyproject.toml` go to item 3.4.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN each of the 5 files' frontmatter is parsed THEN `effort` SHALL equal `medium` with a full key set
-- [ ] `ship`, `jetson-recon`, `wiki`, `develop-image-prompt`, and `visual-explainer` SKILL.md files are byte-identical to `main`
-- [ ] `claude plugin validate --strict` exits 0
+- [ ] WHEN each of the four PRs merges THEN every required check SHALL have passed on its final head.
+- [ ] WHEN #276 merges THEN the locked pydantic-core version SHALL equal the version that the locked pydantic requires.
 
 **Notes:**
 
-Five of #199's `medium` recommendations are rejected here with reasons. That is a larger rejection rate than acceptance, which is the expected shape given the base rate.
+Expect #276 to replace the visual-explainer pins that #259, #261, #271 and #273 proposed.
 
-#### 3.3 Upgrade `arch-synthesize` to `medium` ✅ Completed 2026-07-31
+---
 
-**Status: COMPLETE 2026-07-31**
-**Model Tier: haiku**
-**Recommendation Ref:** #199 item 4 (the only upgrade)
-**Depends On:** None
+#### 3.3 Move to actions/setup-python v7 (#177)
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 4
+**Depends On:** 3.2
 **Files Affected:**
-- `plugins/personal-plugin/commands/arch-synthesize.md` (modify)
+- `.github/workflows/test.yml` (via #177)
+- `.github/workflows/validate.yml` (via #177)
 
 **Description:**
 
-Currently `low`. Of its eight steps, seven are mechanical. Step 6 is not: it identifies findings in one domain that contradict findings in another and resolves them using business impact as a tiebreaker, then writes the executive summary a human acts on. Cross-domain conflict detection with a value-judgment tiebreaker is under-provisioned at `low`.
-
-This is the only recommendation in #199 whose direction is unaffected by the absent-equals-`high` finding, because it is an upgrade from an explicitly-set value.
+PR #177 moves `actions/setup-python` from 6.3.0 to 7.0.0 but updates 10 of the 12 pins; the jobs added since keep v6.3.0, and auto-rebase stopped after 30 days. The v7 release notes list a move to ESM, removal of the `pip-install` input, @actions/cache 6.2.0 and a manifest-fetch retry. Every use in this repository passes only `python-version` and `cache: 'pip'`.
 
 **Tasks:**
 
-1. [x] Change `effort: low` → `effort: medium`.
-2. [x] Verify frontmatter integrity.
+1. [ ] Comment `@dependabot recreate` on #177.
+2. [ ] On the recreated head, count the pins: every `actions/setup-python@` line in both workflows must carry the v7 SHA (compare `git grep -c "actions/setup-python@"` against the count of the new SHA).
+3. [ ] Read the v7 release notes again for anything that touches `python-version` or `cache`.
+4. [ ] Merge after every required check passes.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the frontmatter is parsed THEN `effort` SHALL equal `medium`
-- [x] `claude plugin validate plugins/personal-plugin --strict` exits 0
+- [ ] WHEN #177 merges THEN every `actions/setup-python@` use in `.github/workflows/` SHALL carry the v7 SHA.
+- [ ] WHEN the next run on `main` completes THEN every job SHALL have set up its Python.
+
+---
+
+#### 3.4 Release the pyproject updates in one PR
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 4
+**Depends On:** 3.2
+**Files Affected:**
+- `plugins/personal-plugin/tools/document-repo/pyproject.toml` (modify — from #277)
+- `plugins/sewing/tools/patternlib/pyproject.toml` (modify — from #279–#283)
+- `plugins/personal-plugin/.claude-plugin/plugin.json`, `plugins/sewing/.claude-plugin/plugin.json` (modify)
+- `.claude-plugin/marketplace.json` (modify)
+- `plugins/personal-plugin/CHANGELOG.md`, `plugins/sewing/CHANGELOG.md`, `CHANGELOG.md` (modify)
+
+**Description:**
+
+Six PRs change a `pyproject.toml`, which stays bump-worthy after item 2.2 because its ranges decide what users install: #277 raises document-repo's dev pin of playwright to 1.65.3, and #279–#283 raise patternlib's dev minimums for mypy, pytest, setuptools, pytest-xdist and pytest-cov (four are major versions). #279, #280, #282 and #283 edit neighbouring lines of one list, so merging them one by one would force repeated rebases.
+
+**Tasks:**
+
+1. [ ] On one branch, apply each PR's change (`gh pr diff <N> | git apply`, or edit the lines by hand).
+2. [ ] Run the document-repo and patternlib suites and their mypy steps with the new versions installed. A failure from a major version is a finding: fix the test or hold that one raise back, and log which.
+3. [ ] `/bump-version personal-plugin patch` and `/bump-version sewing patch`; fill the plugin and root CHANGELOG entries (Rule 3 from item 2.2 checks the root headings).
+4. [ ] After the release PR merges, close #277 and #279–#283 with a comment naming the release PR.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN the release PR's CI runs THEN release integrity, the document-repo job and the patternlib job SHALL pass.
+- [ ] WHEN the release PR merges THEN #277 and #279–#283 SHALL be closed with a pointer to it.
 
 **Notes:**
 
-Best-argued item in the issue.
+Items 3.4 and 3.5 share one branch and one PR.
+
+---
+
+#### 3.5 Clean the visual-explainer dev lock and audit every dev dependency
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 5 (pip-audit gaps); investigation finding (E079)
+**Depends On:** 3.2
+**Files Affected:**
+- `plugins/personal-plugin/tools/visual-explainer/requirements-dev-lock.txt` (regenerate)
+- `.github/workflows/test.yml` (modify — "Dependency Security Audit" job)
+
+**Description:**
+
+PR #266 fixed visual-explainer's runtime lock only. The dev lock still pins cryptography 49.0.0 (PYSEC-2026-3552) and anyio 4.14.1. The audit job (test.yml near lines 464–469) audits the six runtime locks and neither dev lock. document-repo has no lock: its runtime is the standard library, but its dev extra pins Playwright.
+
+**Tasks:**
+
+1. [ ] Regenerate the dev lock with the command recorded in its header, with `--upgrade` and Python 3.11 as the target (uv otherwise keeps existing pins).
+2. [ ] Run `pip-audit --requirement` on both dev locks (bpmn2drawio and visual-explainer) until both are clean.
+3. [ ] Add both dev locks to the audit job.
+4. [ ] For document-repo, add a step to the same job that compiles the dev extra to a temporary requirements file (`uv pip compile`, as the existing locks are made) and runs `pip-audit --requirement` on it. Commit no lock.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN the audit job runs THEN it SHALL audit 8 tracked lockfiles plus document-repo's compiled dev extra, and pass.
+- [ ] WHEN the regenerated dev lock is read THEN cryptography SHALL be 50.0.2 or later.
+
+**Notes:**
+
+The lockfile regeneration needs no bump (D82).
+
+---
 
 ### Phase 3 Testing Requirements
 
-Assert the resulting distribution, not the diff: parse every component's frontmatter and confirm the intended value, and confirm every deliberately-excluded file is unchanged. The exclusions carry as much intent as the changes.
+- [ ] Every merged Dependabot PR passed all required checks on its final head.
+- [ ] `pip-audit` is clean on every tracked lockfile.
 
 ### Phase 3 Completion Checklist
 
-- [ ] All three items COMPLETE
-- [ ] Zero components carry a newly-added `effort: high` (it is a no-op)
-- [ ] All 8 deliberately-excluded files byte-identical to `main`
-- [ ] Version bumped and CHANGELOG entry added
+- [ ] All work items complete
+- [ ] All tests passing
+- [ ] No regressions introduced
+- [ ] Release PR merged; merged line in the notebook
 
 ### Definition of Done (Runnable)
-
 <!-- BEGIN DOD -->
 
-| Check | Command | Pass criteria |
-|---|---|---|
-| No no-op additions | `git diff main -- plugins/ \| grep -c '^+effort: high'` | output `0` |
-| Exclusions intact | `git diff --quiet main -- plugins/personal-plugin/skills/ship/SKILL.md plugins/personal-plugin/skills/jetson-recon/SKILL.md plugins/personal-plugin/skills/wiki/SKILL.md plugins/personal-plugin/skills/visual-explainer/SKILL.md plugins/personal-plugin/commands/develop-image-prompt.md` | exit 0 |
-| Frontmatter integrity, **every** skill (not only changed ones) | `python3 -c "import yaml,pathlib,sys; bad=[]\nfor p in pathlib.Path('plugins').rglob('SKILL.md'):\n try:\n  d=yaml.safe_load(p.read_text().split('---')[1]); assert isinstance(d,dict) and 'name' in d and 'description' in d\n except Exception: bad.append(str(p))\nprint(bad); sys.exit(1 if bad else 0)"` | exit 0. **Negative-tested:** a planted `description` containing a colon-space exits 1 |
-| Official validation ×3 | `for p in personal-plugin bpmn-plugin slide-gen; do claude plugin validate plugins/$p --strict \|\| exit 1; done` | exit 0 |
-| Release gate | `python3 scripts/check_version_bump.py --base main` | exit 0 |
-| Lint (mirrors CI exactly) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | exit 0 |
+| Check | Command | Pass Criteria |
+|-------|---------|---------------|
+| Dependabot queue | `gh pr list --author app/dependabot --state open --json number --jq '[.[].number]'` | None of 177, 249, 253, 259, 261, 262, 271–277, 279–283 |
+| Audit every lockfile | `(for f in $(git ls-files 'plugins/*/tools/*/requirements*-lock.txt'); do pip-audit --requirement "$f" && continue; exit 1; done)` | Exit code 0 |
+| document-repo suite | `cd plugins/personal-plugin/tools/document-repo && pytest tests/ -v -n auto --cov=document_repo --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90 from pyproject) |
+| patternlib suite | `cd plugins/sewing/tools/patternlib && pytest tests/ -v -n auto --cov=patternlib --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90) |
+| Release integrity (after commit) | `git fetch origin && python3 scripts/check_version_bump.py --base origin/main` | Exit code 0 |
+| Plugin manifests | `claude plugin validate --strict ./plugins/personal-plugin && claude plugin validate --strict ./plugins/sewing && claude plugin validate .` | Exit code 0 |
+| Markdown (mirrors CI) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | Exit code 0 |
 
 <!-- END DOD -->
 
 ---
 
-## Phase 4: Context Thresholds That Are Genuinely Stale
+## Phase 4: Timeouts in task-sync, patternlib and visual-explainer
+
+**Estimated Complexity:** M (~18 files, ~500 LOC)
+**Dependencies:** Phase 3
+**Execution Mode:** Sequential
 
 ### Goals
 
-Fix the four sites that carry real absolute thresholds, adopting the in-repo exemplar's **four-part** pattern rather than only its phrasing. Three of #200's five filed sites are wrong and are not touched.
-
-**Two traps govern this phase.** The "Output Reserve" column is bounded by *max output tokens*, not context — output did not grow with the context window, so that table must be **deleted**, never rescaled. And the 100-entry threshold in `summarize-feedback` doubles as an API-round-trip warning; the fix must decouple the two rather than remove both.
+- No `gh`, git or Gitea call in task-sync can hang, and gh can never prompt.
+- `pdftoppm` in patternlib has a timeout.
+- visual-explainer's `claude_timeout_seconds` setting reaches every Anthropic client.
 
 ### Work Items
 
-#### 4.1 `analyze-transcript` — seven sites, moved together ✅ Completed 2026-07-31
+#### 4.1 task-sync: bound every gh, git and Gitea call
 
-**Status: COMPLETE 2026-07-31**
+**Status: PENDING**
 **Model Tier: sonnet**
-**Recommendation Ref:** #200 site 1 (under-scoped by 4 sites)
+**Requirement Refs:** Prime 3
 **Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/commands/analyze-transcript.md` (modify)
+- `plugins/personal-plugin/tools/task-sync/src/task_sync/providers/github.py` (modify)
+- `plugins/personal-plugin/tools/task-sync/src/task_sync/providers/gitea.py` (modify)
+- `plugins/personal-plugin/tools/task-sync/src/task_sync/detect.py` (modify)
+- `plugins/personal-plugin/tools/task-sync/src/task_sync/__main__.py` (modify)
+- `plugins/personal-plugin/tools/task-sync/tests/test_provider_github.py` (modify)
+- `plugins/personal-plugin/tools/task-sync/tests/test_provider_gitea.py` (modify)
+- `plugins/personal-plugin/tools/task-sync/tests/test_detect.py` (modify)
+- `plugins/personal-plugin/tools/task-sync/tests/test_no_untimed_subprocess.py` (create)
 
 **Description:**
 
-The file carries seven coupled sites, of which #200 names three. It is also **internally inconsistent today**: `:96` sets a 50K "too large" threshold while `:100` begins chunking at 30K, so the 50K row triggers nothing that 30K has not already triggered, and `:82` says content under 30K proceeds directly — making the 30K–50K band simultaneously "not too large" and chunked.
-
-The chunking path is real work, not a no-op, and its quality cost is self-documented: `:113` instructs the model to ensure no decisions or action items are lost at chunk boundaries — an instruction to mitigate a problem the chunking itself creates.
-
-Adopt the exemplar's full four-part shape: a relative trigger placed inline at the point of work; a named, concretely-specified degradation strategy that degrades **resolution rather than scope** (structure-first reading keeps the whole input in view, so there are no boundaries to lose items at); an error-table row that delegates to that strategy and carries no number of its own; and a performance-table row keyed on the same relative phrase.
+`_run` in `providers/github.py` (near line 56) calls `subprocess.run(["gh", *args], capture_output=True, text=True, check=False)` with no timeout and with stdin attached, so a network or credential stall hangs sync forever and gh can wait for input. `gitea.py` (near line 173) sets `timeout=30`, but a `TimeoutError` raised while reading the response body escapes as a bare exception. `detect.py` (near line 53) runs `git remote get-url` with no timeout. `run_sync` (`__main__.py` near lines 262 and 290) does not catch `RuntimeError`, so a provider failure prints a traceback; the CLI returns 1 for other failures (for example near line 281).
 
 **Tasks:**
 
-1. [x] Replace the absolute triggers at `:82`, `:96`, `:100`, `:102` with a single relative trigger, resolving the 30K/50K contradiction to one threshold.
-2. [x] Replace the split-and-reconcile strategy with a structure-first strategy modelled on the exemplar's four numbered steps.
-3. [x] Update the user-visible example string at `:117` so it no longer implies a token-band calculation.
-4. [x] Re-key the performance table at `:368-371` and the note at `:373` to the relative phrase.
-5. [x] Confirm the boundary-loss warning at `:113` is either removed as moot or retained deliberately with a reason.
+1. [ ] `github.py`: add `_GH_TIMEOUT = 60` and `_GH_LIST_TIMEOUT = 300` (the paginated issue list); pass `stdin=subprocess.DEVNULL`; add `GH_PROMPT_DISABLED=1` to the environment; turn `subprocess.TimeoutExpired` into `RuntimeError("gh <subcommand> timed out after <n>s; a write may already have happened, so run sync --plan again before --apply")`.
+2. [ ] `gitea.py`: catch `TimeoutError` (and `socket.timeout`, which is an alias of it on Python 3.10 and later) around the response read, and raise the same advice as a `RuntimeError`.
+3. [ ] `detect.py`: add `timeout=30`; a timeout raises `RuntimeError`, so detection never falls into local-only mode by accident.
+4. [ ] `__main__.py`: catch `RuntimeError` around the issue listing and the apply step; print `task-sync: <message>` to stderr and return 1.
+5. [ ] Tests: make `FakeGh` (`test_provider_github.py` near lines 91–118) record keyword arguments, and assert `timeout` equals the imported module constant, never a literal; add a `TimeoutExpired` test modelled on the gh-missing test (near line 477); add Gitea and detect timeout tests; assert that `run_sync` prints one line and returns 1 with no traceback.
+6. [ ] `tests/test_no_untimed_subprocess.py`: walk the AST of every module in `src/` and fail on any `subprocess.run`, `Popen`, `check_output` or `call` without a `timeout=` keyword. Negative-test it by deleting one timeout.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the file is read THEN it SHALL contain no absolute token threshold governing chunking
-- [x] WHEN the file is read THEN exactly one trigger condition SHALL govern the degradation path (no second, differently-numbered trigger)
-- [x] WHEN the degradation strategy is read THEN it SHALL specify concrete numbered steps, not a bare instruction
-- [x] The output report's seven fixed sections are unchanged
+- [ ] WHEN gh does not exit within its timeout THEN task-sync SHALL print one line naming the gh subcommand and the re-plan advice, and exit 1.
+- [ ] WHEN gh asks for input THEN gh SHALL read end-of-file and never wait.
+- [ ] WHEN the Gitea response read times out THEN task-sync SHALL exit 1 with the same advice.
+- [ ] WHEN a subprocess call without `timeout=` is added to `src/` THEN `test_no_untimed_subprocess.py` SHALL fail.
+- [ ] Coverage stays at or above the floor of 90.
 
 **Notes:**
 
-Moving three of seven sites leaves the file contradicting itself more than it already does.
-
-#### 4.2 `assess-document` — replace an undefined fallback with a strategy ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #200 site 2 (understated)
-**Depends On:** None
-**Files Affected:**
-- `plugins/personal-plugin/commands/assess-document.md` (modify)
-
-**Description:**
-
-Worse than filed, in a way that changes the remedy. `:72` calls ~100K "context window capacity" — wrong in its own era, let alone now — but the real defect is that its degradation path is **undefined**: it says the assessment will focus on "the first N sections" and `N` is never bound anywhere in the file. `:454` repeats the same undefined N.
-
-**Raising the number fixes nothing.** This site needs a strategy borrowed from the exemplar, whose error row carries no number and delegates to a four-step method defined at the point of work.
-
-**Tasks:**
-
-1. [x] Add a relative-trigger context-management block at the point of work, with concrete numbered degradation steps.
-2. [x] Rewrite `:72` to delegate to that block and carry no number and no undefined variable.
-3. [x] Rewrite `:454` to match.
-4. [x] Define a terminal fallback for the case where even the degraded strategy exceeds context, as the exemplar does.
-
-**Acceptance Criteria:**
-
-- [x] WHEN the file is read THEN no instruction SHALL reference an unbound variable such as "the first N sections"
-- [x] WHEN the degradation path is triggered THEN a concrete, numbered strategy SHALL be available at the point of work
-- [x] WHEN even the degraded strategy is insufficient THEN a terminal fallback message SHALL be specified
-
-**Notes:**
-
-The property to assert is "no unbound variable in an instruction," not "the number changed."
-
-#### 4.3 `plan-improvements` — delete the absolute budget table, touch nothing else ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #200 site 3b (the only genuinely stale part of that file)
-**Depends On:** Phase 2.2
-**Files Affected:**
-- `plugins/personal-plugin/commands/plan-improvements.md` (modify)
-
-**Description:**
-
-**`:53` is already context-relative** and is #200's marquee example — it reserves a *percentage* of available context and auto-scales. Do not touch it. Nor `:447`, which is the same idiom.
-
-`:414-421` is the genuinely absolute part, and it carries the trap: every row sums to exactly 100K, modelling a fixed budget split between reading and writing. **Input context grew to 1M; per-response output did not.** Rescaling the Output Reserve column would produce a meaningless number. Delete the table and let `:53`'s percentages govern the input side, leaving output bounded by the model's own limit.
-
-**`:274-300` must not be swept up.** Those cap plan phases at 5–8 files and ~500 LOC, and `:300` states the reason explicitly: `/implement-plan` executes each phase via a subagent with finite context, and oversized plans cause silent skips. They are codified in `CLAUDE.md` and mirrored in `references/plan-template.md`. They bound an *output artifact*, not a reading budget.
-
-**Tasks:**
-
-1. [x] Delete the Context Budget table at `:414-421` and replace it with a pointer to `:53`'s relative strategy.
-2. [x] Leave `:53`, `:447`, and `:55` unmodified.
-3. [x] Leave `:274-300` unmodified.
-4. [x] Leave `:4`, `:34` (already handled in Phase 2.2), and `:350` unmodified.
-
-**Acceptance Criteria:**
-
-- [x] WHEN the file is read THEN no absolute-token budget table SHALL remain
-- [x] Lines `:53`, `:55`, `:274-300`, and `:447` are byte-identical to `main`
-- [x] `:4` still reads `effort: max`
-- [x] The `/implement-plan` phase-size contract stated at `:300` is intact
-
-**Notes:**
-
-This file is touched by three issues at four regions. Phase 2.2 has already landed its edit; this item must not disturb it.
-
-#### 4.4 `summarize-feedback` — decouple the entry warning from the batching ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #200 site 4 (half wrong as filed)
-**Depends On:** None
-**Files Affected:**
-- `plugins/personal-plugin/skills/summarize-feedback/SKILL.md` (modify)
-
-**Description:**
-
-`:95` is **already context-relative** — do not touch it. `:94` is absolute, but it is an *entry count*, not a token threshold, and it is load-bearing for a second reason the issue missed: the skill makes one API fetch per entry, so 100+ entries means 100+ sequential round-trips and a documented 15–30 minute run. The remedy menu even offers "narrow the date range," which is a fetch-count remedy, useless as a context remedy.
-
-Keep the warning; drop the mandatory batching, which was context-driven and is now unnecessary. The skill's own performance note says the meta-synthesis pass roughly doubles synthesis time — that is the argument for dropping it.
-
-**Tasks:**
-
-1. [x] Retain the >100-entry warning, re-stated as an operation-cost warning (round-trips and wall-clock), not a context warning.
-2. [x] Remove the mandatory batch-by-25 processing and the meta-synthesis pass it forces.
-3. [x] Update the interaction payload so it no longer offers a mode the skill no longer describes.
-4. [x] Leave `:95` unmodified.
-5. [x] Update the performance table rows that reference the removed pass.
-
-**Acceptance Criteria:**
-
-- [x] WHEN entry count exceeds 100 THEN the skill SHALL still warn about run duration and API round-trips
-- [x] WHEN the skill runs THEN it SHALL NOT mandate a fixed batch size for context reasons
-- [x] The interaction payload offers no option the body does not describe
-- [x] `:95` is byte-identical to `main`
-
-**Notes:**
-
-The E063 precedent is directly relevant: a naive conversion of an interaction payload silently deleted a capability. Check the payload against the body before and after.
-
-### Phase 4 Testing Requirements
-
-For each file, assert the *property* — no absolute token threshold governs a degradation path — rather than grepping for specific numbers, which would pass on a file that merely renamed its constant. Then assert every must-not-touch region byte-identical.
-
-### Phase 4 Completion Checklist
-
-- [x] All four items COMPLETE
-- [x] `prime/SKILL.md` untouched (misfiled in #200 — it is a wall-clock table)
-- [x] `finish-document.md:311-312` untouched (human interaction checkpoints, not context)
-- [x] `consolidate-documents.md` and `define-questions.md` untouched (they are the exemplars)
-- [ ] Version bumped and CHANGELOG entry added
-
-### Definition of Done (Runnable)
-
-<!-- BEGIN DOD -->
-
-| Check | Command | Pass criteria |
-|---|---|---|
-| Must-not-touch set intact | `git diff --quiet main -- plugins/personal-plugin/skills/prime/SKILL.md plugins/personal-plugin/commands/finish-document.md plugins/personal-plugin/commands/consolidate-documents.md plugins/personal-plugin/commands/define-questions.md` | exit 0 |
-| `plan-improvements` relative trigger preserved | `grep -q '60% of available context' plugins/personal-plugin/commands/plan-improvements.md` | exit 0 |
-| `plan-improvements` absolute table gone | `! grep -q 'Output Reserve' plugins/personal-plugin/commands/plan-improvements.md` | exit 0. **Row corrected during execution.** As authored it was `! grep -qE '^\| (Small\|Medium\|Large\|Very Large) \('`, which matches TWO tables — the absolute context-budget table this item deletes *and* a wall-clock duration table that legitimately survives — so it returned exit 1 against a correctly-completed item. `Output Reserve` is the column that made the table absolute, so it is the derived property. |
-| Phase-size contract intact | `grep -q 'subagent with finite context' plugins/personal-plugin/commands/plan-improvements.md` | exit 0 |
-| `summarize-feedback` relative trigger preserved | `grep -q '60% of estimated context window' plugins/personal-plugin/skills/summarize-feedback/SKILL.md` | exit 0 |
-| No unbound-N instruction | `! grep -qE 'first N sections' plugins/personal-plugin/commands/assess-document.md` | exit 0 |
-| Official validation | `claude plugin validate plugins/personal-plugin --strict` | exit 0 |
-| Evals | `python3 scripts/check_eval_mapping.py` | exit 0 |
-| Release gate | `python3 scripts/check_version_bump.py --base main` | exit 0 |
-| Lint (mirrors CI exactly) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | exit 0 |
-
-<!-- END DOD -->
+Parametrize from the constant, never from a copy of it: a hardcoded list once hid a missing case at 100% coverage (#208).
 
 ---
 
-## Phase 5: Tier-Routing Prose + the visual-explainer Knob
+#### 4.2 patternlib: bound pdftoppm
 
-### Goals
-
-Ship the one tier-routing change the in-repo evidence supports, close the three claims it refutes, and split `visual-explainer`'s single model knob on the correct axis.
-
-### Work Items
-
-#### 5.1 Qualify Rule 17's opus bullet, in task properties ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #198 items 1–2 (item 1 mostly refuted)
+**Status: PENDING**
+**Model Tier: haiku**
+**Requirement Refs:** Prime 3 (other untimed calls)
 **Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/references/plan-template.md` (modify — Rule 17)
-- `.claude/agents/opus-implementer.md` (modify)
+- `plugins/sewing/tools/patternlib/src/patternlib/core.py` (modify)
+- `plugins/sewing/tools/patternlib/tests/test_core.py` (modify)
 
 **Description:**
 
-The in-repo evidence supports exactly one change, and it points opposite to the issue's framing. Across plans v12 and v13, **15 `sonnet` items touched ≥3 files each (max 10) with zero escalations** — precisely the work Rule 17 assigns categorically to `opus`. Meanwhile two v13 `opus` items were a one-line CI edit and a zero-file verification task. There is concrete evidence of **opus over-spend** and none of sonnet under-performance.
-
-`sonnet-implementer.md:31` is **not** touched: its escalation trigger is already qualified as multi-file refactoring *with system-wide coupling not anticipated in the plan*. The issue's claim that it fires on multi-file-ness per se is wrong.
-
-**ADR-0005 rule 2 binds this edit.** The qualification must be written in task properties — coupling, spec clarity, ambiguity — and must **not** name a model generation. Writing "Sonnet 5 is now capable of multi-file refactors" re-creates the staleness class ADR-0005 exists to eliminate, and would be caught by the same reasoning that produced the ADR.
+`_pdftoppm(args)` in `core.py` calls `pdftoppm` with no timeout. It already turns `FileNotFoundError` into a `SystemExit` with an install hint.
 
 **Tasks:**
 
-1. [x] Qualify Rule 17's unqualified "multi-file refactors" so it routes on coupling and spec clarity, not on file count.
-2. [x] Apply the same qualification to `opus-implementer.md`'s corresponding bullet.
-3. [x] Verify no model generation name appears in either edit.
-4. [x] Do NOT modify `sonnet-implementer.md`.
+1. [ ] Add `PDFTOPPM_TIMEOUT = 300` and pass it to the call. Turn `TimeoutExpired` into `SystemExit("patternlib: pdftoppm timed out after 300 s on <file> page <n>")`, taking the file and page from `args`.
+2. [ ] Test: patch `subprocess.run` to raise `TimeoutExpired`, and assert the message and that the `timeout` keyword equals the constant.
 
 **Acceptance Criteria:**
 
-- [x] WHEN Rule 17 is read THEN "multi-file" SHALL NOT appear as an unqualified opus criterion
-- [x] WHEN either edited file is read THEN no model generation name SHALL appear in the changed lines
-- [x] `sonnet-implementer.md` is byte-identical to `main`
-- [x] `python3 scripts/check_agent_models.py` exits 0
+- [ ] WHEN pdftoppm runs longer than `PDFTOPPM_TIMEOUT` THEN patternlib SHALL stop with a message naming the file and page.
+- [ ] Coverage stays at or above the floor of 90.
 
 **Notes:**
 
-This plan's own tier assignments already follow the corrected rule, which is the first live test of it.
+Escalate to sonnet if `args` does not carry the page number in a stable position.
 
-#### 5.2 Split `visual-explainer`'s model knob on the loop boundary ✅ Completed 2026-07-31
+---
 
-**Status: COMPLETE 2026-07-31**
-**Model Tier: opus**
-**Recommendation Ref:** #198 item 5 (correct in substance, wrong in shape)
+#### 4.3 visual-explainer: make claude_timeout_seconds take effect
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 3 (other untimed calls)
 **Depends On:** None
 **Files Affected:**
 - `plugins/personal-plugin/tools/visual-explainer/src/visual_explainer/config.py` (modify)
-- `plugins/personal-plugin/tools/visual-explainer/src/visual_explainer/pipeline.py` (modify)
+- `plugins/personal-plugin/tools/visual-explainer/src/visual_explainer/concept_analyzer.py` (modify)
 - `plugins/personal-plugin/tools/visual-explainer/src/visual_explainer/prompt_generator.py` (modify)
 - `plugins/personal-plugin/tools/visual-explainer/src/visual_explainer/image_evaluator.py` (modify)
-- `plugins/personal-plugin/tools/visual-explainer/tests/` (modify — ~6 files)
-- `plugins/personal-plugin/tools/visual-explainer/README.md` (modify)
-- `plugins/personal-plugin/skills/visual-explainer/SKILL.md` (modify — env-var docs only)
+- `plugins/personal-plugin/tools/visual-explainer/src/visual_explainer/api_setup.py` (modify)
+- `plugins/personal-plugin/tools/visual-explainer/tests/` (modify — the test files of these modules)
 
 **Description:**
 
-One setting feeds **four** runtime consumers, not the three the issue names. The missed one is prompt *refinement*, which receives its model from the generation knob but runs once per failed attempt **inside the loop**. So the issue's proposed eval-vs-everything-else split is wrong-shaped: it would move vision calls to a cheaper tier while stranding an equally high-volume text call on the expensive one. **The boundary is loop vs one-shot.**
-
-Volume asymmetry is real and justifies the split: worst case 200 evaluation plus 180 refinement calls against 1 analysis call, with every evaluation call carrying a re-encoded 4K image.
-
-The `DEFAULT_MODEL` constants are **not** dead as filed — they are the effective value on five factory paths, and `create_prompt_generator()` receives a config carrying the model and silently ignores it. That plumbing gap is a real bug and is fixed here; the constants stay.
-
-Design is **fall-back override, not rename**: keep the existing setting unchanged in name, default, and environment variable; add an optional loop-tier override defaulting to `None` with a resolver that falls back to the base value, so an unset override is indistinguishable from today.
-
-**Do not flip any default in this item.** The economic case rests on the tier premium, and the premium is currently **2.5×**, not the ~1.7× the issue assumes — the lower figure only becomes true after the current introductory pricing ends on 2026-08-31.
+`config.py` (near line 333) defines `claude_timeout_seconds` (default 60.0, bounds 10–300, environment variable `VISUAL_EXPLAINER_CLAUDE_TIMEOUT`), and nothing reads it. The four `anthropic.Anthropic(api_key=...)` clients (`concept_analyzer.py` near line 900, `prompt_generator.py` near line 98, `image_evaluator.py` near line 190, `api_setup.py` near line 226) use the SDK default: a 10-minute read timeout, a 5-second connect timeout and 2 retries (anthropic-sdk-python `_constants.py`, checked through Context7 on 2026-12-09). The constructor accepts `timeout: float | Timeout | None`. The largest call sets `max_tokens=4096`; the SDK's own estimator allows 3600 s × 4096 / 128000 ≈ 115 s for it, so the current 60 s default would cut off valid calls.
 
 **Tasks:**
 
-1. [x] Add an optional loop-tier setting with a `None` default plus a resolver that falls back to the existing setting.
-2. [x] Route both loop consumers — image evaluation and prompt refinement — through the resolver.
-3. [x] Fix `create_prompt_generator()` to forward the config value it already receives.
-4. [x] Give `ImageEvaluator` optional config visibility for symmetry with its two siblings.
-5. [x] Update the exact-kwarg assertion in the pipeline test, the shared config fixture, and the config default/env tests; add the missing mirror assertion for the evaluator construction site.
-6. [x] Update both user-facing documentation surfaces.
-7. [x] Leave the auth-ping model literal alone — it is a `max_tokens=1` reachability check whose output is discarded.
-8. [x] Do NOT change any default model value.
+1. [ ] Pass `timeout=config.claude_timeout_seconds` to each of the four constructors.
+2. [ ] Raise the default to 180.0 (inside the 10–300 bounds), in the `Field` and in the environment fallback string, and state the reason in the field description.
+3. [ ] Confirm that each caller's existing Anthropic error handling catches `anthropic.APITimeoutError`; check its base class in the installed SDK before relying on it.
+4. [ ] Tests: patch `anthropic.Anthropic` and assert each client receives the configured value; simulate `APITimeoutError` and assert the existing error path reports it without a traceback.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the loop override is unset THEN every call site SHALL resolve to exactly the value it resolves to today
-- [x] WHEN the loop override is set THEN both evaluation and refinement SHALL use it, and analysis and generation SHALL NOT
-- [x] WHEN `create_prompt_generator()` is called with a config THEN the config's model SHALL reach the constructed generator
-- [x] Coverage remains at or above the configured floor
-- [x] No default model value differs from `main`
+- [ ] WHEN `VISUAL_EXPLAINER_CLAUDE_TIMEOUT=30` THEN every Anthropic client SHALL be built with a 30-second timeout.
+- [ ] WHEN a Claude call times out THEN the tool SHALL report the timeout through its existing error path.
+- [ ] Coverage stays at or above the floor of 85.
 
 **Notes:**
 
-The backward-compatibility property — unset override is behaviourally identical to today — is the acceptance criterion that matters most and must be tested directly, not inferred.
+Add no streaming; `max_tokens` stays at or below 4096.
 
-**Completion notes (2026-07-31):**
+---
 
-Setting is `InternalConfig.claude_loop_model` (`str | None`, default `None`), env `VISUAL_EXPLAINER_CLAUDE_LOOP_MODEL`, resolver `InternalConfig.resolve_loop_model(base: str | None = None) -> str`.
+#### 4.4 Release personal-plugin and sewing
 
-**The resolver takes a `base` argument, and that is the load-bearing design decision.** A no-argument resolver falling back to `claude_model` would *not* have been backward compatible: `PromptRefiner` inherits its model from `PromptGenerator.model`, which can be passed explicitly and need not equal `claude_model` (`test_init_with_custom_model` constructs exactly that case). Falling back to `claude_model` there would have silently overridden a caller's explicit choice — a behaviour change smuggled in under a setting whose whole premise is that unset means unchanged. Falling back to `base` preserves the inheritance exactly. The resolver is idempotent, so resolving at both a construction site and inside the consumer is safe.
+**Status: PENDING**
+**Model Tier: haiku**
+**Requirement Refs:** Phase protocol
+**Depends On:** 4.1, 4.2, 4.3
+**Files Affected:**
+- `plugins/personal-plugin/.claude-plugin/plugin.json`, `plugins/sewing/.claude-plugin/plugin.json` (modify)
+- `.claude-plugin/marketplace.json` (modify)
+- `plugins/personal-plugin/CHANGELOG.md`, `plugins/sewing/CHANGELOG.md`, `CHANGELOG.md` (modify)
 
-Resolution happens inside each in-loop consumer (`ImageEvaluator.__init__`, and `PromptGenerator.__init__` for the refiner it composes) rather than at the pipeline call sites, so the env var reaches direct-construction paths too, not only the pipeline.
+**Description:**
 
-`create_prompt_generator()` now resolves the config once and forwards `model=` explicitly; this also fixes the `internal_config=None` path, which previously paired a `DEFAULT_MODEL` literal with a `from_env()` config that could carry a different `claude_model`.
+Items 4.1 and 4.3 change personal-plugin tool sources; item 4.2 changes sewing's.
 
-Negative test performed as required: reverting *only* the `create_prompt_generator()` fix failed 3 tests (`test_create_prompt_generator_forwards_config_model`, `..._forwards_env_model`, `test_factory_keeps_generation_on_base_model_under_override`, each asserting `claude-sonnet-5 != <configured>`); restoring it passed all 3. Suite 894 → 913 passed, coverage 93.37% → 93.38% (floor 85%), ruff and mypy clean. `api_setup.py` has a zero-line diff. Version bump and CHANGELOG are owned by item 8.1, so deliberately not done here.
+**Tasks:**
 
-#### 5.3 Close #198's refuted claims with evidence ✅ Completed 2026-07-31
+1. [ ] `/bump-version personal-plugin patch` and `/bump-version sewing patch`.
+2. [ ] Fill the plugin and root CHANGELOG entries.
 
-**Status: COMPLETE 2026-07-31**
+**Acceptance Criteria:**
+
+- [ ] WHEN the release-integrity check runs on the committed branch THEN it SHALL exit 0.
+
+---
+
+### Phase 4 Testing Requirements
+
+- [ ] Each new timeout has a test that raises the timeout and checks the message.
+- [ ] `test_no_untimed_subprocess.py` fails on a planted untimed call.
+
+### Phase 4 Completion Checklist
+
+- [ ] All work items complete
+- [ ] All tests passing
+- [ ] No regressions introduced
+- [ ] PR merged; merged line in the notebook
+
+### Definition of Done (Runnable)
+<!-- BEGIN DOD -->
+
+| Check | Command | Pass Criteria |
+|-------|---------|---------------|
+| task-sync suite | `cd plugins/personal-plugin/tools/task-sync && pytest tests/ -v -n auto --cov=task_sync --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90) |
+| patternlib suite | `cd plugins/sewing/tools/patternlib && pytest tests/ -v -n auto --cov=patternlib --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90) |
+| visual-explainer suite | `cd plugins/personal-plugin/tools/visual-explainer && pytest tests/ -v -n auto --cov=visual_explainer --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 85) |
+| Ruff (CI paths) | `uvx ruff@0.14.10 check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/ && uvx ruff@0.14.10 format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/` | Exit code 0 |
+| Release integrity (after commit) | `git fetch origin && python3 scripts/check_version_bump.py --base origin/main` | Exit code 0 |
+| Plugin manifests | `claude plugin validate --strict ./plugins/personal-plugin && claude plugin validate --strict ./plugins/sewing && claude plugin validate .` | Exit code 0 |
+| Markdown (mirrors CI) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | Exit code 0 |
+
+<!-- END DOD -->
+
+---
+
+## Phase 5: document-repo git runner with fail-closed timeouts
+
+**Estimated Complexity:** L (~17 files, ~900 LOC)
+**Dependencies:** Phase 4
+**Execution Mode:** Sequential
+
+### Goals
+
+- Every git process that document-repo starts goes through one runner with a timeout and a process-tree kill.
+- A git timeout never reads as success anywhere in verification.
+- The CLI exits 2 on any git failure, as its contract says for tool failures.
+
+### Work Items
+
+#### 5.1 One git runner with timeouts and a process-tree kill
+
+**Status: PENDING**
+**Model Tier: opus**
+**Requirement Refs:** Prime 7
+**Depends On:** None
+**Files Affected:**
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/gitrun.py` (create)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/` (modify — the module that defines `GitError`, to add `GitTimeout`)
+- `plugins/personal-plugin/tools/document-repo/tests/test_gitrun.py` (create)
+
+**Description:**
+
+document-repo starts git from about 20 places with bare `subprocess.run` or `Popen`, and each place handles the environment in its own way: `changes._git` sets `GIT_LITERAL_PATHSPECS=1` and passes `--no-optional-locks`, `_git_plain` removes the `GIT_*_PATHSPECS` variables, and the rest pass nothing. No call sets a timeout. Commit hooks, GPG pinentry, LFS smudge filters and fsmonitor can each stall git with no end.
+
+The runner has this contract:
+
+- `run_git(top, *args, timeout=READ_TIMEOUT, input=None, literal_pathspecs=False, strip_pathspec_env=False, optional_locks=True)` returns the `CompletedProcess` for any exit code, so each caller keeps its own non-zero handling.
+- `stream_git(...)` serves the two `Popen` sites with the same timeout and kill.
+- `READ_TIMEOUT = 60`; `COMMIT_TIMEOUT = 300`; batch callers may pass a larger value (Phase 6).
+- stdin is the null device unless `input` is given; `GIT_TERMINAL_PROMPT=0` is set.
+- On timeout, the runner kills the whole process tree and raises `GitTimeout(GitError)` naming the git subcommand and the timeout. It never returns a result for a timed-out process.
+- Process-tree kill: on POSIX, `start_new_session=True` and `os.killpg(pgid, SIGKILL)`; on Windows, `CREATE_NEW_PROCESS_GROUP` and `taskkill /F /T /PID <pid>`, with `Popen.kill()` as the last resort. A `KeyboardInterrupt` kills the tree too. Phase 8 adds a Windows CI leg, so the Windows branch must exist now.
+
+**Tasks:**
+
+1. [ ] Implement `gitrun.py` and `GitTimeout`.
+2. [ ] Tests with real git repositories (the fixtures in `tests/conftest.py` near lines 48–66): a hook that sleeps past a patched 1-second timeout raises `GitTimeout`; a child process the hook started is dead afterwards (check through a pid file); a non-zero exit returns a result; stdin is the null device.
+3. [ ] Test the Windows branch selection with monkeypatching on Linux; the real Windows run comes in item 8.2.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN a git process outlives its timeout THEN `run_git` SHALL kill its process tree and raise `GitTimeout`.
+- [ ] WHEN git exits non-zero THEN `run_git` SHALL return the result without raising.
+- [ ] WHEN `input` is `None` THEN git SHALL read end-of-file from stdin.
+
+**Notes:**
+
+Items 5.2–5.4 depend on this contract; Phase 6 wraps `run_git` to count git processes.
+
+---
+
+#### 5.2 Move commit, changes and manifest to the runner
+
+**Status: PENDING**
 **Model Tier: sonnet**
-**Recommendation Ref:** #198 items 1c, 3, 4
+**Requirement Refs:** Prime 7
 **Depends On:** 5.1
 **Files Affected:**
-- `LAB_NOTEBOOK.md` (modify — Decision Log)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/commit.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/changes.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/manifest.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/test_commit.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/test_changes.py` (modify)
 
 **Description:**
 
-Three of #198's four prose claims are refuted and must be recorded as such rather than silently dropped.
-
-**Claim 1c** (`sonnet-implementer.md:31` escalates on multi-file-ness per se) is wrong — the trigger is already doubly qualified. **Claim 3** ("no escalation above Opus reads as staleness") is wrong twice over: it is D15, ACTIVE since 2026-05-10 with a recorded rejected alternative, and it is *literally true* for this repo, which has no fable-tier implementer agent and no mechanism to dispatch one. **Claim 4**'s premise ("the advisory is satisfied by default now") is unverifiable in-repo — nothing sets a session model — and the advisory it proposes to reword is D16, whose deletion was already considered and rejected.
-
-Record a Decision Log row. Do not edit D15 or D16 beyond adding cross-references; both remain ACTIVE.
+The sites are `commit._run` (near line 127), `_differs.paths` (near line 322), `_stream` (near line 427, a `Popen`), `ignore_rules` (near line 461), `changes._git` (near line 103) and `manifest._git` (near line 64). `git commit` runs hooks, so it gets `COMMIT_TIMEOUT`. A commit timeout must stay classified as `stop`, and the undo near `commit.py` line 687 must still run.
 
 **Tasks:**
 
-1. [x] Add a Decision Log row recording the three refutations with their evidence.
-2. [x] Cross-reference D15 and D16 without changing their status.
-3. [x] Record the escalation base rate — one escalation in 162 tiered items, attributable to a self-contradictory spec rather than capability — as the standing evidence for future tier debates.
+1. [ ] Move each site to `run_git` or `stream_git`, keeping its environment flags exactly.
+2. [ ] Test: a pre-commit hook that runs `sleep 5`, with `COMMIT_TIMEOUT` patched to 1 second, ends in `stop` with HEAD unchanged and the index restored.
+3. [ ] Test that a timeout at each other site propagates as `GitError` and never as an empty result.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the Decision Log is read THEN a row SHALL record all three refutations with evidence
-- [x] D15 and D16 remain ACTIVE with their original text intact
-- [x] The escalation base rate is recorded with its denominator
+- [ ] WHEN a pre-commit hook outlives the commit timeout THEN `commit` SHALL report `stop`, undo its staging, and leave HEAD where it was.
+- [ ] WHEN any moved site times out THEN the error SHALL propagate as `GitError`.
 
 **Notes:**
 
-The base rate is the durable artifact. It is the only quantitative evidence this repo has about tier calibration, and it took reading two archived plans and two notebook entries to produce.
+Escalate to opus if a site's environment handling has no clear reason in the code or its history (`git log -L`).
+
+---
+
+#### 5.3 Move build, remap, docs, inventory and traps to the runner
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 7
+**Depends On:** 5.1
+**Files Affected:**
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/build.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/remap.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/docs.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/inventory.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/traps.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/` (modify — the tests of these modules)
+
+**Description:**
+
+The sites are `build._git` (near line 107), `remap` (near line 97), `docs._git_dirs` (near line 270), `inventory.list_files` (near line 179) and `traps._git_added_ranges` (near line 280, a `Popen`). Traps are advisory; keep whatever traps does today when git fails, and document it. Inventory and build must raise: an empty file list from a timed-out `ls-files` would make a run document nothing and report success.
+
+**Tasks:**
+
+1. [ ] Move each site to the runner, keeping its environment flags.
+2. [ ] Test that `inventory.list_files` and `build._git` raise on a timeout.
+3. [ ] Record the traps behaviour on a git timeout in its module docstring.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN `git ls-files` times out in inventory THEN the `inventory` subcommand SHALL exit 2 and never print an empty file list.
+- [ ] WHEN `git` times out in traps THEN traps SHALL behave as it does today for a git failure.
+
+---
+
+#### 5.4 Make verification fail closed on a timeout
+
+**Status: PENDING**
+**Model Tier: opus**
+**Requirement Refs:** Prime 7; D74
+**Depends On:** 5.1
+**Files Affected:**
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/verify.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/test_verify.py` (modify)
+
+**Description:**
+
+The `verify.py` sites are near lines 76, 90, 109, 138, 267, 690, 712 and 945. Several helpers map any non-zero exit to `None`: `git_show`, `git_blob`, `git_size`, `_base_mode` and `toplevel`. `_judge_stored` treats `(None, None)` from `_base_mode` as "no mode change", so a `None` caused by a timeout would pass the mode check. That is a fail-open path, and D74 requires every git failure to fail the file.
+
+**Tasks:**
+
+1. [ ] Move each site to the runner. `GitTimeout` must propagate through every helper that returns `None` for a missing object; "absent" and "git failed" must stay different results.
+2. [ ] Audit every caller of a `None`-returning helper and write down, in the helper's docstring, which result means what.
+3. [ ] Tests: patch `GitTimeout` into `_base_mode`, `git_show`, `git_blob`, `git_size` and `toplevel` in turn; in each case the judgment fails or the CLI exits 2, and the file is never reported verified.
+4. [ ] Run `python3 scripts/guard_mutants.py` from the tool directory.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN any git call inside a verification times out THEN the file SHALL fail verification or the command SHALL exit 2, and the file SHALL never be reported verified.
+- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+
+---
+
+#### 5.5 Exit 2 on git failure, correct the hook comment, release
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 7; investigation finding (`--skip-hooks` comment)
+**Depends On:** 5.2, 5.3, 5.4
+**Files Affected:**
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/cli.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/commit.py` (modify — comment)
+- `plugins/personal-plugin/tools/document-repo/tests/test_cli.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/test_no_untimed_subprocess.py` (create)
+- `plugins/personal-plugin/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` (modify)
+- `plugins/personal-plugin/CHANGELOG.md`, `CHANGELOG.md` (modify)
+
+**Description:**
+
+`GitError` is not caught at the CLI handlers (`cli.py` near lines 134, 165, 190, 277 and 319), so a git failure ends in a traceback with exit 1. The skill's exit contract (`references/commit-protocol.md` near lines 35–45) says exit 2 means tool failure. The comment at `commit.py` near lines 73–74 says `--no-verify` skips `prepare-commit-msg`; it skips only `pre-commit` and `commit-msg`, and `prepare-commit-msg` and `post-commit` still run.
+
+**Tasks:**
+
+1. [ ] Catch `GitError` in each handler: print one stderr line that names the git subcommand, and exit 2.
+2. [ ] Correct the comment.
+3. [ ] `tests/test_no_untimed_subprocess.py`: walk the AST of `src/` and fail on any subprocess call outside `gitrun.py` that lacks `timeout=` (the TypeScript runner already passes `TS_TIMEOUT`). Negative-test it.
+4. [ ] `/bump-version personal-plugin patch`; fill the CHANGELOG entries.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN a git call times out in any subcommand THEN the CLI SHALL exit 2 with one stderr line naming the git subcommand.
+- [ ] WHEN an untimed subprocess call is added outside `gitrun.py` THEN `test_no_untimed_subprocess.py` SHALL fail.
+
+---
 
 ### Phase 5 Testing Requirements
 
-The Python change carries the real test surface: the backward-compatibility property must be asserted directly, and the plumbing fix needs a test that fails before it. The prose changes need an assertion that no model generation name entered the diff.
+- [ ] A slow pre-commit hook ends in `stop` with the undo applied (item 5.2).
+- [ ] Each `None`-returning verify helper fails the file on a timeout (item 5.4).
+- [ ] `guard_mutants.py` reports 0 result-changing survivors.
 
 ### Phase 5 Completion Checklist
 
-- [ ] All three items COMPLETE
-- [ ] `sonnet-implementer.md` untouched
-- [ ] No default model value changed
-- [ ] Version bumped and CHANGELOG entry added
+- [ ] All work items complete
+- [ ] All tests passing
+- [ ] No regressions introduced
+- [ ] PR merged; merged line in the notebook
 
 ### Definition of Done (Runnable)
-
 <!-- BEGIN DOD -->
 
-| Check | Command | Pass criteria |
-|---|---|---|
-| No model generation named in tier prose | `! git diff main -- plugins/personal-plugin/references/plan-template.md .claude/agents/opus-implementer.md \| grep -E '^\+' \| grep -qiE 'sonnet [0-9]\|opus [0-9]\|claude-(sonnet\|opus)-[0-9]'` | exit 0 |
-| sonnet-implementer untouched | `git diff --quiet main -- .claude/agents/sonnet-implementer.md` | exit 0 |
-| Agent alias gate | `python3 scripts/check_agent_models.py` | exit 0 |
-| visual-explainer tests | `cd plugins/personal-plugin/tools/visual-explainer && python -m pytest -q` | exit 0, coverage floor met |
-| Lint + types | `cd plugins/personal-plugin/tools/visual-explainer && uvx ruff@0.14.10 check src tests && mypy src --ignore-missing-imports` | exit 0 |
-| No default flipped | `! git diff main -- plugins/personal-plugin/tools/visual-explainer/ \| grep -E '^[+-].*default=.*claude-' \| grep -qv 'claude-sonnet-5'` | exit 0 |
-| Release gate | `python3 scripts/check_version_bump.py --base main` | exit 0 |
-
-**Negative test required:** revert the `create_prompt_generator()` plumbing fix and confirm its new test fails. A test that passes both before and after proves nothing.
+| Check | Command | Pass Criteria |
+|-------|---------|---------------|
+| document-repo suite | `cd plugins/personal-plugin/tools/document-repo && pytest tests/ -v -n auto --cov=document_repo --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90) |
+| Guard mutants | `cd plugins/personal-plugin/tools/document-repo && python3 scripts/guard_mutants.py` | 0 result-changing survivors |
+| Ruff (CI paths) | `uvx ruff@0.14.10 check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/ && uvx ruff@0.14.10 format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/` | Exit code 0 |
+| Release integrity (after commit) | `git fetch origin && python3 scripts/check_version_bump.py --base origin/main` | Exit code 0 |
+| Plugin manifests | `claude plugin validate --strict ./plugins/personal-plugin && claude plugin validate .` | Exit code 0 |
+| Markdown (mirrors CI) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | Exit code 0 |
 
 <!-- END DOD -->
 
 ---
 
-## Phase 6: `/research-topic` Streaming Transport
+## Phase 6: document-repo performance
+
+**Estimated Complexity:** L (~14 files, ~1,000 LOC)
+**Dependencies:** Phase 5
+**Execution Mode:** Sequential
 
 ### Goals
 
-Move the Claude leg from a single non-streaming request to streaming with accumulation, **keeping the existing depth ladder unchanged**, and create the first testable surface this leg has ever had.
+- A test in the default suite asserts the number of git processes per judged file.
+- The backstop over 1,000 files finishes in under 60 seconds.
+- Each judgment builds its line diff once, and oversized files fail with "too large to verify".
 
-**Scope decision, taken by the owner:** transport only. The filed ladder change is not implemented — current guidance for the default model says start at the middle of the range and sweep *down*, treats the top tiers as requiring a measured win, and states that the effort dial is not a reliable lever on visible output length, which is exactly what this leg produces.
-
-**The justification is stronger than the issue claims.** The shipped comprehensive tier already runs at double the documented non-streaming output ceiling. This is a latent correctness fix, not only an enhancement.
+The arch-review report that defined PERF-01..03 was never committed and is gone (Entry 071). Entry 074 confirms PERF-03 (13–21 git processes per judgment); PERF-01 (the backstop against the 10-minute Bash timeout) and PERF-02 (five diff builds with no size cap) are inferred from the code and Entry 074 (U4).
 
 ### Work Items
 
-#### 6.1 Build the accumulator as a real, testable file ✅ Completed 2026-07-31
+#### 6.1 Measure first: a git-process budget test and a baseline
 
-**Status: COMPLETE 2026-07-31**
-**Model Tier: opus**
-**Recommendation Ref:** #216 (testability, not in the issue)
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 9
 **Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/tools/research-sse/` (create — package, entry point, accumulator)
-- `plugins/personal-plugin/tools/research-sse/tests/fixtures/` (create — offline fixture corpus)
-- `plugins/personal-plugin/tools/research-sse/pyproject.toml` (create)
+- `plugins/personal-plugin/tools/document-repo/tests/test_perf.py` (create)
+- `plugins/personal-plugin/tools/document-repo/tests/conftest.py` (modify — synthetic repository builder)
+- `plugins/personal-plugin/tools/document-repo/pyproject.toml` (modify — register the `perf` marker)
+- `LAB_NOTEBOOK.md` (modify — baseline numbers)
 
 **Description:**
 
-This leg currently has **zero testable surface**: the request lives in a markdown reference file that a subagent reads and hand-substitutes at runtime. Nothing renders, lints, or executes it. That is the substrate that let a prior crash sit undetected on every dispatch.
-
-The decision is binary. An inline heredoc inside a markdown fence reproduces that substrate exactly. A real file that reads an event stream on stdin and writes accumulated text plus terminal metadata to stdout is fully unit-testable with fixtures, needs no key and no network, and slots into the existing test job — for which the bundled diagram tool is the in-repo precedent.
+There is no performance test. Entry 074 projects about 0.43 s per file, roughly 7.3 minutes for the 1,019-file open-brain run, against the 10-minute Bash timeout that `references/commit-protocol.md` (near line 20) sets for `commit` and `backstop`. A process count is stable across machines; a duration is not, so the regression guard counts processes and the timing run stays manual.
 
 **Tasks:**
 
-1. [x] Create the package with a stdin→stdout accumulator, stdlib-only where practical. (Stdlib-only with no caveat — zero dependencies, `dependencies = []`.)
-2. [x] Build the offline fixture corpus: happy path; interleaved reasoning block skipped; truncation-at-ceiling terminal reason; refusal terminal reason with a category; refusal with a null category; **mid-stream error event after a successful start**; truncated stream with no terminal event; malformed data line; unknown event type and unknown block type ignored gracefully; empty stream; non-stream error body. (15 fixtures — the 11 required plus refusal-with-absent-`stop_details`, refusal-with-`stop_details`-in-an-unexpected-position, completed-but-empty, and unrecognised-terminal-reason.)
-3. [x] Implement a **completeness sentinel**: absence of a terminal event is a failure regardless of transport status. (Exit 5. Deliberately keyed to *an unresolved `stop_reason`*, not to `message_stop` — a `message_stop` with no stop_reason still fails, because "the turn ended" is not "we know why it ended".)
-4. [~] Wire the test suite into the existing per-tool CI pattern. **Partially done, deliberately.** The tool conforms to the pattern exactly (sibling `pyproject.toml` shape, `tests/`, `requirements-lock.txt`, `[tool.coverage.report] fail_under = 95`, mypy-clean `src/`), and CI's **ruff check and ruff format steps already cover it automatically** — `validate.yml` globs `plugins/*/tools/*/src/ plugins/*/tools/*/tests/`, so no edit was needed there and lint is live now. The remaining wiring needs edits to files outside this item's declared `Files Affected` (a `research-sse` job in `test.yml`, a `python-compat` step, a `pip-audit` line, and the root `pyproject.toml` testpaths/pythonpath), so it is left to the follow-up that owns those files. Follow the `task-sync` precedent: add the job **non-required** first, so a not-yet-existing required check cannot deadlock the PR that creates it.
+1. [ ] Build a synthetic repository fixture: N files at depths 0–4, a tracked root `.gitattributes` and two nested ones, a base commit, then a commit that adds one comment line to each file.
+2. [ ] `test_git_process_budget` (default suite, N=50): wrap `gitrun.run_git` and `stream_git` with a counter and assert the per-file count for `verify`, the commit precheck and `backstop`. Record today's counts as the budget, and write them in the docstring.
+3. [ ] `test_backstop_timing` (marker `perf`, N=1000): time `python3 -I -S run.py backstop --repo <R> --base <BASE>` and log the result. Exclude `perf` from the default run.
+4. [ ] Log the baseline counts and the timing in the Phase 6 notebook entry.
 
 **Acceptance Criteria:**
 
-- [x] WHEN a complete stream is supplied on stdin THEN the accumulator SHALL emit the concatenated text and exit 0
-- [x] WHEN a stream ends without a terminal event THEN the accumulator SHALL exit non-zero
-- [x] WHEN an error event arrives after a successful start THEN the accumulator SHALL exit non-zero
-- [x] WHEN the terminal reason indicates a refusal THEN the accumulator SHALL exit non-zero and surface the category, including when the category is null
-- [x] WHEN the terminal reason indicates truncation THEN the accumulator SHALL exit 0 and signal truncation distinctly from success
-- [x] Every fixture has a corresponding mutation test: deleting the branch flips the row from caught to passing
+- [ ] WHEN the default suite runs THEN `test_git_process_budget` SHALL run and pass at today's counts.
+- [ ] WHEN the suite runs with `-m perf` THEN the timing test SHALL run and log seconds for 1,000 files.
 
-**Notes:**
+---
 
-The refusal guard is the highest risk in the whole plan. In the current non-streaming shape the terminal reason is a top-level field; under streaming it moves inside a delta event. A port that reassembles the stream and keeps the old field lookup **compiles, reads correctly, passes review, and never fires** — silently writing an empty report on every refusal. That is a previously-fixed defect returning in a form that looks like a faithful port. Write its fixture first.
+#### 6.2 Batch the attribute-source check
 
-**Delivered (2026-07-31).** `plugins/personal-plugin/tools/research-sse/` — 87 tests, 99% branch coverage, ruff + `ruff format` + mypy clean.
-
-The refusal fixture was written first and **run red before the accumulator existed** (`ModuleNotFoundError`), then green. `tests/conftest.py::naive_top_level_stop_reason` performs the *old* top-level lookup against every refusal fixture and asserts it returns `None` — so the defect is pinned by a test, not just by prose. The corresponding mutation (`G11`, rewriting `_terminal_stop_reason` to read only the top level — the faithful-looking port) flips all four refusal tests to failing.
-
-**All 12 guards were mutation-tested fail-first** (baseline pass → mutant FAIL → restored pass), with `--no-cov` on the per-test runs so the 95% floor could not manufacture a false "caught". Deleting the refusal branch is instructive: the *with-category* fixture (which carries partial text) drops to `status='ok', exit_code=0` — it would have written a report whose entire body is a half-finished refusal sentence — while the null-category fixtures drop only to exit 8. The empty-output guard is a real second line of defence but is **not** a substitute for the refusal guard.
-
-Two decisions taken where the spec was open:
-
-- **Truncation exits 0** (as the acceptance criterion requires) and is signalled by a machine-readable marker — `"truncated": true` / `"status": "truncated"` in the metadata — not by a distinct exit code. Exit code **3 is reserved and never emitted** so this stays unambiguous for 6.2.
-- **The refusal category's placement is treated as genuinely unknown.** `find_refusal_category` does a depth-bounded search for a `stop_details` (then `refusal`) object *anywhere* in the terminal event rather than hard-coding `delta.stop_details`, and a null/absent category surfaces as `category=unknown` **without** downgrading the refusal. A fixture pins each case, including one that puts `stop_details` at the event top level.
-
-One guard was added beyond the brief: **exit 8, a completed stream that produced no text.** A reasoning-only response reaches a clean `end_turn` and would otherwise have been a silent empty report — the same failure mode as the refusal defect arriving by a different route. It also backstops an unrecognised future terminal reason, which is kept (exit 0, `stop_reason_known: false`) only when there is real text to keep.
-
-#### 6.2 Rewrite the leg to stream, ladder unchanged ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
+**Status: PENDING**
 **Model Tier: opus**
-**Recommendation Ref:** #216
+**Requirement Refs:** Prime 9 (PERF-03)
 **Depends On:** 6.1
 **Files Affected:**
-- `plugins/personal-plugin/references/research-provider-protocols.md` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/verify.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/commit.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/test_verify.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/test_commit.py` (modify)
 
 **Description:**
 
-Replace the single buffered request with a streaming request piped to the accumulator. Preserve every existing guard.
-
-**Two structural hazards.** The current code captures the transport exit status immediately after a command substitution; introducing a pipe destroys that capture and makes a timeout or reset invisible. And the status-code check reports the header status, which arrives before any content — a stream that opens successfully and then fails mid-flight reports success. The completeness sentinel from 6.1 is what covers that.
-
-Keep the ladder exactly as it is. Keep the truncation note. Keep the refusal check, relocated to read the accumulator's exit status rather than a top-level field.
+`attribute_source_problem` (`verify.py` near line 202) runs for every file: 4 fixed calls (`rev-parse --git-path`, `git var` twice, `config --get attr.tree`), then per directory level one `ls-files -v` plus two `diff --quiet` when a tracked `.gitattributes` is present (`_attr_file_problem` near line 182). `verify_file` adds about 5 more calls and `committed_proof` (`commit.py` near line 867) about 8. A file is judged about 5 times per run. `git check-attr` cannot replace the check: the check refuses any attribute file that is not committed unchanged at HEAD, and `check-attr` merges every source without saying where a value came from.
 
 **Tasks:**
 
-1. [x] Rewrite the request to stream, with buffering disabled. (`"stream": true` inserted as the first key of the body so the two ladder lines stay byte-identical and diff as context; `curl -sS --no-buffer --dump-header` — `-w '%{http_code}'` had to go, because under streaming it would write the status code into the pipe.)
-2. [x] Preserve transport-failure detection across the pipe. (`PIPE=("${PIPESTATUS[@]}")` as the statement immediately after the pipeline, split into `CURL_EXIT`/`ACC_EXIT`. Negative-tested — see Notes.)
-3. [x] Re-express the refusal and truncation guards in terms of the accumulator's contract. (The whole `CHECK=$(python3 …)` payload-inspection block is gone; the section now contains zero occurrences of the old top-level field name.)
-4. [x] Update the section's "synchronous, single call" framing and the conventions note about bounded calls.
-5. [x] Leave the depth ladder values unchanged.
-6. [x] Add a forward-compatibility note so an unrecognized block type is ignored rather than fatal.
+1. [ ] Make the check batch-capable: the 4 fixed calls once; one `ls-files -v -z` and two `diff --name-only -z [--cached] HEAD` (with `--literal-pathspecs`) over every candidate `.gitattributes` path of the batch.
+2. [ ] Give `verify_file`, `verify_blobs` and `verify_blob_ids` optional `top=` and `attrs_checked=` parameters that a caller fills from one batched check in the same step. Without them, each function still runs its own check, so a direct caller fails closed.
+3. [ ] In `commit_paths`, run the check again after `git commit`: hooks run between the precheck and the proof and can write `.git/info/attributes`.
+4. [ ] Keep the cache in memory and scoped to one call. No module-level `lru_cache`, and nothing written under the target, where a hostile repository could forge it.
+5. [ ] A failure of any batched call fails every file of the batch (D74).
 
 **Acceptance Criteria:**
 
-- [x] WHEN the leg runs THEN the depth ladder values SHALL be unchanged from `main`
-- [x] WHEN the transport fails THEN the failure SHALL be detected despite the pipe
-- [x] WHEN a refusal occurs THEN the leg SHALL fail loudly rather than write an empty report
-- [x] WHEN output is truncated at the ceiling THEN the report SHALL carry the truncation note
+- [ ] WHEN a tracked `.gitattributes` in a judged directory is modified in the work tree or the index THEN every judged file under it SHALL fail, as before.
+- [ ] WHEN a commit hook writes `.git/info/attributes` THEN the post-commit proof SHALL fail.
+- [ ] WHEN `verify_file` is called without `attrs_checked` THEN it SHALL run its own attribute check.
+- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
 
-**Notes:**
+---
 
-A half-fix across the three files is a recorded failure mode for this skill: the skill body restates the mode and the silent-failure mechanism independently of the protocol file, so they must move together (6.3).
+#### 6.3 Batch the backstop reads
 
-**Delivered (2026-07-31).** The block was not reviewed by reading — it was **extracted verbatim from the markdown fence and executed**, with only the `curl` invocation swapped for a fixture emitter, then driven through eight of 6.1's fixtures. Observed: happy `0`, truncation `0` + `truncated=true`, refusal `4`, no-terminal-event `5`, mid-stream error `6`, non-stream error body `7`, empty-text `8`, unknown-event-and-block `0`. Every non-zero path deleted `$BODY` before exiting. `bash -n` passes on the unmodified fence, and the `-d` payload extracted from it parses as JSON with `stream: true` and no `budget_tokens`.
-
-**Both new guards were negative-tested** (per the repo rule that a guard which cannot fail is worse than none):
-
-- **Transport across the pipe.** A fake transport that emits a *fully well-formed* stream and then exits 28 is the case the pipe would hide, because the accumulator sees a complete stream and exits 0. The `PIPESTATUS` form fails the leg (`transport curl_exit=28`, body discarded); rewriting only that one line to the naive post-pipe `$?` capture prints `Anthropic request ok` and keeps the body. The guard is what does the work, not the shape of the code around it.
-- **Contract preflight.** A copy of the tool with `EXIT_REFUSAL` moved from `4` to `9` aborts the leg before the request is spent (`research-sse exit contract drifted (want, got): {'EXIT_REFUSAL': (4, 9)}`); the real tool passes silently. This exists because this file's copy of the exit-status table is a *label* for the contract, and the recorded failure mode is a label that stops matching its content (#226/#232/#235).
-
-Two decisions taken where the item was open:
-
-- **`-w '%{http_code}'` was dropped in favour of `--dump-header`.** The old capture wrote the status code onto stdout, which under streaming is the pipe — it would have been concatenated into the report body. The header status is now parsed out of a file, and is used **only** in diagnostics: it is never a success test, because it arrives before any content. Exit 5 is the success test.
-- **An unreadable metadata line appends the truncation note anyway.** If the `research-sse-meta:` line cannot be parsed, `$TRUNCATED` is `unknown`; the leg still keeps the report but adds the note. Over-warning synthesis is much cheaper than letting it read a cut-off section as complete.
-
-**Two verification commands in the brief were vacuous and are recorded here so they are not reused.** `sed -n '/^## Claude/,/^## OpenAI/p'` matches nothing — the heading is `## Anthropic Claude Protocol`. The "no `stop_reason` remains" check therefore passed on an empty range (a false pass), and the "streaming present" check produced no output despite the content being there (a false miss). Re-run against `/^## Anthropic Claude Protocol/,/^## OpenAI/`: 132 lines in range, zero `stop_reason` hits, and `--no-buffer`, `"stream": true` and `PIPESTATUS` all present. Same class as E063: a check expressed from what the author expected to match rather than derived from the artifact.
-
-#### 6.3 Reconcile the skill body and the model reference ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #216 (blast radius)
+**Status: PENDING**
+**Model Tier: opus**
+**Requirement Refs:** Prime 9 (PERF-01, PERF-03)
 **Depends On:** 6.2
 **Files Affected:**
-- `plugins/personal-plugin/skills/research-topic/SKILL.md` (modify)
-- `plugins/personal-plugin/references/research-models.md` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/commit.py` (modify — `backstop` near lines 889–925)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/verify.py` (modify — blob helpers)
+- `plugins/personal-plugin/tools/document-repo/tests/test_commit.py` (modify)
 
 **Description:**
 
-The skill body independently restates the leg's mode, its parse target, and its silent-failure mechanism — the last of which becomes **wrong** under streaming, because the terminal reason is no longer a top-level field. The model reference restates the mode and carries the rationale paragraph that argues from the transport constraint.
-
-Also correct the rationale's sourcing. The output-ceiling requirement it cites is real and current, but the wall-clock derivation built on it is an unsourced estimate, and the repo states the requirement in bare prose with no citation — the same unbacked-assertion shape a prior phase deleted elsewhere.
+`backstop` judges each file of the branch on its own and repeats the attribute check per file, then once more over all files.
 
 **Tasks:**
 
-1. [x] Update the mode, parse-target, and silent-failure rows in the skill body.
-2. [x] Update the "no real-time streaming progress" note, which becomes misleading.
-3. [x] Update the mode row and rationale paragraph in the model reference.
-4. [x] Mark the wall-clock derivation as an estimate, or remove it, rather than restating it as fact.
-5. [x] Leave the cost table alone — the ladder is unchanged, so costs are unchanged.
+1. [ ] Read both trees once with `ls-tree -r -z <base>` and `ls-tree -r -z <tip>` (modes and blob ids), the index flags once with `ls-files -v -z`, and the blobs through one `git cat-file --batch`.
+2. [ ] Work-tree hashes: first write a test that shows whether `git hash-object --stdin-paths` applies the same per-path filters as `hash-object --path` (U2). Use it only if the test proves it; otherwise keep the per-file call.
+3. [ ] Keep the combined attribute check at the start and at the end, so two checks bracket the per-file proofs.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the skill body's silent-failure row is read THEN it SHALL describe the streaming mechanism, not the top-level-field one
-- [x] WHEN the rationale is read THEN any unsourced numeric derivation SHALL be marked as an estimate or absent
-- [x] The cost table is byte-identical to `main`
-- [x] The depth ladder values are byte-identical to `main` in both files
+- [ ] WHEN any file's mode, blob or work-tree content differs from its proof THEN backstop SHALL fail that file, as before.
+- [ ] WHEN a batched git call fails or times out THEN backstop SHALL fail every file (D74).
 
-**Notes:**
+---
 
-Leaving the skill body's silent-failure row stale would tell a future reader the guard works one way while it works another — the stale-contract shape a prior issue was filed about.
+#### 6.4 Build the diff once and cap file sizes
 
-#### 6.4 Grant the missing execution permission ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
-**Model Tier: haiku**
-**Recommendation Ref:** Latent defect found during #216 investigation, not filed
-**Depends On:** None
+**Status: PENDING**
+**Model Tier: opus**
+**Requirement Refs:** Prime 9 (PERF-02)
+**Depends On:** 6.1
 **Files Affected:**
-- `plugins/personal-plugin/skills/research-topic/SKILL.md` (modify — frontmatter only)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/verify.py` (modify — `_judge`, `_comment_lines` near line 464)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/guards.py` (modify — `inserted_lines` near 241, `_line_ending_guard` near 262, `_removed_lines` near 305)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/traps.py` (modify — caps near lines 99–115)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/limits.py` (create)
+- `plugins/personal-plugin/tools/document-repo/tests/test_verify.py`, `tests/test_guards.py` (modify)
 
 **Description:**
 
-The skill's tool grants cover the transport binary but **not** the interpreter that the shipped fast-fail check and both other providers' extraction steps already invoke. Six other skills in the same plugin grant it, so this is an oversight rather than policy. The prior live verification ran through a standalone probe rather than a real dispatch, which is why this has never surfaced.
-
-The streaming rewrite deepens the dependency, so the grant must land with it.
+A comment-lines judgment builds `difflib.SequenceMatcher(autojunk=False)` 5 times over the same line lists: `_comment_lines`, `_line_ending_guard`, `_removed_lines`, and `inserted_lines`, which `common_guards` and `context_guard` (near line 1128) each call. The cost grows with the number of equal-line pairs; one file in the traps measurements took over 150 s per build. `verify.py` has no byte, line or pair cap. `traps.py` has the caps (`MAX_BYTES` 16 MiB, `MAX_PYTHON_BYTES` 4 MiB, `MAX_DIFF_LINES` 200,000, `MAX_DIFF_PAIRS` 25,000,000, `_matching_pairs` near line 300, a `git_size` pre-read check near line 434), but traps can fall back to `git diff` because traps are advisory; the verifier's proof depends on difflib's opcodes, so it cannot fall back.
 
 **Tasks:**
 
-1. [x] Add the interpreter grant to `allowed-tools`.
-2. [x] Verify no other binary invoked anywhere in the three files lacks a grant.
-3. [x] Verify the frontmatter parses with a full key set after the edit — this frontmatter is a plain scalar list and is exactly the shape that has silently dropped before.
+1. [ ] Compute the opcodes once in `_judge` and pass them to the five consumers. `_split_ends` yields the same content lines as `splitlines()`, so the opcodes are identical.
+2. [ ] Add a test that runs the guard tables through the old and the new path and asserts identical verdicts.
+3. [ ] Move the caps and `_matching_pairs` into `limits.py`. `traps` imports `verify`, so `limits.py` must import neither.
+4. [ ] In the verifiers, check size before reading content (`git_size` for blobs, `lstat` for work-tree files) and refuse an over-cap file with "too large to verify". Add no fallback.
+5. [ ] Optional: inventory marks such files `too_large` so commenters never receive them; if added, document it in the skill.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the frontmatter is parsed THEN the interpreter grant SHALL be present and every pre-existing key SHALL remain
-- [x] Every binary invoked in the three files has a corresponding grant
-- [x] `claude plugin validate plugins/personal-plugin --strict` exits 0
+- [ ] WHEN a file exceeds a cap THEN verification SHALL fail with "too large to verify" before the content is read.
+- [ ] WHEN a file is within the caps THEN its verdict SHALL equal the verdict before this item.
+- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
 
-**Notes:**
+---
 
-A dispatch-time-only failure is the hardest class to catch, because every offline gate passes.
+#### 6.5 Measure again, set the budget, release
 
-#### 6.5 Commit the live probe and add an eval scenario ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
+**Status: PENDING**
 **Model Tier: sonnet**
-**Recommendation Ref:** #216 (verification gap)
-**Depends On:** 6.2
+**Requirement Refs:** Prime 9 (PERF-01)
+**Depends On:** 6.2, 6.3, 6.4
 **Files Affected:**
-- `scripts/` or `tests/live/` (create — owner-run probe)
-- `evals/skills/research-topic.eval.md` (modify)
-
-**Description:**
-
-The prior fix was verified by a probe that extracted the request body and ladder from the shipped files — so it could not pass while those files were broken — and **that probe was never committed**. The single artifact proving the fix existed is gone. Commit this one.
-
-CI holds zero secrets and cannot run it, so it is explicitly owner-run. It needs a negative control: a deliberately-invalid request shape must fail, or the probe proves only that the network works.
-
-Separately, the eval suite has **no scenario for depth, parameters, or the response parse at all** — so a broken parser or a wrong ladder value passes it untouched. Add one.
+- `plugins/personal-plugin/tools/document-repo/tests/test_perf.py` (modify)
+- `plugins/personal-plugin/skills/document-repo/references/commit-protocol.md` (modify — near line 20)
+- `LAB_NOTEBOOK.md` (modify)
+- `plugins/personal-plugin/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` (modify)
+- `plugins/personal-plugin/CHANGELOG.md`, `CHANGELOG.md` (modify)
 
 **Tasks:**
 
-1. [x] Commit a probe that extracts the request shape and ladder from the shipped files rather than restating them.
-2. [x] Give it a negative control that must fail.
-3. [x] Mark it clearly as manual-run, with the zero-secrets constraint stated.
-4. [x] Add an eval scenario covering the parse path and the terminal-reason handling.
+1. [ ] Re-run the timing test on the same synthetic repository and log before and after.
+2. [ ] Tighten `test_git_process_budget` to the measured counts plus a small stated margin.
+3. [ ] Record the measured backstop time next to the 10-minute Bash timeout in `commit-protocol.md`.
+4. [ ] `/bump-version personal-plugin minor` (over-cap files now fail, which is new user-visible behaviour); fill the CHANGELOG entries.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the shipped request shape is broken THEN the probe SHALL fail
-- [x] WHEN the probe's negative control runs THEN it SHALL fail as designed
-- [x] `python3 scripts/check_eval_mapping.py` exits 0 with the new scenario
-- [x] No CI workflow references the probe
+- [ ] WHEN backstop runs over the 1,000-file synthetic repository on the development VM THEN it SHALL finish in under 60 seconds, and the notebook SHALL hold both timings.
+- [ ] WHEN a change raises the per-file git-process count THEN `test_git_process_budget` SHALL fail.
 
-**Notes:**
-
-"Derive it, don't restate it," applied to a probe: extracting from the shipped files is what makes it impossible to pass against a broken tree.
+---
 
 ### Phase 6 Testing Requirements
 
-Every guard gets a fixture **and** a mutation test. This is the phase where the standing rule matters most: a guard that cannot fail is worse than none, and the specific guard at risk here has already been mutation-tested once and would silently regress under a faithful-looking port.
+- [ ] The budget test runs in the default suite; the timing test runs with `-m perf`.
+- [ ] Old-path and new-path verdicts match on every guard table.
+- [ ] `guard_mutants.py` reports 0 result-changing survivors.
 
 ### Phase 6 Completion Checklist
 
-- [ ] All five items COMPLETE
-- [ ] Depth ladder byte-identical to `main` in both files that state it
-- [ ] Cost table byte-identical to `main`
-- [ ] Every accumulator guard has a passing mutation test
-- [ ] Version bumped and CHANGELOG entry added
+- [ ] All work items complete
+- [ ] All tests passing
+- [ ] Measured numbers in the notebook and in `commit-protocol.md`
+- [ ] No regressions introduced
+- [ ] PR merged; merged line in the notebook
 
 ### Definition of Done (Runnable)
-
 <!-- BEGIN DOD -->
 
-| Check | Command | Pass criteria |
-|---|---|---|
-| Accumulator suite | `cd plugins/personal-plugin/tools/research-sse && python -m pytest -q` | exit 0 |
-| Ladder unchanged | `git diff main -- plugins/personal-plugin/references/research-models.md \| grep -E '^[+-]' \| grep -cE '8,?000\|16,?000\|32,?000'` | output `0` |
-| Cost table unchanged | `! git diff main -- plugins/personal-plugin/references/research-models.md \| grep -E '^[+-][^+-]' \| grep -qE '\$[0-9]'` | exit 0 |
-| Interpreter grant present | `python3 -c "import yaml,pathlib,sys; d=yaml.safe_load(pathlib.Path('plugins/personal-plugin/skills/research-topic/SKILL.md').read_text().split('---')[1]); sys.exit(0 if 'python3' in d['allowed-tools'] else 1)"` | exit 0 |
-| Frontmatter integrity | `python3 -c "import yaml,pathlib,sys; d=yaml.safe_load(pathlib.Path('plugins/personal-plugin/skills/research-topic/SKILL.md').read_text().split('---')[1]); sys.exit(0 if {'name','description','allowed-tools'} <= set(d) else 1)"` | exit 0 |
-| Evals | `python3 scripts/check_eval_mapping.py` | exit 0 |
-| Probe is not CI-wired | `! grep -rq 'research-sse-probe\|tests/live' .github/workflows/` | exit 0 |
-| Official validation | `claude plugin validate plugins/personal-plugin --strict` | exit 0 |
-| Release gate | `python3 scripts/check_version_bump.py --base main` | exit 0 |
-| Lint (mirrors CI exactly) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | exit 0 |
+| Check | Command | Pass Criteria |
+|-------|---------|---------------|
+| document-repo suite | `cd plugins/personal-plugin/tools/document-repo && pytest tests/ -v -n auto --cov=document_repo --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90) |
+| Timing run | `cd plugins/personal-plugin/tools/document-repo && pytest tests/test_perf.py -m perf -v` | Exit code 0; seconds logged |
+| Guard mutants | `cd plugins/personal-plugin/tools/document-repo && python3 scripts/guard_mutants.py` | 0 result-changing survivors |
+| Ruff (CI paths) | `uvx ruff@0.14.10 check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/ && uvx ruff@0.14.10 format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/` | Exit code 0 |
+| Injection gate | `python3 scripts/check_injections.py` | Exit code 0 |
+| Release integrity (after commit) | `git fetch origin && python3 scripts/check_version_bump.py --base origin/main` | Exit code 0 |
+| Plugin manifests | `claude plugin validate --strict ./plugins/personal-plugin && claude plugin validate .` | Exit code 0 |
+| Markdown (mirrors CI) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | Exit code 0 |
 
 <!-- END DOD -->
 
 ---
 
-## Phase 7: SKILL.md Body Budget — Fix, Then Gate
+## Phase 7: document-repo run lock and read-only analysis (contract 3)
+
+**Estimated Complexity:** L (~20 files, ~1,500 LOC)
+**Dependencies:** Phase 6
+**Execution Mode:** Sequential
 
 ### Goals
 
-Bring the two over-budget bodies back under the line, then land a gate that is **green on arrival**. A red-on-arrival gate reddens the push build on the default branch and deadlocks subsequent merges — the recorded hazard from a prior gate.
+- Before the owner's approval gate, nothing executes code from the target repository, and no analysis agent has Bash, Write, Edit or web tools (SEC-04).
+- A lock that the tool itself creates, plus a branch check, guards every write into the target (SR-02, D79).
+- Tool contract 3 and the skill text that checks for it ship together in one PR, as personal-plugin 12.0.0.
 
-A ratchet is **rejected on this repo's own precedent**: a count-ratchet was adopted once against 152 pre-existing errors, then retired with the finding that it was scaffolding whose only remaining feature was an escape hatch contradicting the standard it enforced. The entire debt here is two files and 64 excess lines.
+The arch-review report text is gone (Entry 071). The definitions that bind this phase are Entry 074 (near lines 675–676) and D79: one approval gate (D73), no worktree, a tool-held lock, a branch check and a do-not-edit warning.
 
 ### Work Items
 
-#### 7.1 Extract `lab-notebook`'s two verbatim templates ✅ Completed 2026-07-31
+#### 7.1 Run lock: the begin and end subcommands
 
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #238
+**Status: PENDING**
+**Model Tier: opus**
+**Requirement Refs:** Prime 10 (SR-02); D79
 **Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/skills/lab-notebook/SKILL.md` (modify)
-- `plugins/personal-plugin/skills/lab-notebook/references/` (create — two files)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/session.py` (create)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/cli.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/test_session.py` (create)
 
 **Description:**
 
-Two large fenced blocks are pure emit-this-verbatim templates: a ~116-line injection template and a ~98-line notebook-structure skeleton. Both are exactly what the wiki-creation skill already externalizes, and that skill — not the ship skill — is the correct exemplar to copy. It reads its templates at runtime and emits them verbatim, and the audit itself names it as proving the pattern.
+No code in `src/` takes a lock or checks a branch; `commit` takes `pre = HEAD` (near `commit.py` line 637) on whatever branch is checked out. The skill creates the branch with `git switch -c` (SKILL.md near lines 129–130), which fires a committed `post-checkout` hook when `core.hooksPath` points at a tracked directory, before the owner has approved anything. A process ID cannot mark a run as alive, because every tool call is a new process.
 
-Extracting both lands the body around 330 lines with substantial headroom, so this skill never returns to this issue.
+The subcommands have this contract:
 
-Pointers must carry an inline summary of the load-bearing content, so the skill stays executable without pre-reading every reference — the constraint a prior audit established. The skill's existing rotation-reference pointer is the in-file model for that shape.
-
-**Tasks:**
-
-1. [x] Extract both templates into the skill's own references directory.
-2. [x] Replace each with a pointer that **disambiguates the location explicitly** — the two skills that got this right say so in the pointer text, and the ship skill's bare relative path is ambiguous.
-3. [x] Keep the verification checklist inline as the summary, since it references the extracted content.
-4. [x] Confirm the emitted output is byte-identical to what the inline template produced.
-
-**Acceptance Criteria:**
-
-- [x] WHEN the skill runs THEN the content it emits SHALL be byte-identical to the pre-extraction template
-- [x] WHEN a pointer is read THEN it SHALL state unambiguously which directory the reference lives in
-- [x] The body is under 500 lines
-- [x] `python3 scripts/check_injections.py` exits 0
-
-**Notes:**
-
-Byte-identical emission is the acceptance criterion. An extraction that subtly reformats the template changes what the skill writes into other repositories' `CLAUDE.md` files.
-
-#### 7.2 Extract `visual-explainer`'s output samples ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Recommendation Ref:** #238
-**Depends On:** Phase 5.2
-**Files Affected:**
-- `plugins/personal-plugin/skills/visual-explainer/SKILL.md` (modify)
-- `plugins/personal-plugin/skills/visual-explainer/references/` (create)
-
-**Description:**
-
-Three illustrative output samples total roughly 112 lines. Extracting them lands the body near 417 with real headroom.
-
-**Extract illustration only, never logic.** The interaction payloads in this skill are behavioural — the model must emit them — and stay inline. This is the illustration-versus-logic distinction the repo pre-authorized after a prior escalation caused by exactly this ambiguity.
-
-This item depends on Phase 5.2, which edits the same file's environment-variable documentation.
+- `begin --repo R --run-dir D --branch B` requires a clean tree (`git status --porcelain -uall` prints nothing), an absent branch and no lock. It creates `$(git rev-parse --git-common-dir)/document-repo.lock` with `O_CREAT | O_EXCL | O_WRONLY`, plus `O_NOFOLLOW` where the platform has it, holding JSON with `run_dir`, `branch`, `from`, `base`, `host` and `created`. It writes `D/base.txt` and creates the branch with `git -c core.hooksPath=<empty temporary directory> switch -c B` (a directory, not `/dev/null`, because of the Windows leg).
+- `end --repo R --run-dir D` checks that the lock belongs to `D` and removes it. `end --abort` also switches back to `from` with hooks off and deletes the run branch only when it has no commits beyond `base`.
+- When a lock exists, `begin` exits 2 and names the lock's run directory, host and age. `begin --take-over OLD_RUN_DIR` replaces a lock only from the same host; the skill asks the owner first.
 
 **Tasks:**
 
-1. [x] Extract the three output samples to a references file.
-2. [x] Replace each with a one-line pointer carrying an explicit location.
-3. [x] Leave every interaction payload inline.
-4. [x] Confirm Phase 5.2's documentation edit is intact.
+1. [ ] Implement `session.py` and wire `begin` and `end` into the CLI with fixed output key sets.
+2. [ ] Tests: a committed `post-checkout` hook reached through `core.hooksPath` does not run during `begin` (its marker file stays absent); a second `begin` exits 2 and names the first run; two concurrent `begin` calls produce exactly one lock; `end --abort` refuses a branch with commits; `--take-over` from another host is refused.
 
 **Acceptance Criteria:**
 
-- [x] WHEN the body is measured THEN it SHALL be under 500 lines
-- [x] Every interaction payload remains inline
-- [x] Phase 5.2's environment-variable documentation is present and correct
+- [ ] WHEN a lock exists THEN `begin` SHALL exit 2 and name the lock's run directory, host and age.
+- [ ] WHEN `core.hooksPath` points at a tracked directory with a `post-checkout` hook THEN `begin` SHALL create the branch and the hook SHALL NOT run.
+- [ ] WHEN `end --abort` runs on a branch with commits THEN it SHALL keep the branch and exit 2.
+- [ ] WHEN two `begin` calls race THEN exactly one SHALL succeed.
 
-**Notes:**
+---
 
-This file grew past the budget as a side effect of a prior remediation whose replacement blocks were longer than what they replaced. That is the case for the gate, and it belongs in the commit message.
+#### 7.2 Every writer checks the lock and the branch
 
-#### 7.3 Build and wire the budget gate ✅ Completed 2026-07-31
-
-**Status: COMPLETE 2026-07-31**
+**Status: PENDING**
 **Model Tier: opus**
-**Recommendation Ref:** #238 (the gate)
-**Depends On:** 7.1, 7.2
+**Requirement Refs:** Prime 10 (SR-02); D79
+**Depends On:** 7.1
 **Files Affected:**
-- `scripts/check_skill_budget.py` (create)
-- `.github/workflows/validate.yml` (modify — one step)
-- `scripts/pre-commit` (modify — one check)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/commit.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/cli.py` (modify — `build` near line 198, `upsert-section` near 284, `commit` near 372, `backstop` near 408, `keep-local` near 541)
+- `plugins/personal-plugin/tools/document-repo/tests/conftest.py` (modify — a fixture that holds a lock)
+- `plugins/personal-plugin/tools/document-repo/tests/test_commit.py` (modify)
+- `plugins/personal-plugin/tools/document-repo/tests/test_cli.py` (modify)
 
 **Description:**
 
-Build a stdlib-only checker matching the house exemplar's shape: a module docstring carrying the motivating defect and numbered rules, a findings dataclass with a render method, a pure check function separated from an I/O runner with an injectable stream, and a self-test that asserts non-zero exit on every violation class.
-
-**Four design decisions that determine whether it is green on arrival.** Measure the **body** (post-frontmatter), because that is what the rule says — and emit both numbers in any failure. Pin the boundary explicitly and negative-test at 499, 500, and 501, since a boundary bug lives entirely in the unexercised branch. Scope to a **non-recursive** glob over skill directories, mirroring the existing validator's documented reasoning, which also excludes test fixtures. And do **not** extend to commands: they are frozen legacy, and the largest is already over the line — extending scope there is the exact creep that causes the deadlock hazard.
-
-The failure text must state the authoring-quality rationale corrected in Phase 1.2, not the context-economy one.
+Four subcommands write into the target: `commit` (index, HEAD, work tree), `upsert-section`, `build` and `keep-local`. `backstop` proves the branch against `--base`. None of them knows which run it belongs to.
 
 **Tasks:**
 
-1. [x] Write the checker with a self-test that proves it exits non-zero on an over-budget fixture and zero on a compliant one.
-2. [x] Negative-test the boundary at 499/500/501 before wiring.
-3. [x] Wire as a **step** in the existing validation job, never a new job.
-4. [x] Add a pre-commit check that delegates file selection to the script rather than restating it in shell.
-5. [x] Confirm the required-check names are unchanged.
+1. [ ] Add a required `--run-dir` to `commit`, `backstop`, `build`, `upsert-section` and `keep-local`.
+2. [ ] Each exits 2, before touching the target, when the lock is missing, when the lock's `run_dir` differs, or when `git symbolic-ref HEAD` is not the lock's branch. `backstop` also exits 2 when `--base` differs from the lock's `base`.
+3. [ ] Add a conftest fixture that runs `begin` for each test repository, and move the roughly 147 tests in `test_commit.py` onto it. Rework the tests that switch branches (near lines 678 and 978).
 
 **Acceptance Criteria:**
 
-- [x] WHEN a skill body exceeds the budget THEN the gate SHALL exit non-zero and name the file with both body and total line counts
-- [x] WHEN the current tree is checked THEN the gate SHALL exit 0
-- [x] WHEN the self-test runs THEN it SHALL assert non-zero exit on at least one over-budget case
-- [x] The set of required status check names is unchanged from `main`
-- [x] No file under `commands/` is evaluated by the gate
-- [x] Test fixtures are not evaluated
+- [ ] WHEN HEAD is not on the lock's branch THEN `commit` SHALL exit 2 before touching the index.
+- [ ] WHEN the lock belongs to another run directory THEN every writer SHALL exit 2.
+- [ ] WHEN `backstop --base` differs from the lock's base THEN `backstop` SHALL exit 2.
 
-**Notes:**
+---
 
-Green on arrival is the criterion, and it depends on 7.1 and 7.2 landing first. Verify it against the current tree before wiring, not after.
+#### 7.3 Tool contract 3
 
-**Delivered 2026-07-31.** Predicate pinned in the module docstring and in `BODY_LINE_LIMIT = 500`: a body is a violation **iff `body_lines >= 500`**, so 499 passes, 500 fails, 501 fails. All three values are constructed as real fixtures and run through the pure `check_file` — observed `499 -> PASS`, `500 -> FAIL (over by 1)`, `501 -> FAIL (over by 2)`. The self-test carries the same three plus a 900-line file planted under `commands/`, an over-long file under `skills/*/references/`, one under `tests/fixtures/`, one nested a level deeper than `skills/<name>/`, and a no-frontmatter file (measured whole, fail-closed). 4 of 11 cases assert exit 1. `--filter` (the pre-commit delegation point) is asserted to agree with `in_scope()` on every one of those paths, so the hook cannot drift from the gate. Largest real body is 490 lines — 9 lines of headroom.
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 10
+**Depends On:** 7.2
+**Files Affected:**
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/__init__.py` (modify — `CONTRACT_VERSION` near line 29)
+- `plugins/personal-plugin/skills/document-repo/SKILL.md` (modify — version gate near lines 48–49; prose near 34, 67 and 71; output keys near 88–90)
+- `plugins/personal-plugin/skills/document-repo/references/commit-protocol.md` (modify — near lines 14–29, 44 and 118–125)
+- `plugins/personal-plugin/skills/document-repo/references/update-mode.md` (modify — near line 21)
+- `plugins/personal-plugin/tools/document-repo/tests/test_cli.py` (modify)
 
-**Two DoD rows in this item's own table are unreliable, and both were hit.**
+**Description:**
 
-1. `! grep -q 'commands' scripts/check_skill_budget.py` **fails for a correct implementation** (5 hits). The docstring must name `commands/` to explain *why* the exclusion exists, and the self-test case that proves it is named `commands-file-not-evaluated`. The row tests the absence of a word, not the property. Derived replacement, which passes and would catch a real scope leak: `python3 scripts/check_skill_budget.py --self-test` (the planted-`commands/` case is in it), or directly — `printf 'plugins/p/commands/x.md\n' | python3 scripts/check_skill_budget.py --filter` must print nothing.
-2. `... .split('---',2)[2].splitlines()) >= 500` **over-counts every body by exactly one**. `parts[2]` begins with the newline that terminates the closing `---`, so `splitlines()` yields a leading empty element that is not a body line. Measured: the idiom reports 491/489/440 where the gate reports 490/488/439. Both are green today, but at the boundary the row would fail a file the gate passes. Replace it with the gate itself — it is a restatement of an external truth, which is the failure class CLAUDE.md warns about.
+`CONTRACT_VERSION = 2`; only `--version` takes `--expect-contract` (exit 3 on a mismatch). `test_contract.py`, `test_launcher.py` and `test_cli.py` read the constant, so they follow it.
 
-**Not ticked:** the Phase 7 Completion Checklist's "Version bumped and CHANGELOG entry added". This item touches only `scripts/` and `.github/`, so it obliges no bump of its own; the bump owed for 7.1/7.2's `plugins/personal-plugin/` edits belongs to item 8.1, which has not run. Ticking it here would be a false claim in the exact place this phase exists to stop them.
+**Tasks:**
+
+1. [ ] Set `CONTRACT_VERSION = 3`; change the skill's gate to `--expect-contract 3` and the prose that names the contract.
+2. [ ] Document the key sets of `begin` and `end` in the skill, next to the existing output-key list.
+3. [ ] `commit-protocol.md`: document `--run-dir` and the new exit-2 causes. `update-mode.md`: replace the branch step with `begin`.
+4. [ ] Key-set tests for `begin` and `end` that enumerate the keys the tool actually emits and fail on any unknown key.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN the skill meets a contract-2 tool THEN its version gate SHALL stop the run.
+- [ ] WHEN `begin` or `end` emits a key outside the documented set THEN the key-set test SHALL fail.
+
+---
+
+#### 7.4 Read-only analysis before the gate
+
+**Status: PENDING**
+**Model Tier: opus**
+**Requirement Refs:** Prime 10 (SEC-04)
+**Depends On:** 7.3
+**Files Affected:**
+- `plugins/personal-plugin/agents/document-repo-reader.md` (create)
+- `plugins/personal-plugin/skills/document-repo/SKILL.md` (modify — dispatch near lines 105–106 and 150–151)
+- `plugins/personal-plugin/skills/document-repo/references/agent-prompts.md` (modify — self-checks near lines 64–65 and 114–115)
+- `plugins/personal-plugin/skills/document-repo/references/update-mode.md` (modify — steps 6–7)
+- `CLAUDE.md` (modify — the agent-surface sentence; the generated lists come from `update-readme.py`)
+
+**Description:**
+
+Every agent is dispatched as `general-purpose` (SKILL.md near lines 105–106), so the module analysts and the synthesizer read hostile repository text before the gate with every tool, including Bash, Write and WebFetch. Their prompts make them run a `python3 -c` self-check, which is why they need Bash. Write cannot be limited to a directory for a plugin agent: plugin agents honour `tools` and `disallowedTools` but ignore `hooks` and `permissionMode`. A writable agent steered by hostile text could plant `.git/hooks/pre-commit`, which `git status` does not show and which the tool's own commits run. The reader therefore gets `tools: Read, Glob, Grep`, returns its JSON in its final message, and the orchestrator writes that JSON under the run directory.
+
+**Tasks:**
+
+1. [ ] Create the agent with `tools: Read, Glob, Grep` and `model: inherit` (ADR-0005; `check_agent_models.py` enforces tier aliases).
+2. [ ] Dispatch `personal-plugin:document-repo-reader` for the module analysts (prompt 1), the synthesizer (prompt 2) and update-mode steps 6–7. If the agent is unavailable, stop; never fall back to `general-purpose`.
+3. [ ] Delete the `python3 -c` self-checks from both prompts; `assemble` already validates the JSON.
+4. [ ] After analysis, run `git -C <target> status --porcelain -uall`; any output stops the run before the gate.
+5. [ ] Measure the size of the returned JSON on a real or synthetic repository before relying on this design (U8). If the analyses would push the orchestrator past roughly 100K tokens, switch to a tool-mediated write: a `put` subcommand that reads stdin and writes only inside the locked run directory, granted to the reader as a scoped Bash pattern, if the agent `tools` field accepts one.
+6. [ ] Update CLAUDE.md's agent-surface sentence (nine arch-review agents plus `sre-operator`, now plus `document-repo-reader`) and run `python3 scripts/update-readme.py`.
+7. [ ] Record the accepted residual in SKILL.md and as a new GitHub issue: commenters after the gate still run as `general-purpose` with Bash.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN analysis agents run before the gate THEN they SHALL have no Bash, Write, Edit or web tool.
+- [ ] WHEN the target's work tree changes during analysis THEN the skill SHALL stop before the gate.
+- [ ] WHEN `python3 scripts/check_agent_models.py` runs THEN it SHALL exit 0.
+
+---
+
+#### 7.5 Owner-approved commands and begin/end in the skill flow
+
+**Status: PENDING**
+**Model Tier: opus**
+**Requirement Refs:** Prime 10 (SEC-04, SR-02)
+**Depends On:** 7.4
+**Files Affected:**
+- `plugins/personal-plugin/skills/document-repo/SKILL.md` (modify — near lines 129–130, 138–139, 160, 166 and 208)
+- `plugins/personal-plugin/skills/document-repo/references/update-mode.md` (modify — near line 21)
+- `plugins/personal-plugin/skills/document-repo/references/commit-protocol.md` (modify)
+
+**Description:**
+
+Command discovery reads prose and CI workflow files (SKILL.md near line 138), and the baseline runs those commands before the gate (near line 139, and update-mode near line 21), so a hostile repository runs its own code before the owner sees anything. The gate shows "Baseline failures" (near line 160). The Stop path runs `git switch -` (near line 166), which fires `post-checkout` again.
+
+**Tasks:**
+
+1. [ ] Drop CI workflow files as a command source.
+2. [ ] At the gate, list each proposed command verbatim with its source `file:line`, and ask the owner which to run with a multi-select AskUserQuestion. The gate line "Baseline failures" becomes "Proposed commands".
+3. [ ] Run the baseline after approval and before Phase 2 step 4 (near line 208), and only the approved commands.
+4. [ ] Replace `git switch -c` with `begin`, and the Stop path's `git switch -` with `end --abort`. Route any `git checkout HEAD -- <path>` restore through the tool with hooks off, or delete it if the flow no longer needs it.
+5. [ ] Add "do not edit files or switch branches in the target during the run" at Setup and at the gate.
+6. [ ] Remove `allowed-tools` grants the skill no longer uses. Narrowing `allowed-tools` is a MAJOR change (D44).
+
+**Acceptance Criteria:**
+
+- [ ] WHEN the gate is shown THEN it SHALL list every proposed command verbatim with its source, and no proposed command SHALL have run.
+- [ ] WHEN the owner approves a subset THEN only that subset SHALL run, after the gate.
+- [ ] WHEN the owner stops at the gate THEN the skill SHALL run `end --abort` and leave the original branch checked out with no lock.
+
+---
+
+#### 7.6 Evals, an end-to-end hostile-hook proof, release 12.0.0
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** Prime 10
+**Depends On:** 7.5
+**Files Affected:**
+- `evals/skills/document-repo.eval.md` (modify)
+- `LAB_NOTEBOOK.md` (modify)
+- `plugins/personal-plugin/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` (modify)
+- `plugins/personal-plugin/CHANGELOG.md`, `CHANGELOG.md`, `README.md` (modify)
+
+**Tasks:**
+
+1. [ ] Eval S1 (near line 25): "creates no branch" also means "creates no lock". Eval S2 (near lines 35–37): the gate shows proposed commands, and Stop runs `end --abort`.
+2. [ ] New scenarios: a hostile `post-checkout` hook, a hostile command in a CI workflow, a branch switched mid-run, and a stale lock.
+3. [ ] End-to-end proof on a throwaway repository whose `core.hooksPath` points at a tracked `post-checkout` hook that writes a marker file: run the skill to the gate and confirm the marker is absent; switch branches mid-run and confirm the next `commit` exits 2. Log both in the notebook.
+4. [ ] `/bump-version personal-plugin major` (12.0.0, D44). The CHANGELOG lists the breaking changes: contract 3, required `--run-dir`, read-only analysis agents, commands approved at the gate.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN the skill runs on the hostile-hook repository THEN the marker file SHALL be absent at the gate.
+- [ ] WHEN the branch is switched mid-run THEN the next `commit` SHALL exit 2.
+- [ ] WHEN `python3 scripts/check_eval_mapping.py` runs THEN it SHALL exit 0.
+
+---
 
 ### Phase 7 Testing Requirements
 
-Negative-test before wiring, against deliberately-bad input, and confirm non-zero exit. This repo has shipped three guards that could not fail; the boundary case is where the fourth would hide.
+- [ ] Lock, branch and base refusals exit 2 for every writer.
+- [ ] A committed `post-checkout` hook never runs during `begin` or `end --abort`.
+- [ ] The end-to-end hostile-hook proof is logged.
 
 ### Phase 7 Completion Checklist
 
-- [x] All three items COMPLETE
-- [x] Gate green against the current tree — 40 skill bodies checked, 0 over budget, largest 490 (9 lines of headroom)
-- [x] Required check names unchanged — the gate is a STEP in the existing `plugin-validate` job; `git diff main` removes or alters no `name:` line and adds exactly one
-- [ ] Version bumped and CHANGELOG entry added — **deferred to item 8.1 by design**; 7.3 touches no `plugins/` path, and the bump owed for 7.1/7.2 is 8.1's deliverable
+- [ ] All work items complete
+- [ ] All tests passing
+- [ ] Skill, references, evals, CLAUDE.md and README updated
+- [ ] No regressions introduced
+- [ ] One PR merged; merged line in the notebook; residual issue filed
 
 ### Definition of Done (Runnable)
-
 <!-- BEGIN DOD -->
 
-| Check | Command | Pass criteria |
-|---|---|---|
-| Gate green on arrival | `python3 scripts/check_skill_budget.py` | exit 0 |
-| Gate can fail | `python3 scripts/check_skill_budget.py --self-test` | exit 0, output asserts ≥1 case expecting exit 1 |
-| No skill body over budget | `python3 scripts/check_skill_budget.py` | exit 0. **Row corrected during execution.** As authored it re-implemented the measurement inline via `.split('---',2)[2].splitlines()`, which **over-counts every body by exactly one** — `parts[2]` begins with the newline terminating the closing `---`, so `splitlines()` yields a leading empty element (measured: idiom 491/489/440 vs gate 490/488/439). Green either way today, but at the boundary it would fail a file the gate passes. A row that restates an external truth drifts into disagreeing with it; use the gate itself. |
-| Commands not in scope | `printf 'plugins/p/commands/x.md\n' \| python3 scripts/check_skill_budget.py --filter` | prints nothing. **Row corrected during execution.** As authored it was `! grep -q 'commands' scripts/check_skill_budget.py`, which **fails for a correct implementation** — the module docstring must name `commands/` to explain why they are excluded, and the self-test case is literally named `commands-file-not-evaluated` (5 legitimate hits). The derived property is that the glob does not match a `commands/` path, which `--self-test` also proves by planting a 900-line command file. |
-| Required check names unchanged | `git diff main -- .github/workflows/validate.yml \| grep -E '^[+-]\s+(name\|jobs):' \| grep -vc 'Check SKILL.md body budget'` | output `0` |
-| Injections | `python3 scripts/check_injections.py` | exit 0 |
-| Official validation | `claude plugin validate plugins/personal-plugin --strict` | exit 0 |
-| Release gate | `python3 scripts/check_version_bump.py --base main` | exit 0 |
-| Lint (mirrors CI exactly) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | exit 0 |
+| Check | Command | Pass Criteria |
+|-------|---------|---------------|
+| document-repo suite | `cd plugins/personal-plugin/tools/document-repo && pytest tests/ -v -n auto --cov=document_repo --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90) |
+| Guard mutants | `cd plugins/personal-plugin/tools/document-repo && python3 scripts/guard_mutants.py` | 0 result-changing survivors |
+| Agent models | `python3 scripts/check_agent_models.py` | Exit code 0 |
+| Eval mapping | `python3 scripts/check_eval_mapping.py` | Exit code 0 |
+| Injection gate | `python3 scripts/check_injections.py` | Exit code 0 |
+| Python invocations | `python3 scripts/check_python_invocations.py` | Exit code 0 |
+| Skill budget | `python3 scripts/check_skill_budget.py` | Exit code 0 |
+| README in sync | `python3 scripts/update-readme.py --check` | Exit code 0 |
+| Ruff (CI paths) | `uvx ruff@0.14.10 check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/ && uvx ruff@0.14.10 format --check plugins/*/tools/*/src/ plugins/*/tools/*/tests/ tests/ plugins/*/tools/*/run.py scripts/` | Exit code 0 |
+| Release integrity (after commit) | `git fetch origin && python3 scripts/check_version_bump.py --base origin/main` | Exit code 0 |
+| Plugin manifests | `claude plugin validate --strict ./plugins/personal-plugin && claude plugin validate .` | Exit code 0 |
+| Markdown (mirrors CI) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | Exit code 0 |
 
 <!-- END DOD -->
 
 ---
 
-## Phase 8: Release and Issue Reconciliation
+## Phase 8: Windows legs and required checks
+
+**Estimated Complexity:** L (~15 files, ~600 LOC)
+**Dependencies:** Phase 7 (item 8.1 needs only Phase 3)
+**Execution Mode:** Sequential
 
 ### Goals
 
-Ship the versions and close the issues with their corrections recorded, so the next reader does not re-derive the refuted claims.
+- "Sewing Patternlib Tests (windows-latest)" and "Document Repo Tests (windows-latest)" pass.
+- Five proven checks become required: 17 → 22 (D83, issue #245).
 
 ### Work Items
 
-#### 8.1 Version bump and CHANGELOG ✅ Completed 2026-07-31
+#### 8.1 patternlib on windows-latest
 
-**Status: COMPLETE 2026-07-31**
+**Status: PENDING**
 **Model Tier: sonnet**
-**Depends On:** Phases 1–7
+**Requirement Refs:** A31; D83
+**Depends On:** None
 **Files Affected:**
-- `plugins/personal-plugin/.claude-plugin/plugin.json`, `plugins/slide-gen/.claude-plugin/plugin.json`, `plugins/bpmn-plugin/.claude-plugin/plugin.json` (modify as applicable)
-- `.claude-plugin/marketplace.json` (modify)
-- Per-plugin `CHANGELOG.md` files and root `CHANGELOG.md` (modify)
+- `.github/workflows/test.yml` (modify — patternlib job near lines 239–277)
+- `plugins/sewing/skills/make-pattern/SKILL.md` (modify — known limits)
+- `plugins/sewing/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `plugins/sewing/CHANGELOG.md`, `CHANGELOG.md` (modify — only if SKILL.md changes)
 
 **Description:**
 
-Bump only the plugins with genuine changes; never issue an empty coordinated bump. `slide-gen` and `bpmn-plugin` change only if Phase 3 touched their skills.
+The patternlib job runs on Ubuntu only and installs poppler with `apt-get`. The tests skip without `pdftoppm` (`tests/test_core.py` near line 20), so a Windows leg without poppler would fall below the coverage floor of 90. Chocolatey is preinstalled on windows-latest and has a `poppler` package; `core.py` already uses `tempfile.gettempdir()`, lists the `C:/Windows/Fonts` fonts and gives a Windows install hint. OpenCV's `cv2.imread` cannot open a path with non-ASCII characters on Windows.
 
 **Tasks:**
 
-1. [ ] Determine which plugins actually changed, from the diff.
-2. [ ] Bump each changed plugin in both its manifest and the marketplace file.
-3. [ ] Add a CHANGELOG entry per bumped plugin plus a root entry.
-4. [ ] State the three doctrine corrections explicitly in the entries — they are the most valuable output and would otherwise be invisible.
+1. [ ] Add `windows-latest` to the matrix. The job name stays "Sewing Patternlib Tests (${{ matrix.os }})", so the Ubuntu context keeps its name.
+2. [ ] Run the `apt-get` step only on Linux; on Windows run `choco install poppler --version <pinned> -y --no-progress` and add poppler's `bin` directory to `GITHUB_PATH`. Pick the newest version that Chocolatey lists and pin it.
+3. [ ] Iterate in a draft PR. If a render differs, widen a tolerance only with the reason written in the test.
+4. [ ] Add to the skill's known limits: on Windows, keep the PDF and work directory on an ASCII-only path, because OpenCV cannot open other paths there.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the release gate runs THEN every changed plugin SHALL be bumped with a matching CHANGELOG entry
-- [ ] No unchanged plugin is bumped
-- [ ] Manifest and marketplace versions agree for every plugin
+- [ ] WHEN CI runs THEN "Sewing Patternlib Tests (windows-latest)" SHALL pass with coverage at or above 90.
+- [ ] WHEN CI runs THEN "Sewing Patternlib Tests (ubuntu-latest)" SHALL keep its name and pass.
 
-#### 8.2 Close the five issues with corrections ✅ Completed 2026-07-31
+**Notes:**
 
-**Status: COMPLETE 2026-07-31**
-**Model Tier: sonnet**
-**Depends On:** 8.1
-**Files Affected:**
-- `LAB_NOTEBOOK.md` (modify — living sections)
-
-**Description:**
-
-Each issue closes with its corrections recorded, not silently. Several carry findings that invert what was filed, and a bare "fixed" comment would leave the wrong premise as the last word.
-
-**Do not rely on a comma-separated closing list in the pull request body** — it closes only its leading entries, which left ten issues open on a prior merge. Write the keyword before each number, or close by hand and verify the count.
-
-**Tasks:**
-
-1. [ ] Comment on each issue with its verdict and the evidence, including the refutations.
-2. [ ] File a follow-up for the effort A/B measurement, noting the confound is now removed.
-3. [ ] File a follow-up for the tier-boundary replay experiment, deliberately not run.
-4. [ ] Update the notebook's living sections: Decision Log, Action Items, Current Baseline, open backlog count.
-5. [ ] Verify the closed count by listing, not by trusting the merge.
-
-**Acceptance Criteria:**
-
-- [ ] WHEN the issue list is queried after merge THEN the open count SHALL match the predicted set exactly
-- [ ] Every closed issue carries a comment stating what was refuted
-- [ ] Follow-up issues exist for both deliberately-deferred measurements
-- [ ] The Current Baseline reflects the shipped versions
-
-### Phase 8 Completion Checklist
-
-- [ ] Both items COMPLETE
-- [ ] Open issue count verified by listing
-- [ ] Living sections current
-
-### Definition of Done (Runnable)
-
-<!-- BEGIN DOD -->
-
-| Check | Command | Pass criteria |
-|---|---|---|
-| Release gate | `python3 scripts/check_version_bump.py --base main` | exit 0 |
-| Version sync | `python3 -c "import json,pathlib,sys; m={p['name']:p['version'] for p in json.loads(pathlib.Path('.claude-plugin/marketplace.json').read_text())['plugins']}; bad=[n for n,v in m.items() if json.loads(pathlib.Path(f'plugins/{n}/.claude-plugin/plugin.json').read_text())['version']!=v]; print(bad); sys.exit(1 if bad else 0)"` | exit 0 |
-| Inventory | `python3 scripts/update-readme.py --check` | exit 0 |
-| Lint (mirrors CI exactly) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | exit 0 |
-
-<!-- END DOD -->
+Item 8.1 can start any time after Phase 3, which moves every job to setup-python v7. Starting early gives the leg more runs on `main` before item 8.3.
 
 ---
 
-## Risk Register
+#### 8.2 document-repo on windows-latest
 
-| Risk | Phase | Severity | Mitigation |
-|---|---|---|---|
-| The refusal guard silently dies when the terminal reason relocates under streaming | 6 | **Critical** | **Mitigated both sides (2026-07-31).** 6.1: the fixture was written first and run red before the accumulator existed; the guard reads `message_delta`, is mutation-tested fail-first (`G1`, `G11`), and `naive_top_level_stop_reason` asserts the old top-level lookup finds nothing. 6.2: the leg branches on `$ACC_EXIT` alone — the payload-inspection block is deleted outright and the section contains **zero** occurrences of the old field name, so there is no surviving lookup to go quiet. Verified live: the refusal fixture returns 4 and the leg discards its 18 characters of partial refusal text rather than writing them. **Fully mitigated (2026-07-31).** 6.3 reconciled both of the skill body's silent-failure restatements (the Provider Deltas row and the Error Handling table row) plus the model reference's mode row and rationale to the exit-status mechanism; no surviving reference to the old top-level `stop_reason` field remains in either file |
-| Transport-failure detection lost across the new pipe | 6 | High | **Mitigated (2026-07-31).** `PIPE=("${PIPESTATUS[@]}")` immediately after the pipeline. Negative-tested against the case that would otherwise hide: a transport emitting a *complete-looking* stream and then exiting 28 — the shipped form fails the leg and discards the body, the naive `$?` form reports success |
-| Budget gate red on arrival deadlocks the default branch | 7 | High | **Mitigated (2026-07-31).** Both over-budget files were fixed in 7.1/7.2 first, and the gate was run against the real tree **before** the workflow step existed: 40 bodies, 0 findings, largest 490 lines. Scope exclusion of `commands/` is a tested property, not a comment — `--self-test` plants a 900-line file under a `commands/` directory (the largest real command, `implement-plan.md`, is 520 lines and would redden `main`'s own push build) and asserts it is neither globbed nor evaluated even when passed explicitly. Wired as a STEP in the existing `plugin-validate` job, so no new required check appears (D28/PLAT-012) |
-| Tier prose names a model generation, recreating the staleness class | 5 | High | Explicit acceptance criterion and a DoD check on the diff |
-| `plan-improvements.md` edits from three issues collide | 2, 4 | Medium | Phases serialized; each item lists the regions it must not touch; DoD asserts untouched regions byte-identical |
-| Extraction changes what a skill emits into other repositories | 7 | Medium | Byte-identical emission is the acceptance criterion, not a side note |
-| Backward-compatibility break in the model knob | 5 | Medium | Unset override must be behaviourally identical to today, tested directly |
-| Documenting the keyword mechanism re-triggers it | 1, 2 | Low | Explanations live in commit messages and the notebook, never in a component body |
+**Status: PENDING**
+**Model Tier: opus**
+**Requirement Refs:** A27 (Windows half); D83
+**Depends On:** None
+**Files Affected:**
+- `.github/workflows/test.yml` (modify — document-repo job near lines 296–345 and the comment near 279–295)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/` (modify — where a failure is a product bug)
+- `plugins/personal-plugin/tools/document-repo/tests/` (modify — where a failure is a test assumption)
+- `plugins/personal-plugin/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `plugins/personal-plugin/CHANGELOG.md`, `CHANGELOG.md` (modify — only if `src/` changes)
 
-## Unknowns
+**Description:**
 
-| Unknown | Severity | Affects | Resolution strategy |
-|---|---|---|---|
-| Whether frontmatter outranks the session effort value, or the reverse | Low | Phase 3 framing | Does not change any action — "do not add `effort: high`" holds either way. The plan asserts only the no-op claim, never the removes-user-control claim |
-| Whether the real API completes at the top effort tiers within the transport budget | Medium | #216 follow-up only | Out of scope — the ladder is unchanged. The committed probe makes it answerable later |
-| Placement of the refusal category under streaming | Medium | Phase 6.1 | **RESOLVED 2026-07-31 by design, not by discovery — still unknown, and no longer needs to be known.** `find_refusal_category` does a depth-bounded search for a `stop_details` (then `refusal`) object anywhere in the terminal event instead of hard-coding a path, and a null/absent category surfaces as `category=unknown` without downgrading the refusal. Four fixtures pin it: category present, category null, `stop_details` absent entirely, and `stop_details` in an unexpected position. Mutation `G10` (collapsing the search to depth 0) flips the row to failing |
-| Whether the keyword mechanism's feature gate stays on | Low | Phase 1.1 | Recorded as current behaviour, not a stable contract |
+The job comment says the suite has never run on Windows. Emulating Windows text mode on macOS failed 45 tests: `Path.write_text` produces CRLF, git hook scripts gain a CR after the shebang, and the JS/TS tests edit with LF bytes over a CRLF base. The POSIX file-mode and symlink tests already carry a `skipif`. Phase 5's runner already has its Windows process-tree branch.
 
-## Scope Boundaries
+**Tasks:**
 
-**In scope:** the corrections and fixes above for #200, #199, #238, #216, #198.
+1. [ ] Add `windows-latest` to the matrix. The job name stays, so "Document Repo Tests (ubuntu-latest)" keeps its name and "Document Repo Tests (windows-latest)" starts as a non-required check.
+2. [ ] Make Node, TypeScript, Playwright and Chromium install on Windows; adjust any Linux-only step with `if: runner.os == 'Linux'`.
+3. [ ] Classify each failure as a product bug (fix in `src/`, for example by writing bytes or passing `newline=""`) or a test assumption (fix the test, for example by writing hooks with `newline="\n"` and comparing bytes). Iterate in a draft PR.
+4. [ ] Replace the "Ubuntu only, deliberately" comment with the Windows facts.
+5. [ ] If `src/` changed: run `guard_mutants.py`, then `/bump-version personal-plugin patch` and fill the CHANGELOG entries.
 
-**Explicitly NOT in scope:**
+**Acceptance Criteria:**
 
-- **The depth ladder change in #216** — owner decision; current guidance for the default model argues against the filed direction.
-- **The tier-boundary replay experiment** — owner decision; the one change the evidence supports ships without it.
-- **The effort A/B on the two top-tier planners** — remains open as a measurement task. Phase 2.2 removes its confound, which is a precondition for it ever being valid.
-- **All three `effort: high` additions from #199** — no-ops.
-- **`sonnet-implementer.md`** — its escalation clause is already correctly qualified.
-- **`prime`, `finish-document`, `consolidate-documents`, `define-questions`** — misfiled or exemplars.
-- **`commands/` line budgets** — frozen legacy; extending the gate there is the deadlock hazard.
-- **The historical audit report** — editing it to remove findings it genuinely made would falsify the record.
-- **Any default model value in `visual-explainer`** — the economic case rests on a premium that does not reach the assumed figure until after 2026-08-31.
+- [ ] WHEN CI runs THEN "Document Repo Tests (windows-latest)" SHALL pass.
+- [ ] WHEN a test writes a git hook THEN the hook SHALL have LF line endings on every operating system.
+- [ ] WHEN `src/` changed THEN the Ubuntu leg SHALL stay green and `guard_mutants.py` SHALL report 0 result-changing survivors.
 
-**Recommended follow-up work:** the two deferred measurements; `explain-project` and `accessibility-annotator` banner reduction (both under budget, ~27% and ~34% of their files are decorative comments); `release-plugin`'s fifteen still-inline output templates; and the ambiguous relative pointer in the ship skill.
+**Notes:**
+
+U3: if the port grows past twice the estimate, stop, log the remaining failures, and split them into a follow-up issue. Do not merge a red leg, and do not hide failures with `xfail`.
+
+---
+
+#### 8.3 Promote the proven checks to required
+
+**Status: PENDING**
+**Model Tier: sonnet**
+**Requirement Refs:** issue #245; A31; D83
+**Depends On:** 8.1, 8.2
+**Files Affected:**
+- `SECURITY.md` (modify)
+- `LAB_NOTEBOOK.md` (modify — baseline, A27, A31)
+
+**Description:**
+
+A required check cannot be added in the PR that creates its job, or that PR deadlocks (D28). Entry 072 records the method used last time: the branch-protection API, after a backup of the protection JSON. The five checks to promote are "Research SSE Tests (ubuntu-latest)", "Research SSE Tests (windows-latest)", "Sewing Patternlib Tests (ubuntu-latest)", "Sewing Patternlib Tests (windows-latest)" and "Document Repo Tests (windows-latest)".
+
+**Tasks:**
+
+1. [ ] Wait until each of the five checks has passed on at least two runs on `main`.
+2. [ ] Take the exact names from a green `main` commit, never from this plan: `gh api repos/davistroy/claude-marketplace/commits/<sha>/check-runs --jq '.check_runs[].name'`.
+3. [ ] Back up: `gh api repos/davistroy/claude-marketplace/branches/main/protection > ~/backups/claude-marketplace-protection-<date>.json`, and record the path in the notebook.
+4. [ ] Add the five contexts with the API calls that Entry 072 used.
+5. [ ] Read the protection back and confirm 22 contexts.
+6. [ ] Update SECURITY.md and the notebook baseline; close issue #245 (`gh issue close 245 --comment "<what was promoted>"`); close A31; leave A27 open only for owner action O2.
+
+**Acceptance Criteria:**
+
+- [ ] WHEN the protection API is read after the change THEN it SHALL list 22 contexts, including the five new names.
+- [ ] WHEN the next PR opens THEN all 22 required checks SHALL report on it.
+- [ ] WHEN anything goes wrong THEN the saved context list SHALL restore the previous 17 through the same API.
+
+---
+
+### Phase 8 Testing Requirements
+
+- [ ] Both new Windows legs pass on a PR and on at least two `main` runs before promotion.
+
+### Phase 8 Completion Checklist
+
+- [ ] All work items complete
+- [ ] All tests passing
+- [ ] SECURITY.md and the notebook baseline show 22 required checks
+- [ ] No regressions introduced
+- [ ] Issue #245 closed; A31 closed; A27 reduced to owner action O2
+
+### Definition of Done (Runnable)
+<!-- BEGIN DOD -->
+
+| Check | Command | Pass Criteria |
+|-------|---------|---------------|
+| patternlib suite (local) | `cd plugins/sewing/tools/patternlib && pytest tests/ -v -n auto --cov=patternlib --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90) |
+| document-repo suite (local) | `cd plugins/personal-plugin/tools/document-repo && pytest tests/ -v -n auto --cov=document_repo --cov-branch --cov-report=term-missing && mypy src/ --ignore-missing-imports` | Exit code 0 (coverage floor 90) |
+| Windows legs on main | `gh run list --workflow test.yml --branch main --limit 2 --json conclusion,headSha` | Both runs concluded `success` after items 8.1 and 8.2 merged |
+| Required checks | `gh api repos/davistroy/claude-marketplace/branches/main/protection --jq '.required_status_checks.contexts[]'` | 22 lines, including the five promoted names |
+| Release integrity (after commit) | `git fetch origin && python3 scripts/check_version_bump.py --base origin/main` | Exit code 0 |
+| Markdown (mirrors CI) | `npx markdownlint-cli@0.45.0 '**/*.md' --ignore 'node_modules/**' --ignore '.git/**' --ignore 'output/**' --ignore 'tests/fixtures/**'` | Exit code 0 |
+
+<!-- END DOD -->
+
+<!-- END PHASES -->
+
+---
+
+<!-- BEGIN TABLES -->
+
+## Parallel Work Opportunities
+
+| Work Item | Can Run With | Notes |
+|-----------|--------------|-------|
+| 3.1 | 3.2–3.5 | Closing PRs changes no files |
+| 3.3 | 3.4, 3.5 | Workflow pins and pyproject files do not overlap; separate PRs |
+| 4.1, 4.2, 4.3 | Each other | Three tools with no shared file; item 4.4 waits for all three |
+| 8.1 | Phases 4–7 | Touches only the patternlib CI job and the sewing skill; start after Phase 3 |
+
+Never give one file to two concurrent agents: two parallel agents once both reported PASS on one file while the tree kept neither change (Entry 068).
+
+---
+
+## Risk Mitigation
+
+| Risk | Likelihood | Impact | Mitigation Strategy | Status |
+|------|------------|--------|---------------------|--------|
+| Phase 7 breaks the document-repo flow (skill flow plus ~147 commit tests change) | Med | High | One PR; end-to-end hostile-hook proof; key-set tests; rollback is a revert, which restores contract 2 | Open |
+| A timeout or batching change makes verification pass a file it should fail | Med | High | Timeouts raise; per-helper timeout tests; `guard_mutants.py` at 0 result-changing survivors after Phases 5, 6 and 7 | Open |
+| A default timeout is too short and fails valid work (4,096-token Claude calls, slow commit hooks) | Med | Med | Defaults derived from the largest call (visual-explainer 180 s, commit 300 s); each value is a named constant or setting | Open |
+| Dependabot PRs conflict when merged out of order | Med | Low | Fixed order in item 3.2; `strict=false`, so no forced rebases; pyproject PRs batched in item 3.4 | Open |
+| setup-python v7 changes behaviour in a job | Low | Med | Every use passes only `python-version` and `cache`; release notes re-read in item 3.3 | Open |
+| Branch-protection change blocks merges | Low | High | Promote only checks green on `main`; never in the PR that creates a job; backup JSON first; restore the saved context list | Open |
+| A deleted branch held unmerged work | Low | Med | Per-path content check before deletion; tip SHAs in the notebook; `refs/pull/N/head` keeps the commits | Open |
+| The lockfile exemption ships a lockfile change unseen by users | Low | Low | By design: no skill installs from a lockfile (checked 2026-12-09); CI still audits every lockfile | Open |
+| Read-only analysis moves large JSON through the orchestrator's context | Med | Med | Measure first (U8); a tool-mediated `put` is the fallback | Open |
+
+---
+
+## Unknowns Register
+
+| ID | Unknown | Severity | Affects | Resolution Strategy | Status |
+|----|---------|----------|---------|---------------------|--------|
+| U1 | Does Dependabot open npm version PRs for a manifest with no lockfile? | Low | Item 2.5 | Check after the first weekly run; if nothing appears, add a lockfile with `npm install --package-lock-only` | Open |
+| U2 | Does `git hash-object --stdin-paths` apply the same per-path filters as `--path`? | Medium | Item 6.3 | Write the test first; keep per-file hashing unless the test proves it | Open |
+| U3 | How large is the document-repo Windows port? | Medium | Item 8.2 | Do it last; stop and split at twice the estimate | Open |
+| U4 | Exact wording of PERF-01..03 and SEC-04/SR-02 (the report is lost) | Low | Phases 6, 7 | Entry 074 and D79 are binding; Entry 079 records the inference | Accepted |
+| U5 | Will Chocolatey's poppler render within the test tolerances? | Medium | Item 8.1 | Pin the version; widen a tolerance only with a written reason; conda-forge poppler as the fallback | Open |
+| U6 | Can a plugin synced from the claude.ai account be removed locally? | Low | Owner action O1 | The owner checks the account's plugin settings | Open |
+| U7 | Does `uv pip compile` of document-repo's dev extra audit cleanly in CI? | Low | Item 3.5 | Try it in the release PR; log the result | Open |
+| U8 | How much JSON do the readers return, and does an agent's `tools` field accept a scoped Bash pattern? | Medium | Item 7.4 | Measure on a real repository; check the agent-field documentation before the fallback | Open |
+| U9 | Does any CI job run `check_version_bump.py --self-test` today? | Low | Item 2.2 | Search `tests/` and both workflows; add a step if none does | Open |
+
+---
+
+## Success Metrics
+
+- [ ] All 8 phases merged, each with every required check green.
+- [ ] Issues #243, #244, #245 and #246 closed; A25 and A31 closed; A27 reduced to owner action O2; owner actions O1–O3 handed over.
+- [ ] None of the 18 Dependabot PRs listed on 2026-12-09 still open.
+- [ ] `pip-audit` clean on every tracked lockfile and on document-repo's dev extra.
+- [ ] Required checks: 22.
+- [ ] document-repo backstop over 1,000 synthetic files in under 60 seconds, with before and after numbers in the notebook.
+- [ ] No subprocess call in task-sync or document-repo `src/` without a timeout (AST tests).
+
+---
+
+## Appendix: Requirement Traceability
+
+| Requirement | Source | Phase | Work Item |
+|-------------|--------|-------|-----------|
+| Prime 1: notebook drift; archive plan v14 | 2026-12-09 prime | 1 | 1.1 (archive done in Entry 079) |
+| Prime 2: stale branches | 2026-12-09 prime | 1 | 1.2 |
+| Prime 3: task-sync `gh` has no timeout | 2026-12-09 prime | 4 | 4.1, 4.2, 4.3 |
+| Prime 4: open Dependabot PRs; pydantic lockstep | 2026-12-09 prime | 3 | 3.1–3.5 |
+| Prime 5: ruff scope, first-party list, root pytest config, audit gaps, root coverage | 2026-12-09 prime | 2, 3 | 2.1, 2.3, 2.4, 3.5 |
+| Prime 6: README, SECURITY.md, slide-gen description | 2026-12-09 prime | 1 | 1.3, 1.4 |
+| Prime 7: document-repo git calls without timeouts | 2026-12-09 prime | 5 | 5.1–5.5 |
+| Prime 8: vendored Mermaid has no update watch | 2026-12-09 prime | 2 | 2.5 |
+| Prime 9: document-repo PERF-01..03 | 2026-12-09 prime; Entry 074 | 6 | 6.1–6.5 |
+| Prime 10: document-repo SEC-04 and SR-02, contract 3 | 2026-12-09 prime; Entry 074; D79 | 7 | 7.1–7.6 |
+| Prime 11: A27 acceptance and Windows | 2026-12-09 prime; Entry 070 | 1, 8 | 1.1, 8.2; owner actions O2, O3 |
+| Prime 11: A31 sewing Windows leg and promotion | 2026-12-09 prime; Entry 078 | 8 | 8.1, 8.3; owner action O1 |
+| Prime 11: A25 exemption consequence | 2026-12-09 prime | 2 | 2.2 |
+| D82: lockfiles exempt from the bump rule | Entry 079 | 2 | 2.2 |
+| D83: Windows port in scope, then promotion | Entry 079 | 8 | 8.1, 8.2, 8.3 |
+| D84: `examples/` no longer exempt | Entry 079 | 2 | 2.2 |
+| Issue #243: summarize-feedback `find ~` fallback | GitHub | 1 | 1.5 |
+| Issue #244: root CHANGELOG drift | GitHub | 1, 2 | 1.5 (entry), 2.2 (guard) |
+| Issue #245: promote research-sse | GitHub | 8 | 8.3 |
+| Issue #246: no-op `effort: high` in the planning template | GitHub | 1 | 1.5 |
+| Finding: visual-explainer dev lock pins cryptography 49.0.0 | Entry 079 | 3 | 3.5 |
+| Finding: Dependabot does not watch task-sync or research-sse | Entry 079 | 2 | 2.4 |
+| Finding: `_base_mode` timeout would pass the mode check | Entry 079 | 5 | 5.4 |
+| Finding: `--no-verify` comment names the wrong hooks | Entry 079 | 5 | 5.5 |
+| Out of scope: issues #241 and #242 (paid experiments), #169–#171 (v2 ideas), the Windows laptop run | Entry 079 | — | Owner action O2 for the laptop run |
+
+<!-- END TABLES -->
+
+---
+
+*Implementation plan generated by Claude on 2026-12-09 11:40:00*
+*Source: /create-plan command*
