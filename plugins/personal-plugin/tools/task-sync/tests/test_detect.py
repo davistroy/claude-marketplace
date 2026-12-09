@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from task_sync import detect
 from task_sync.detect import detect_gitea_base_url, detect_provider
 
 
@@ -130,3 +131,28 @@ def test_gitea_base_url_empty_when_no_remote(monkeypatch: pytest.MonkeyPatch) ->
 def test_gitea_base_url_empty_for_unparseable_url(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_remote(monkeypatch, "not-a-url\n")
     assert detect_gitea_base_url("/repo") == ""
+
+
+def test_git_call_passes_the_module_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def _fake_run(args: list[str], **kwargs: Any) -> _FakeCompletedProcess:
+        seen.update(kwargs)
+        return _FakeCompletedProcess(stdout="git@github.com:o/r.git")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    detect_provider("/repo")
+    assert seen["timeout"] == detect._GIT_TIMEOUT
+
+
+def test_git_timeout_raises_instead_of_falling_to_local_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _raise(args: list[str], **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd="git", timeout=kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", _raise)
+    with pytest.raises(RuntimeError, match=f"timed out after {detect._GIT_TIMEOUT}s"):
+        detect_provider("/repo")
+    with pytest.raises(RuntimeError, match="timed out"):
+        detect_gitea_base_url("/repo")

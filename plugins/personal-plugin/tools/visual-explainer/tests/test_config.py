@@ -216,7 +216,7 @@ class TestInternalConfig:
         assert config.cache_ttl_days == 0
         assert config.checkpoint_interval == 1
         assert config.gemini_timeout_seconds == 300.0
-        assert config.claude_timeout_seconds == 60.0
+        assert config.claude_timeout_seconds == 180.0
         assert "gemini" in config.gemini_model.lower()
         assert "claude" in config.claude_model.lower()
         assert config.claude_loop_model is None

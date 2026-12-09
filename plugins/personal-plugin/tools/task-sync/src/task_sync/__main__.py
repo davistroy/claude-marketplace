@@ -251,7 +251,11 @@ def run_sync(args: argparse.Namespace, provider: Provider | None = None) -> int:
 
     tasklist = store.load(tasks_path)
 
-    name, repo = detect_provider(args.repo_root)
+    try:
+        name, repo = detect_provider(args.repo_root)
+    except RuntimeError as exc:
+        print(f"task-sync: {exc}", file=sys.stderr)
+        return 1
     if name == "none":
         print("task-sync sync: local-only mode (no tracker remote) — nothing to sync")
         return 0
@@ -259,7 +263,11 @@ def run_sync(args: argparse.Namespace, provider: Provider | None = None) -> int:
     if provider is None:
         provider = _build_provider(name, repo, tasklist.config)
 
-    issues = provider.list_issues("all")
+    try:
+        issues = provider.list_issues("all")
+    except RuntimeError as exc:
+        print(f"task-sync: {exc}", file=sys.stderr)
+        return 1
     # --adopt-all is a full-mirror escape hatch (no window: adopt everything);
     # otherwise NEW_REMOTE adoption is gated by its own `adopt_closed_within_days`
     # config key (default 0 == adopt open issues only) — a separate question
@@ -289,7 +297,11 @@ def run_sync(args: argparse.Namespace, provider: Provider | None = None) -> int:
             # object carrying conflict and orphan decisions together. Route each
             # id to the consumer that owns it.
             decisions, orphan_decisions = _split_flat_decisions(decisions, plan)
-        updated = apply(plan, decisions, tasklist, provider, orphan_decisions=orphan_decisions)
+        try:
+            updated = apply(plan, decisions, tasklist, provider, orphan_decisions=orphan_decisions)
+        except RuntimeError as exc:
+            print(f"task-sync: {exc}", file=sys.stderr)
+            return 1
         store.save(updated, tasks_path)
         commands.regenerate_tasks_md(updated, tasks_path)
         print(_apply_summary(plan))
@@ -580,7 +592,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if func is None:  # pragma: no cover - unreachable while required=True
         parser.print_help()
         return 1
-    result: int = func(args)
+    try:
+        result: int = func(args)
+    except RuntimeError as exc:
+        # Backstop for subcommands that reach gh/git/Gitea outside run_sync
+        # (for example `init` running `git remote get-url`).
+        print(f"task-sync: {exc}", file=sys.stderr)
+        return 1
     return result
 
 

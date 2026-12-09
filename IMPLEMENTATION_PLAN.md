@@ -789,7 +789,7 @@ The lockfile regeneration needs no bump (D82).
 
 #### 4.1 task-sync: bound every gh, git and Gitea call
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 3
 **Depends On:** None
@@ -832,7 +832,7 @@ Parametrize from the constant, never from a copy of it: a hardcoded list once hi
 
 #### 4.2 patternlib: bound pdftoppm
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Prime 3 (other untimed calls)
 **Depends On:** None
@@ -862,7 +862,7 @@ Escalate to sonnet if `args` does not carry the page number in a stable position
 
 #### 4.3 visual-explainer: make claude_timeout_seconds take effect
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 3 (other untimed calls)
 **Depends On:** None
@@ -899,7 +899,7 @@ Add no streaming; `max_tokens` stays at or below 4096.
 
 #### 4.4 Release personal-plugin and sewing
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Phase protocol
 **Depends On:** 4.1, 4.2, 4.3

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v11.13.4] - 2026-12-09
+
+### Fixed
+
+- `task-sync`: every `gh`, git and Gitea call has a timeout (gh 60 s, paginated issue list 300 s, git 30 s, Gitea read and connect). gh runs with stdin closed and `GH_PROMPT_DISABLED=1`. A timeout ends in one `task-sync: ...` line, exit 1, and advice to run `sync --plan` again before `--apply`. An AST test fails on any untimed subprocess call in `src/`.
+- `visual-explainer`: `claude_timeout_seconds` now reaches all four Anthropic clients (it was defined but never read). The default rises from 60 s to 180 s, because the largest call (`max_tokens=4096`) can take about 115 s. A timeout reports through the existing error path; `validate_anthropic_key` names a timeout instead of "Could not connect".
+
+## [sewing v1.0.2] - 2026-12-09
+
+### Fixed
+
+- `patternlib`: `pdftoppm` runs with a 300 s timeout (`PDFTOPPM_TIMEOUT`) and stops with a message naming the file and page.
+
 ## [personal-plugin v11.13.3] - 2026-12-09
 
 ### Changed

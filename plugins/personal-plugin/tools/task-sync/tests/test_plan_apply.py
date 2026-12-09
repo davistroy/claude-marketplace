@@ -1320,3 +1320,83 @@ def test_apply_via_cli_bad_orphan_section_shape_fails_at_second_load_and_writes_
     assert str(decisions_path) in err
     assert tasks_path.read_bytes() == before
     assert provider.method_calls("create_issue") == []
+
+
+# -- provider failures print one line and exit 1, never a traceback ---------
+
+_REPLAN_ADVICE = "run sync --plan again before --apply"
+
+
+class _StallingProvider(MockProvider):
+    def list_issues(self, state: str = "all") -> list[Issue]:
+        raise RuntimeError(f"gh api timed out after 300s; {_REPLAN_ADVICE}")
+
+
+def _assert_one_line_failure(capsys: pytest.CaptureFixture[str]) -> None:
+    captured = capsys.readouterr()
+    lines = captured.err.strip().splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("task-sync: ")
+    assert _REPLAN_ADVICE in lines[0]
+    assert "Traceback" not in captured.err
+
+
+def test_run_sync_listing_timeout_prints_one_line_and_returns_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tasks_path = _committed_repo(tmp_path, TaskList(provider="github", repo="o/r", tasks=[]))
+    monkeypatch.setattr("task_sync.__main__.detect_provider", lambda r: ("github", "o/r"))
+
+    rc = run_sync(_parse(tasks_path, tmp_path, "--plan"), provider=_StallingProvider())  # type: ignore[arg-type]
+
+    assert rc == 1
+    _assert_one_line_failure(capsys)
+
+
+def test_run_sync_apply_failure_prints_one_line_and_returns_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tasks_path = _committed_repo(tmp_path, TaskList(provider="github", repo="o/r", tasks=[]))
+    monkeypatch.setattr("task_sync.__main__.detect_provider", lambda r: ("github", "o/r"))
+
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise RuntimeError(f"gh issue timed out after 60s; {_REPLAN_ADVICE}")
+
+    monkeypatch.setattr("task_sync.__main__.apply", _boom)
+    before = tasks_path.read_bytes()
+
+    rc = run_sync(_parse(tasks_path, tmp_path, "--apply"), provider=MockProvider())  # type: ignore[arg-type]
+
+    assert rc == 1
+    assert tasks_path.read_bytes() == before
+    _assert_one_line_failure(capsys)
+
+
+def test_run_sync_detect_timeout_prints_one_line_and_returns_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tasks_path = _committed_repo(tmp_path, TaskList(provider="github", repo="o/r", tasks=[]))
+
+    def _stall(root: object) -> object:
+        raise RuntimeError(f"git remote get-url timed out after 30s; {_REPLAN_ADVICE}")
+
+    monkeypatch.setattr("task_sync.__main__.detect_provider", _stall)
+
+    rc = run_sync(_parse(tasks_path, tmp_path, "--plan"))  # type: ignore[arg-type]
+
+    assert rc == 1
+    _assert_one_line_failure(capsys)
+
+
+def test_main_backstop_turns_runtime_error_into_exit_1(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from task_sync.__main__ import main
+
+    def _stall(root: object) -> object:
+        raise RuntimeError("git remote get-url timed out after 30s")
+
+    monkeypatch.setattr("task_sync.commands.detect_provider", _stall)
+    rc = main(["init"])
+    assert rc == 1
+    assert capsys.readouterr().err.strip() == "task-sync: git remote get-url timed out after 30s"

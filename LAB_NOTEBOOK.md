@@ -937,3 +937,23 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 - 3.4: #277 and #279–#283 applied by hand. patternlib 66 passed / 1 skipped, 97%, mypy clean on mypy 2.4.1, pytest 9.2.0, pytest-cov 7.1.0, pytest-xdist 3.8.0; document-repo 3202 passed / 1 skipped, 99.7%, mypy clean, with Chromium and `DOCUMENT_REPO_BROWSER=1`. No raise held back. personal-plugin 11.13.3, sewing 1.0.1.
 - 3.5: both visual-explainer locks regenerated with `--upgrade` on Python 3.11: cryptography 51.0.1 (dev lock was 49.0.0, PYSEC-2026-3552), pydantic 2.14.4 / pydantic-core 2.50.5 (lockstep checked against PyPI). Suite 945 passed / 1 skipped, 93.43% (floor 85), mypy clean. `pip-audit` clean on both locks, bpmn2drawio's dev lock and document-repo's compiled dev extra (U7 resolved); the audit job now covers all of them.
 - Finding (not fixed): `beautifulsoup4` is in neither visual-explainer lock; it arrives through the `[all]` extra that test.yml installs. A lock-only install fails 16 tests. Filed as issue #287.
+
+**Merged:** `2f3de01` via PR #288, 2026-12-09T18:01:30Z, 17/17 required checks. Then #276, #277 and #279–#283 closed with a pointer to #288. `gh pr list --author app/dependabot --state open` is empty: none of the 18 PRs listed on 2026-12-09 is open.
+
+### Entry 083 — Plan v15 Phase 4: timeouts in task-sync, patternlib and visual-explainer [plugin] [build] [debug]
+
+**Date:** 2026-12-09
+**Environment:** branch `impl/v15-phase-4` off `main` `2f3de01` (PR #288); personal-plugin 11.13.3, sewing 1.0.1.
+
+**Objective:** plan v15 items 4.1–4.4: every `gh`, git and Gitea call in task-sync has a timeout, gh never prompts, and a timeout ends in one stderr line plus exit 1 with re-plan advice; `pdftoppm` in patternlib has a 300 s timeout; visual-explainer's `claude_timeout_seconds` reaches all four Anthropic clients, default raised 60 → 180 s; release personal-plugin 11.13.4 and sewing 1.0.2.
+
+**Hypothesis:** each new timeout has a test that raises it and checks the message; an AST test fails when an untimed subprocess call is planted in task-sync `src/`; all three suites stay above their coverage floors (task-sync 90, patternlib 90, visual-explainer 85).
+
+**Rollback Plan:** `git revert` of the squash commit; the timeouts are additive and the previous behaviour (no timeout) returns.
+
+**Results (2026-12-09):**
+
+- 4.1 task-sync: gh 60 s (`_GH_TIMEOUT`), paginated list 300 s, stdin closed, `GH_PROMPT_DISABLED=1` in a copy of the environment; Gitea `TimeoutError` and `URLError(reason=timeout)` both become a `RuntimeError` with re-plan advice; `detect.py` git 30 s and a timeout raises instead of falling back to local-only. `run_sync` and `main()` print one `task-sync:` line and return 1. The AST test catches `run`/`Popen`/`check_output`/`check_call`/`call` including aliases and `timeout=None`; deleting the `detect.py` timeout made it report `task_sync/detect.py:56`. 554 passed / 1 skipped, 96.59%.
+- 4.2 patternlib: `PDFTOPPM_TIMEOUT = 300`; 67 passed / 1 skipped, 97.11%.
+- 4.3 visual-explainer: all 4 client sites wired; `validate_anthropic_key` had no config in scope and gained an optional `timeout` that falls back to `InternalConfig.from_env()`. `APITimeoutError` subclasses `APIConnectionError` → `APIError`, so the three `except anthropic.APIError` callers already catch it; `api_setup` gained a timeout clause ahead of its `APIConnectionError` clause, which would otherwise have said "Could not connect". Default 60 → 180 s. 959 passed, 93.44%.
+- 4.4: personal-plugin 11.13.4, sewing 1.0.2. Every suite's mypy and ruff clean.

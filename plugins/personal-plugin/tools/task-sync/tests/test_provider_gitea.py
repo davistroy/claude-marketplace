@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import socket
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any, Callable
 
 import pytest
 
+from task_sync.providers import gitea
 from task_sync.providers.gitea import GiteaProvider, load_gitea_credentials
 
 _ISSUE_FIXTURE = {
@@ -60,6 +62,7 @@ class FakeUrlopen:
 
     def __init__(self) -> None:
         self.calls: list[urllib.request.Request] = []
+        self.timeouts: list[float | None] = []
         self.routes: dict[tuple[str, str], Callable[[urllib.request.Request], Any]] = {}
 
     def route(
@@ -71,6 +74,7 @@ class FakeUrlopen:
         self, request: urllib.request.Request, timeout: float | None = None
     ) -> FakeResponse:
         self.calls.append(request)
+        self.timeouts.append(timeout)
         full_url = request.full_url
         for (method, prefix), handler in self.routes.items():
             if request.get_method() == method and prefix in full_url:
@@ -359,3 +363,54 @@ def test_from_tea_config_builds_provider(tmp_path: Path) -> None:
 
     assert provider._base_url == "https://git.example.com"
     assert provider._token == "abc123"
+
+
+def test_request_passes_the_module_timeout(fake_urlopen: FakeUrlopen) -> None:
+    fake_urlopen.route("GET", "/issues", lambda req: [])
+    _provider().list_issues()
+    assert fake_urlopen.timeouts == [gitea._GITEA_TIMEOUT]
+
+
+def _timeout_errors() -> list[BaseException]:
+    # Read timeouts surface bare; connect timeouts arrive wrapped in URLError.
+    # `socket.timeout` is checked separately so an alias change is caught.
+    return [
+        TimeoutError("timed out"),
+        socket.timeout("timed out"),
+        urllib.error.URLError(TimeoutError("timed out")),
+        urllib.error.URLError(socket.timeout("timed out")),
+    ]
+
+
+@pytest.mark.parametrize("error", _timeout_errors(), ids=repr)
+def test_timeout_becomes_runtime_error_with_replan_advice(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    def _raise(request: urllib.request.Request, timeout: float | None = None) -> Any:
+        raise error
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise)
+    with pytest.raises(RuntimeError) as excinfo:
+        _provider().list_issues()
+    message = str(excinfo.value)
+    assert f"timed out after {gitea._GITEA_TIMEOUT}s" in message
+    assert "run sync --plan again before --apply" in message
+
+
+def test_timeout_while_reading_response_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _SlowResponse(FakeResponse):
+        def read(self) -> bytes:
+            raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout=None: _SlowResponse([]))
+    with pytest.raises(RuntimeError, match="run sync --plan again"):
+        _provider().list_issues()
+
+
+def test_non_timeout_url_error_keeps_original_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise(request: urllib.request.Request, timeout: float | None = None) -> Any:
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise)
+    with pytest.raises(RuntimeError, match="connection refused"):
+        _provider().list_issues()

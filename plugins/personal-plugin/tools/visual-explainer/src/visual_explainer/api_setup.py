@@ -204,11 +204,13 @@ async def validate_google_key(key: str, timeout: float = 10.0) -> tuple[bool, st
         return False, f"Validation error: {str(e)}"
 
 
-def validate_anthropic_key(key: str) -> tuple[bool, str | None]:
+def validate_anthropic_key(key: str, timeout: float | None = None) -> tuple[bool, str | None]:
     """Validate Anthropic API key with a minimal API call.
 
     Args:
         key: The Anthropic API key to validate.
+        timeout: Request timeout in seconds. If None, uses the configured
+            ``claude_timeout_seconds`` (VISUAL_EXPLAINER_CLAUDE_TIMEOUT).
 
     Returns:
         Tuple of (is_valid, error_message).
@@ -223,7 +225,11 @@ def validate_anthropic_key(key: str) -> tuple[bool, str | None]:
         return False, "Invalid key format (should start with 'sk-ant-')"
 
     try:
-        client = anthropic.Anthropic(api_key=key)
+        if timeout is None:
+            from .config import InternalConfig
+
+            timeout = InternalConfig.from_env().claude_timeout_seconds
+        client = anthropic.Anthropic(api_key=key, timeout=timeout)
         # Minimal API call to verify the key works
         client.messages.create(
             model="claude-sonnet-5",
@@ -238,6 +244,9 @@ def validate_anthropic_key(key: str) -> tuple[bool, str | None]:
     except anthropic.RateLimitError:
         # Rate limit means the key is valid but we're being rate limited
         return True, None
+    except anthropic.APITimeoutError:
+        # Subclass of APIConnectionError: must precede it to report a timeout.
+        return False, "Anthropic API request timed out - check your internet connection"
     except anthropic.APIConnectionError:
         return False, "Could not connect to Anthropic API - check your internet connection"
     except Exception as e:

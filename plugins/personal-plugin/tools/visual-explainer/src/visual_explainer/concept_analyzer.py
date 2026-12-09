@@ -897,7 +897,7 @@ async def call_claude_for_analysis(
     if not api_key:
         raise ValueError("ANTHROPIC_API_KEY not found. Run with --setup-keys to configure.")
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = anthropic.Anthropic(api_key=api_key, timeout=internal_config.claude_timeout_seconds)
 
     # Truncate very long documents to avoid context limits
     max_content_length = 100000  # ~25k tokens

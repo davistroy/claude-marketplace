@@ -95,9 +95,11 @@ class PromptGenerator:
         Raises:
             anthropic.AuthenticationError: If API key is invalid.
         """
-        self.client = anthropic.Anthropic(api_key=api_key)
-        self.model = model
         self.internal_config = internal_config or InternalConfig.from_env()
+        self.client = anthropic.Anthropic(
+            api_key=api_key, timeout=self.internal_config.claude_timeout_seconds
+        )
+        self.model = model
 
         # Compose specialized helpers
         self.infographic_builder = InfographicPromptBuilder(

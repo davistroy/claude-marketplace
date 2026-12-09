@@ -331,10 +331,14 @@ class InternalConfig(BaseModel):
         description="Timeout for Gemini API calls (4K images need ~300s)",
     )
     claude_timeout_seconds: float = Field(
-        default=60.0,
+        default=180.0,
         ge=10.0,
         le=300.0,
-        description="Timeout for Claude API calls",
+        description=(
+            "Timeout in seconds for Claude API calls. The default of 180 s leaves "
+            "headroom over the ~115 s the SDK allows for a 4096-token response; "
+            "60 s would cut off valid calls."
+        ),
     )
     gemini_model: str = Field(
         default="gemini-3-pro-image-preview",
@@ -368,7 +372,7 @@ class InternalConfig(BaseModel):
             ),
             cache_dir=Path(os.getenv("VISUAL_EXPLAINER_CACHE_DIR", ".cache/visual-explainer")),
             gemini_timeout_seconds=float(os.getenv("VISUAL_EXPLAINER_GEMINI_TIMEOUT", "300.0")),
-            claude_timeout_seconds=float(os.getenv("VISUAL_EXPLAINER_CLAUDE_TIMEOUT", "60.0")),
+            claude_timeout_seconds=float(os.getenv("VISUAL_EXPLAINER_CLAUDE_TIMEOUT", "180.0")),
             gemini_model=os.getenv("VISUAL_EXPLAINER_GEMINI_MODEL", "gemini-3-pro-image-preview"),
             claude_model=os.getenv("VISUAL_EXPLAINER_CLAUDE_MODEL", "claude-sonnet-5"),
             claude_loop_model=os.getenv("VISUAL_EXPLAINER_CLAUDE_LOOP_MODEL"),
