@@ -26,12 +26,17 @@ select = ["E", "F", "W", "I"]
 "plugins/bpmn-plugin/tools/bpmn2drawio/src/bpmn2drawio/icons.py" = ["E501"]
 "plugins/bpmn-plugin/tools/bpmn2drawio/src/bpmn2drawio/markers.py" = ["E501"]
 "plugins/personal-plugin/tools/visual-explainer/src/visual_explainer/page_templates.py" = ["E501"]
+# patternlib's geometry was field-tested on eight patterns as one dense file; it is kept
+# close to that text (ruff-formatted) so diffs against the tested original stay readable.
+# Long comment lines, short math names (l, I) and the two per-piece coordinate lambdas stay.
+"plugins/sewing/tools/patternlib/src/patternlib/core.py" = ["E501", "E731", "E741"]
 
 [lint.isort]
 # Group first-party imports together
 known-first-party = [
     "bpmn2drawio",
     "feedback_docx_generator",
+    "patternlib",
     "visual_explainer",
 ]
 

@@ -291,7 +291,7 @@ jobs:
     timeout-minutes: 10
     # Validates plugin.json manifests, marketplace.json, and command/skill frontmatter using
     # the official `claude plugin validate` subcommand (auth-free — no secrets needed).
-    # Strict mode runs against the three plugin directories so CI fails on unrecognized
+    # Strict mode runs against the four plugin directories so CI fails on unrecognized
     # fields, missing metadata, or other issues the runtime otherwise tolerates. The
     # marketplace manifest is validated non-strict: its metadata.marketplace_version and
     # metadata.schema_version fields are house bookkeeping that Claude Code ignores at load
@@ -424,6 +424,9 @@ jobs:
 
       - name: Validate slide-gen (strict)
         run: claude plugin validate --strict ./plugins/slide-gen
+
+      - name: Validate sewing (strict)
+        run: claude plugin validate --strict ./plugins/sewing
 
       - name: Validate marketplace manifest (non-strict)
         # Non-strict: see job-level comment above re: metadata.*_version fields.

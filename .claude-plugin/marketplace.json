@@ -53,6 +53,19 @@
         "claude",
         "gemini"
       ]
+    },
+    {
+      "name": "sewing",
+      "source": "./plugins/sewing",
+      "description": "Sewing and craft pattern tools: tiled print-at-home pattern PDF to full-size assembled pattern pieces on A0/A1/ARCH-E sheets. Includes bundled patternlib Python tool.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "tags": [
+        "sewing",
+        "pattern",
+        "pdf",
+        "craft"
+      ]
     }
   ]
 }

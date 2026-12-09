@@ -79,6 +79,23 @@ updates:
     labels:
       - dependencies
 
+  - package-ecosystem: pip
+    directory: /plugins/sewing/tools/patternlib
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/New_York
+    groups:
+      patternlib-minor-patch:
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: "deps(patternlib)"
+    labels:
+      - dependencies
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
