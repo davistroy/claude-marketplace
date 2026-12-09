@@ -25,6 +25,12 @@ from task_sync.providers.base import VALID_ISSUE_STATES, Issue, parse_aware_date
 
 _DEFAULT_TEA_CONFIG_PATH = Path.home() / ".config" / "tea" / "config.yml"
 _PAGE_SIZE = 50
+_GITEA_TIMEOUT = 30
+
+_TIMEOUT_ADVICE = (
+    "timed out after {seconds}s; a write may already have happened, "
+    "so run sync --plan again before --apply"
+)
 
 
 def _unquote(value: str) -> str:
@@ -170,12 +176,22 @@ class GiteaProvider:
             request.add_header("Content-Type", "application/json")
 
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with urllib.request.urlopen(request, timeout=_GITEA_TIMEOUT) as response:
                 raw = response.read()
+        except TimeoutError as exc:
+            # A read timeout surfaces bare (`socket.timeout` is `TimeoutError`
+            # on 3.10+); a connect timeout arrives wrapped in `URLError` below.
+            raise RuntimeError(
+                f"Gitea {method} {path} " + _TIMEOUT_ADVICE.format(seconds=_GITEA_TIMEOUT)
+            ) from exc
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"Gitea API error {exc.code} for {method} {path}: {detail}") from exc
         except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise RuntimeError(
+                    f"Gitea {method} {path} " + _TIMEOUT_ADVICE.format(seconds=_GITEA_TIMEOUT)
+                ) from exc
             raise RuntimeError(
                 f"Gitea API request failed for {method} {path}: {exc.reason}"
             ) from exc

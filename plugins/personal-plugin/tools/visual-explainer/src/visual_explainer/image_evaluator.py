@@ -187,8 +187,10 @@ class ImageEvaluator:
         Raises:
             anthropic.AuthenticationError: If API key is invalid.
         """
-        self.client = anthropic.Anthropic(api_key=api_key)
         self.internal_config = internal_config or InternalConfig.from_env()
+        self.client = anthropic.Anthropic(
+            api_key=api_key, timeout=self.internal_config.claude_timeout_seconds
+        )
         # Evaluation runs once per generation attempt inside the loop, so it
         # resolves through the loop-tier override. With the override unset the
         # resolver returns `model`, i.e. exactly what this line assigned before.

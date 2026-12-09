@@ -30,16 +30,25 @@ import cv2
 import numpy as np
 
 DPI = 400
+# seconds; a 400 dpi page render takes a few seconds, so this only trips on a hang
+PDFTOPPM_TIMEOUT = 300
 
 
 # ------------------------------------------------------------------ source pages
 def _pdftoppm(args):
     try:
-        subprocess.run(["pdftoppm"] + args, check=True)
+        subprocess.run(["pdftoppm"] + args, check=True, timeout=PDFTOPPM_TIMEOUT)
     except FileNotFoundError:
         raise SystemExit(
             "patternlib: pdftoppm not found - install poppler-utils (Linux), poppler (macOS) "
             "or poppler for Windows, and put it on PATH"
+        ) from None
+    except subprocess.TimeoutExpired:
+        # Every call site passes "-f <page>" and ends with "<pdf> <output prefix>".
+        page = args[args.index("-f") + 1] if "-f" in args else "?"
+        pdf = args[-2] if len(args) >= 2 else "?"
+        raise SystemExit(
+            f"patternlib: pdftoppm timed out after {PDFTOPPM_TIMEOUT} s on {pdf} page {page}"
         ) from None
 
 

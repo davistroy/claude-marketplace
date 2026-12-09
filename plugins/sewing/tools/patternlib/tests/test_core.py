@@ -411,3 +411,23 @@ def test_missing_pdftoppm_names_the_remedy(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(SystemExit, match="pdftoppm not found"):
         core.render(str(tmp_path / "x.pdf"), 1, str(tmp_path / "cache"))
+
+
+def test_pdftoppm_timeout_names_file_and_page(tmp_path: Path, monkeypatch) -> None:
+    """A render past PDFTOPPM_TIMEOUT names the file and page, and passes the constant."""
+    import subprocess
+
+    seen: dict = {}
+
+    def fake_run(argv, **kwargs):
+        seen.update(kwargs)
+        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+
+    monkeypatch.setattr(core.subprocess, "run", fake_run)
+    pdf = str(tmp_path / "pattern.pdf")
+    with pytest.raises(SystemExit) as excinfo:
+        core.render(pdf, 7, str(tmp_path / "cache"))
+    assert seen["timeout"] == core.PDFTOPPM_TIMEOUT
+    assert str(excinfo.value) == (
+        f"patternlib: pdftoppm timed out after {core.PDFTOPPM_TIMEOUT} s on {pdf} page 7"
+    )

@@ -43,6 +43,9 @@ def _parse_remote(url: str) -> tuple[str, str] | None:
     return host, path
 
 
+_GIT_TIMEOUT = 30
+
+
 def _get_origin_url(repo_root: str | Path) -> str | None:
     """Return the raw, stripped `origin` remote URL at `repo_root`, or `None`.
 
@@ -55,7 +58,14 @@ def _get_origin_url(repo_root: str | Path) -> str | None:
             capture_output=True,
             text=True,
             check=False,
+            timeout=_GIT_TIMEOUT,
         )
+    except subprocess.TimeoutExpired as exc:
+        # Not "no remote": silently degrading to local-only mode would hide a
+        # stalled git behind a successful-looking sync.
+        raise RuntimeError(
+            f"git remote get-url timed out after {_GIT_TIMEOUT}s; check the repository and retry"
+        ) from exc
     except FileNotFoundError:
         return None
 

@@ -196,7 +196,7 @@ The tool reads 16 environment variables total: 14 through `config.py`'s `env_str
 | `VISUAL_EXPLAINER_NEGATIVE_PROMPT` | `no text, no words, no letters, no numbers, no watermarks, no logos, no stock photo aesthetic, no borders, no frames, no signatures, no artificial lighting artifacts, no lens flare` | Negative prompt applied to every image generation | `config.py:366-368` |
 | `VISUAL_EXPLAINER_CACHE_DIR` | `.cache/visual-explainer` | Directory for concept analysis cache | `config.py:369` |
 | `VISUAL_EXPLAINER_GEMINI_TIMEOUT` | `300.0` | Timeout in seconds for Gemini API calls | `config.py:370` |
-| `VISUAL_EXPLAINER_CLAUDE_TIMEOUT` | `60.0` | Timeout in seconds for Claude API calls | `config.py:371` |
+| `VISUAL_EXPLAINER_CLAUDE_TIMEOUT` | `180.0` | Timeout in seconds for Claude API calls | `config.py:371` |
 | `VISUAL_EXPLAINER_GEMINI_MODEL` | `gemini-3-pro-image-preview` | Gemini model ID used for image generation | `config.py:372` |
 | `VISUAL_EXPLAINER_CLAUDE_MODEL` | `claude-sonnet-5` | Claude model ID used for **all** Claude calls — concept analysis, prompt generation, image evaluation, and prompt refinement | `config.py:373` |
 | `VISUAL_EXPLAINER_CLAUDE_LOOP_MODEL` | unset (falls back to `VISUAL_EXPLAINER_CLAUDE_MODEL`) | Optional override for the **in-loop** Claude calls only — image evaluation and prompt refinement. Leave unset for identical behaviour to before this variable existed | `config.py:374` |

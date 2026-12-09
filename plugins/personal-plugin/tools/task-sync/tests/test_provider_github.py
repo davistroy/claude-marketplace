@@ -8,11 +8,13 @@ would receive and returns recorded JSON, mirroring real `gh issue list
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from typing import Any, Callable
 
 import pytest
 
+from task_sync.providers import github
 from task_sync.providers.github import GithubProvider
 
 _ISSUE_FIXTURE = {
@@ -93,6 +95,7 @@ class FakeGh:
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
+        self.kwargs: list[dict[str, Any]] = []
         self.routes: dict[tuple[str, ...], Callable[[list[str]], FakeCompletedProcess]] = {}
 
     def route(
@@ -105,6 +108,7 @@ class FakeGh:
     def __call__(self, argv: list[str], **kwargs: Any) -> FakeCompletedProcess:
         args = argv[1:]  # drop "gh"
         self.calls.append(args)
+        self.kwargs.append(kwargs)
         for prefix, handler in self.routes.items():
             if tuple(args[: len(prefix)]) == prefix:
                 return handler(args)
@@ -482,3 +486,42 @@ def test_run_raises_clear_error_when_gh_missing(monkeypatch: pytest.MonkeyPatch)
     provider = GithubProvider("owner/repo")
     with pytest.raises(RuntimeError, match="'gh' CLI was not found"):
         provider.list_issues()
+
+
+def test_run_passes_timeout_stdin_and_prompt_disabled_env(
+    fake_gh: FakeGh, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TASK_SYNC_TEST_SENTINEL", "kept")
+    fake_gh.route(("issue", "close"), lambda args: FakeCompletedProcess())
+    GithubProvider("owner/repo").set_state(7, "closed")
+
+    kwargs = fake_gh.kwargs[-1]
+    assert kwargs["timeout"] == github._GH_TIMEOUT
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert kwargs["env"]["GH_PROMPT_DISABLED"] == "1"
+    # A copy of the environment, not a replacement for it.
+    assert kwargs["env"]["TASK_SYNC_TEST_SENTINEL"] == "kept"
+    assert "GH_PROMPT_DISABLED" not in os.environ
+
+
+def test_list_issues_uses_the_longer_list_timeout(fake_gh: FakeGh) -> None:
+    fake_gh.route(("api", _ISSUES_API_URL), lambda args: _json_ok([]))
+    GithubProvider("owner/repo").list_issues()
+    assert fake_gh.kwargs[-1]["timeout"] == github._GH_LIST_TIMEOUT
+    assert github._GH_LIST_TIMEOUT > github._GH_TIMEOUT
+
+
+def test_run_raises_replan_advice_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise_timeout(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd="gh", timeout=kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", _raise_timeout)
+    with pytest.raises(RuntimeError) as excinfo:
+        GithubProvider("owner/repo").set_state(7, "closed")
+    message = str(excinfo.value)
+    assert message.startswith("gh issue timed out after ")
+    assert f"{github._GH_TIMEOUT}s" in message
+    assert "run sync --plan again before --apply" in message
+
+    with pytest.raises(RuntimeError, match=f"after {github._GH_LIST_TIMEOUT}s"):
+        GithubProvider("owner/repo").list_issues()

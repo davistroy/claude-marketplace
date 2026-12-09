@@ -8,6 +8,7 @@ auth/repo context; this module only builds argv lists and parses stdout.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from typing import Any
@@ -27,6 +28,12 @@ _ISSUE_URL_NUMBER_RE = re.compile(r"/issues/(\d+)\s*$")
 # Still guards `ensure_labels`'s bounded `gh label list --limit` fetch (4.5);
 # unchanged by 4.6.
 _LABEL_LIST_LIMIT = 1000
+
+# Upper bounds (seconds) on one `gh` invocation. A network or credential stall
+# must fail the sync, not hang it. The paginated issue list walks every page in
+# one process, so it gets the longer bound.
+_GH_TIMEOUT = 60
+_GH_LIST_TIMEOUT = 300
 
 # Guarded the old bounded `gh issue list --limit 1000` fetch (4.5). 4.6
 # replaced that fetch with unbounded REST pagination (`list_issues` now
@@ -51,9 +58,25 @@ class GithubProvider:
 
     # -- low-level gh invocation -----------------------------------------
 
-    def _run(self, args: list[str]) -> str:
+    def _run(self, args: list[str], *, timeout: int = _GH_TIMEOUT) -> str:
+        # Copy of the environment plus GH_PROMPT_DISABLED: gh must never block
+        # on an interactive prompt. stdin is closed for the same reason.
+        env = {**os.environ, "GH_PROMPT_DISABLED": "1"}
         try:
-            result = subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
+            result = subprocess.run(
+                ["gh", *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                env=env,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"gh {args[0]} timed out after {timeout}s; a write may already have "
+                "happened, so run sync --plan again before --apply"
+            ) from exc
         except FileNotFoundError as exc:
             raise RuntimeError(
                 "the 'gh' CLI was not found on PATH; install and authenticate "
@@ -202,7 +225,8 @@ class GithubProvider:
                 "api",
                 f"repos/{self._repo}/issues?state={state}&per_page=100",
                 "--paginate",
-            ]
+            ],
+            timeout=_GH_LIST_TIMEOUT,
         )
         items = self._parse_paginated_json_arrays(output)
         return [
