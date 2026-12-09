@@ -986,3 +986,33 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **What worked:** sequential dispatch (the note in the parallelization map was right: 5.2–5.4 all touched `cli.py` or `conftest.py`). Each agent widened its own scope where it found the same defect class one step away (lock files, `changes` handler, `cli verify`, `_hooks_that_run`) and said so.
 
 **Pattern:** a timeout that kills a process mid-write leaves that process's locks behind. Any undo that runs after a kill must clear the killed process's locks first, or the undo fails and the reported outcome is false.
+
+### Entry 086 — Triage of open code-scanning alerts (3 high, 15 medium) [ci] [security] [decision]
+
+**Date:** 2026-12-09
+**Environment:** `main` `a87949b`; read-only triage with `gh api repos/davistroy/claude-marketplace/code-scanning/alerts?state=open`. Raised from another session's report of "3 high-severity warnings".
+
+**Objective:** classify each open alert as real or false positive, and plan the fix. N/A rollback: read-only.
+
+**Findings:**
+
+| Alert | Severity | Rule | Where | Verdict |
+|-------|----------|------|-------|---------|
+| #25 | high | `py/clear-text-logging-sensitive-data` | `task-sync/__main__.py:312` `print(plan.to_json())` | **Partly real.** The plan carries `confidentiality_findings`. A secret's preview is masked as the first 6 plus the last 4 characters (`finding.preview(mask=True)`), so a 12-character secret shows 10 of its 12 characters. Each finding also carries the task `title` verbatim, so a secret in a title is printed in full. The output goes to stdout and from there into the Claude transcript, which is the exposure the confidentiality scan exists to prevent. Open since 2026-07-18. |
+| #21, #22 | high | `py/incomplete-url-substring-sanitization` | `visual-explainer/tests/test_api_setup.py:901,919` | **False positive.** Test assertions check that a help panel mentions `aistudio.google.com` / `console.anthropic.com`. No URL is sanitized. |
+| #11–#20, #24, #26–#28, #31 | medium | `actions/missing-workflow-permissions` | `test.yml` (11 jobs), `validate.yml` (4 jobs) | **Real, low risk.** Neither workflow sets `permissions:`, so every job gets the repository's default `GITHUB_TOKEN` scope. No job writes to the repo. Each new job adds one more alert (#31 appeared today with Phase 3's audit job). |
+
+**Plan (owner chose option A on 2026-12-09: a separate PR now, while Phase 6 runs; step 3 awaits an explicit OK):**
+
+1. task-sync: secret previews show only a short prefix and the length (no tail). Before a finding's title is printed, the matched spans in it are redacted. A test checks that no secret-category finding in `--plan` or `--json` output contains more than the prefix. Release a personal-plugin patch.
+2. Workflows: add a top-level `permissions: contents: read` block to `test.yml` and `validate.yml`. This clears all 15 medium alerts and covers future jobs. The 17 required check names do not change.
+3. Dismiss #21/#22 as "used in tests", with a comment (an outward action on GitHub; needs the owner's OK).
+4. After the merge, re-read the alert list and confirm that #25 and the 15 medium alerts are closed by the re-scan, not by dismissal.
+
+**Hypothesis:** after the fix, `sync --plan` and `--json` output for a task holding a planted `ghp_` token shows only the prefix and the length; a planted secret in a title is redacted; the next CodeQL run on `main` closes #25 and all 15 `actions/missing-workflow-permissions` alerts; the 17 required checks keep their names and pass.
+
+**Rollback Plan:** `git revert` of the squash commit. No state outside git changes. If a job turns out to need a write scope, give that job its own `permissions:` block.
+
+**Results (2026-12-09, branch `fix/code-scanning-alerts`):** masked previews are now at most 4 leading characters plus the length (`min(4, len//4)`), with no tail. `confidential/redact.py` (`redact_secrets`, `redact_value`; PEM bodies are blanked up to the END line) redacts the confidentiality report's titles and the whole `SyncPlan.to_json()` display form. `to_dict()` stays raw, so `apply` pushes real content. The human `--plan` summary prints only counts and ids, so it needed no change. task-sync: 562 passed, 1 skipped, 96.57%. The negative test (old 6+4 masking, no redaction) failed 7 tests. Neither workflow needed more than `contents: read`. Released as personal-plugin 11.13.6.
+
+**Note:** the task-sync dev venv is an editable install of the main checkout, so tests in a second worktree must run with `PYTHONPATH=<worktree>/src` (dev-only; the `-I` rule applies to skills, not to a test run). With `-I`, they silently test the other tree.

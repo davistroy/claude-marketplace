@@ -37,6 +37,7 @@ from typing import Any
 from task_sync import commands, store
 from task_sync.commands import TaskNotFoundError
 from task_sync.confidential.apply import needs_review
+from task_sync.confidential.redact import redact_secrets
 from task_sync.confidential.scan import scan_task
 from task_sync.detect import detect_provider
 from task_sync.models import Task, TaskList
@@ -200,7 +201,7 @@ def _scan_confidentiality(plan: SyncPlan, tasklist: TaskList) -> list[dict[str, 
         results.append(
             {
                 "task_id": task_id,
-                "title": task.title,
+                "title": redact_secrets(task.title),
                 "findings": [
                     {
                         "field": f.field,

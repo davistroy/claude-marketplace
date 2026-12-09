@@ -109,6 +109,8 @@ def test_shannon_entropy_empty_is_zero() -> None:
 def test_preview_masks_secrets_and_truncates_long_matches() -> None:
     from task_sync.confidential.finding import preview
 
-    assert preview("ab", mask=True) == "ab…"  # short masked form
+    assert preview("ab", mask=True) == "… (2 chars)"  # too short to reveal anything
+    assert preview("ghp_" + "A" * 36, mask=True) == "ghp_… (40 chars)"  # prefix + length only
+    assert preview("A" * 8, mask=True) == "AA… (8 chars)"  # prefix shrinks with length
     long_text = "x" * 80
     assert preview(long_text).endswith("…") and len(preview(long_text)) == 58

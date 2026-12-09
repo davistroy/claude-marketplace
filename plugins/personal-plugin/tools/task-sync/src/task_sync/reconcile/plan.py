@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
+from task_sync.confidential.redact import redact_value
 from task_sync.reconcile.classify import Classification
 from task_sync.reconcile.resolve import (
     Conflict,
@@ -83,8 +84,13 @@ class SyncPlan:
         }
 
     def to_json(self, indent: int = 2) -> str:
-        """Serialize to canonical JSON (this is the ``--plan --json`` output)."""
-        return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
+        """Serialize to canonical JSON (this is the ``--plan --json`` output).
+
+        This is a *display* form: detected secrets in any task text are
+        replaced by their masked preview. ``to_dict`` stays raw because
+        ``apply`` works from the plan's own fields, never from this string.
+        """
+        return json.dumps(redact_value(self.to_dict()), indent=indent, ensure_ascii=False)
 
 
 def build_plan(
