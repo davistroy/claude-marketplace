@@ -893,3 +893,17 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 - DoD: root tests 204 passed / 1 skipped; every gate script, `claude plugin validate --strict` (personal, slide-gen, sewing) and full-repo markdownlint exit 0.
 
 **What Worked:** three concurrent agents on disjoint file sets (1.1 notebook, 1.3 docs, 1.4 manifests/CI), with the orchestrator owning the plan file and the remote branch deletions.
+
+**Merged:** `2ef128f` via PR #285, 2026-12-09T17:11:16Z. All 17 required checks passed. Issues #243, #244 and #246 closed (checked with `gh issue view`).
+
+### Entry 081 — Plan v15 Phase 2: ruff over scripts/, bump rule D82/D84 + Rule 3, root config, Dependabot watch [ci] [config] [decision]
+
+**Date:** 2026-12-09
+**Environment:** branch `impl/v15-phase-2` off `main` `2ef128f` (PR #285); personal-plugin 11.13.2, bpmn-plugin 4.5.0, slide-gen 1.5.1, sewing 1.0.0, marketplace 3.3.0.
+
+**Objective:** plan v15 items 2.1–2.5: ruff lints and format-checks all of `scripts/`; `check_version_bump.py` exempts `tools/*/requirements*-lock.txt` (D82), stops exempting `examples/**` (D84, A25) and adds Rule 3 (root CHANGELOG heading per version change, root cause of #244); root pytest/coverage/ruff config reduced to what is used; Dependabot watches task-sync, research-sse and the vendored Mermaid version.
+
+**Hypothesis:** every gate script keeps its exit code after `ruff format`; `--self-test` passes and fails on each of two planted mutations (re-adding `examples/**`, removing the Rule 3 check); root `pytest tests/` collects the same count as before; `tests/test_vendor_watch.py` fails on a planted 11.17.3; no file under `plugins/` changes, so no version bump.
+
+**Rollback Plan:** `git revert` of the squash commit restores the old exemption list, CI paths and config. Dependabot entries take effect only after merge; reverting removes them.
+

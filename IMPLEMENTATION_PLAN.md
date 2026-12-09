@@ -354,7 +354,7 @@ The snippet lives in a skill body, so `check_python_invocations.py` and `check_i
 
 #### 2.1 Lint and format all of scripts/ with ruff
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Prime 5 (ruff skips most of `scripts/`)
 **Depends On:** None
@@ -429,7 +429,7 @@ Phase 3 depends on this item being on `main`: a Dependabot PR picks up the new r
 
 #### 2.3 Reduce the root test and lint configuration to what is used
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Prime 5 (root testpaths, coverage floor, known-first-party)
 **Depends On:** None
@@ -463,7 +463,7 @@ A bare `pytest` at the root no longer needs numpy, OpenCV, reportlab, poppler or
 
 #### 2.4 Dependabot entries for task-sync and research-sse
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Prime 5 (audit gaps); investigation finding (E079)
 **Depends On:** None

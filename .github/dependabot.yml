@@ -80,6 +80,40 @@ updates:
       - dependencies
 
   - package-ecosystem: pip
+    directory: /plugins/personal-plugin/tools/task-sync
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/New_York
+    groups:
+      task-sync-minor-patch:
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: "deps(task-sync)"
+    labels:
+      - dependencies
+
+  - package-ecosystem: pip
+    directory: /plugins/personal-plugin/tools/research-sse
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/New_York
+    groups:
+      research-sse-minor-patch:
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: "deps(research-sse)"
+    labels:
+      - dependencies
+
+  - package-ecosystem: pip
     directory: /plugins/sewing/tools/patternlib
     schedule:
       interval: weekly

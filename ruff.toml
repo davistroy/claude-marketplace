@@ -31,15 +31,6 @@ select = ["E", "F", "W", "I"]
 # Long comment lines, short math names (l, I) and the two per-piece coordinate lambdas stay.
 "plugins/sewing/tools/patternlib/src/patternlib/core.py" = ["E501", "E731", "E741"]
 
-[lint.isort]
-# Group first-party imports together
-known-first-party = [
-    "bpmn2drawio",
-    "feedback_docx_generator",
-    "patternlib",
-    "visual_explainer",
-]
-
 [format]
 # Use double quotes (Python convention)
 quote-style = "double"
