@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v11.13.3] - 2026-12-09
+
+### Changed
+- `document-repo` dev extra: Playwright pin raised from 1.65.2 to 1.65.3 (#277). Development dependency only; the runtime is unchanged.
+- `visual-explainer`: the runtime and dev lockfiles were regenerated with `--upgrade` on Python 3.11 (supersedes Dependabot #276); the dev lock clears cryptography 49.0.0 (PYSEC-2026-3552) and now pins cryptography 51.0.1 with pydantic 2.14.4 / pydantic-core 2.50.5 in lockstep. Lockfiles only; the tool's code is unchanged.
+- Repo-level: the `Dependency Security Audit` job now also audits the bpmn2drawio and visual-explainer dev locks, plus document-repo's dev extra compiled to a temporary requirements file (no lock committed).
+
+## [sewing v1.0.1] - 2026-12-09
+
+### Changed
+
+- `patternlib` dev extra and build requirement: minimums raised to mypy 2.4.1, pytest 9.2.0, pytest-cov 7.1.0, pytest-xdist 3.8.0 and setuptools 84.2.1 (#279-#283). Development and build dependencies only; the runtime is unchanged.
+
 ## [sewing v1.0.0] - 2026-12-09
 
 ### Added

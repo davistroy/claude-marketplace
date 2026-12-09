@@ -915,3 +915,25 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 - 2.4: Dependabot pip blocks for task-sync and research-sse.
 - 2.5: `.github/vendor-watch/mermaid/package.json` (11.17.2) watched by a Dependabot npm block; `tests/test_vendor_watch.py` failed at 11.17.3 (upgrade steps printed) and passed at 11.17.2.
 - DoD: every row exits 0; no file under `plugins/` changed, so no version bump.
+
+**Merged:** `5263324` via PR #286, 2026-12-09T17:19:34Z. All 17 required checks passed. A25 closed by item 2.2.
+
+### Entry 082 — Plan v15 Phase 3: clear the Dependabot backlog [ci] [config] [build]
+
+**Date:** 2026-12-09
+**Environment:** branch `impl/v15-phase-3` off `main` `5263324` (PR #286, which carries D82's lockfile exemption); personal-plugin 11.13.2, sewing 1.0.0; 18 Dependabot PRs open.
+
+**Objective:** plan v15 items 3.1–3.5: close 7 superseded or wrong PRs; merge #262, #253, #275, #276 in that order after `@dependabot rebase`; recreate and merge #177 (setup-python v7); ship #277 and #279–#283 in one release PR (personal-plugin 11.13.3, sewing 1.0.1); regenerate the visual-explainer dev lock and audit both dev locks plus document-repo's dev extra in CI.
+
+**Hypothesis:** after the rebase, each lockfile-only or workflow-only PR passes release integrity with no bump (D82). The release PR passes the document-repo and patternlib jobs with the raised dev minimums. At the end no listed PR is open and `pip-audit` is clean on all 8 tracked lockfiles.
+
+**Rollback Plan:** a merged Dependabot PR reverts with `git revert`. A closed PR reopens with `gh pr reopen <N>`. The release PR reverts with `git revert` of its squash commit.
+
+**Results (2026-12-09):**
+
+- 3.1: closed #249, #259, #261, #271, #272, #273, #274 with reasons. `gh pr diff 272` confirmed the certifi downgrade (runtime lock 2026.11.20 → 2026.10.18).
+- 3.2: `@dependabot rebase` on all four; #262 (workflows), #253 (feedback-docx lock) and #275 (bpmn2drawio locks) rebased onto `5263324` and merged with 17/17 required checks and **no version bump** — D82 works as designed. **#276 never responded** to `rebase` or `recreate` over ~50 minutes. Item 3.5 regenerated both visual-explainer locks instead, which supersedes it. Dependabot had also reported since 2026-12-01 that the `dependencies` label did not exist; created with `gh label create dependencies`.
+- 3.3: `@dependabot recreate` on #177 gave 12/12 `actions/setup-python` pins at v7.1.0 (`6d4fd22`); no workflow uses the removed `pip-install` input; merged as `f1912b2` with 17/17.
+- 3.4: #277 and #279–#283 applied by hand. patternlib 66 passed / 1 skipped, 97%, mypy clean on mypy 2.4.1, pytest 9.2.0, pytest-cov 7.1.0, pytest-xdist 3.8.0; document-repo 3202 passed / 1 skipped, 99.7%, mypy clean, with Chromium and `DOCUMENT_REPO_BROWSER=1`. No raise held back. personal-plugin 11.13.3, sewing 1.0.1.
+- 3.5: both visual-explainer locks regenerated with `--upgrade` on Python 3.11: cryptography 51.0.1 (dev lock was 49.0.0, PYSEC-2026-3552), pydantic 2.14.4 / pydantic-core 2.50.5 (lockstep checked against PyPI). Suite 945 passed / 1 skipped, 93.43% (floor 85), mypy clean. `pip-audit` clean on both locks, bpmn2drawio's dev lock and document-repo's compiled dev extra (U7 resolved); the audit job now covers all of them.
+- Finding (not fixed): `beautifulsoup4` is in neither visual-explainer lock; it arrives through the `[all]` extra that test.yml installs. A lock-only install fails 16 tests. Filed as issue #287.

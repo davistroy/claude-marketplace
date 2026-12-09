@@ -581,7 +581,7 @@ A Dependabot PR that raises the manifest version turns the root tests red until 
 
 #### 3.1 Close superseded and wrong Dependabot PRs
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: haiku**
 **Requirement Refs:** Prime 4
 **Depends On:** None
@@ -618,7 +618,7 @@ Before closing #272, confirm the downgrade with `gh pr diff 272`. If Dependabot 
 
 #### 3.2 Merge the lockfile and workflow PRs in order
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 4; D25
 **Depends On:** 3.1
@@ -651,7 +651,7 @@ Expect #276 to replace the visual-explainer pins that #259, #261, #271 and #273 
 
 #### 3.3 Move to actions/setup-python v7 (#177)
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 4
 **Depends On:** 3.2
@@ -679,7 +679,7 @@ PR #177 moves `actions/setup-python` from 6.3.0 to 7.0.0 but updates 10 of the 1
 
 #### 3.4 Release the pyproject updates in one PR
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 4
 **Depends On:** 3.2
@@ -714,7 +714,7 @@ Items 3.4 and 3.5 share one branch and one PR.
 
 #### 3.5 Clean the visual-explainer dev lock and audit every dev dependency
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 5 (pip-audit gaps); investigation finding (E079)
 **Depends On:** 3.2

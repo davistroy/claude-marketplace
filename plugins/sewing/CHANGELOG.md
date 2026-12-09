@@ -5,6 +5,12 @@ All notable changes to sewing will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-09
+
+### Changed
+
+- `patternlib` dev extra and build requirement: minimums raised to mypy 2.4.1, pytest 9.2.0, pytest-cov 7.1.0, pytest-xdist 3.8.0 and setuptools 84.2.1 (#279-#283). Development and build dependencies only; the runtime is unchanged.
+
 ## [1.0.0] - 2026-12-09
 
 ### Added
