@@ -494,7 +494,7 @@ After item 2.2, a PR that changes only lockfiles merges without a version bump.
 
 #### 2.5 Watch the vendored Mermaid version
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 8; D75, D80
 **Depends On:** 2.4

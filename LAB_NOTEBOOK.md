@@ -907,3 +907,11 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 
 **Rollback Plan:** `git revert` of the squash commit restores the old exemption list, CI paths and config. Dependabot entries take effect only after merge; reverting removes them.
 
+**Results (2026-12-09):**
+
+- 2.1: `ruff format` rewrote 4 scripts; 8 E501 lines wrapped by hand. Every gate script kept exit 0 before and after; CI ruff paths now `scripts/`. Committed alone (`a92f15e`) so review can skip it.
+- 2.2: `EXEMPT_GLOBS` gains `tools/*/requirements*-lock.txt` (D82) and loses `examples/**` (D84, A25); Rule 3 requires `## [<plugin> v<version>]` in the root CHANGELOG for every version change. `--self-test` cases 18 → 26; re-adding `examples/**` → exit 1, disabling Rule 3 → exit 1, reverted → exit 0. No CI job ran `--self-test` (U9 resolved), so a step was added to "Validate Plugins (official CLI)". Rule 3 passes on Phase 1's release (`fdbc501..2ef128f`).
+- 2.3: root `testpaths = ["tests"]`, four `pythonpath` entries and `asyncio_mode` removed; root CI job no longer runs `--cov=.` or installs `pytest-cov`; `known-first-party` removed. Collect count 205 before and after; a bare `pytest` at the root now collects the same 205 (before: `ModuleNotFoundError: pydantic`). Import-order findings stay at 0.
+- 2.4: Dependabot pip blocks for task-sync and research-sse.
+- 2.5: `.github/vendor-watch/mermaid/package.json` (11.17.2) watched by a Dependabot npm block; `tests/test_vendor_watch.py` failed at 11.17.3 (upgrade steps printed) and passed at 11.17.2.
+- DoD: every row exits 0; no file under `plugins/` changed, so no version bump.
