@@ -2217,7 +2217,15 @@ def test_attribute_file_check_refuses_an_unmerged_gitattributes(make_repo, git) 
     git(repo, "checkout", "-q", "main")
     (repo / ".gitattributes").write_text("# main\n")
     git(repo, "commit", "-q", "-am", "main")
-    subprocess.run(["git", "-C", str(repo), "merge", "-q", "side"], capture_output=True)
+    # Merge through the fixture, which carries a committer identity: git 2.56 refuses a merge
+    # with no identity before touching the index, which left nothing unmerged and the check
+    # nothing to catch. The merge must stop on the conflict, and the index must hold all three
+    # stages, before the check under test is asked anything.
+    with pytest.raises(subprocess.CalledProcessError) as merge:
+        git(repo, "merge", "-q", "side")
+    assert merge.value.returncode == 1, merge.value.stderr
+    stages = git(repo, "ls-files", "-u", "-z", "--", ".gitattributes").split("\0")
+    assert sorted(s.split()[2] for s in stages if s) == ["1", "2", "3"], stages
     why = verify_mod.attribute_source_problem(repo, "m.py")
     assert why and ".gitattributes is unmerged" in why, why
 
