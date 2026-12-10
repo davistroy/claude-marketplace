@@ -7,7 +7,7 @@ import itertools
 import json
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -64,6 +64,74 @@ def make_repo(tmp_path: Path) -> Callable[[dict[str, str | bytes]], Path]:
 @pytest.fixture
 def git() -> Callable[..., str]:
     return run_git
+
+
+#: The branch :func:`begin_run` creates. Every writer refuses when HEAD is on any other (D79).
+RUN_BRANCH = "docs/document-repo-test"
+#: The subcommands that take ``--run-dir`` and refuse without the run lock.
+WRITERS = frozenset({"build", "upsert-section", "commit", "backstop", "keep-local", "restore"})
+
+
+def run_dir_of(repo: Path) -> Path:
+    """The run directory :func:`begin_run` uses for ``repo``: beside it, never inside it."""
+    return repo.parent / f"{repo.name}.run"
+
+
+def begin_run(repo: Path) -> Path:
+    """Take ``repo``'s run lock as the skill does before any write: ``begin`` with a run directory
+    beside the repository and :data:`RUN_BRANCH`. Returns the run directory.
+
+    ``repo`` must have a clean tree (``begin`` refuses otherwise), so call it before writing the
+    files a test changes. Asserts what it set up, so a ``begin`` that did less fails here and not
+    as a confusing refusal in the test (Entry 085).
+    """
+    from document_repo.session import LOCK_FILE, begin
+
+    run_dir = run_dir_of(repo)
+    run_dir.mkdir(exist_ok=True)
+    base = run_git(repo, "rev-parse", "HEAD").strip()
+    begin(repo, run_dir, RUN_BRANCH)
+    common = repo / run_git(repo, "rev-parse", "--git-common-dir").strip()
+    assert (common / LOCK_FILE).is_file(), "begin left no lock"
+    assert run_git(repo, "symbolic-ref", "--short", "HEAD").strip() == RUN_BRANCH
+    assert (run_dir / "base.txt").read_text(encoding="utf-8").strip() == base
+    return run_dir
+
+
+def with_run_dir(argv: Sequence[str]) -> list[str]:
+    """``argv`` with ``--run-dir`` added for a writer that names ``--repo`` and no run directory.
+
+    The run directory is :func:`run_dir_of` the ``--repo`` value, so a test written before the
+    lock existed runs as the run :func:`begin_run` started. Any other argv comes back unchanged.
+    """
+    args = list(argv)
+    if args and args[0] in WRITERS and "--run-dir" not in args and "--repo" in args:
+        repo = Path(args[args.index("--repo") + 1])
+        args[1:1] = ["--run-dir", str(run_dir_of(repo))]
+    return args
+
+
+def locked(
+    make: Callable[[dict[str, str | bytes]], Path],
+) -> Callable[[dict[str, str | bytes]], Path]:
+    """A ``make_repo`` that also runs :func:`begin_run`: each repository it makes is on
+    :data:`RUN_BRANCH` and holds a lock owned by :func:`run_dir_of` it, so every writer accepts
+    it. A test module whose repositories are all written to overrides ``make_repo`` with it."""
+
+    def _make(files: dict[str, str | bytes]) -> Path:
+        repo = make(files)
+        begin_run(repo)
+        return repo
+
+    return _make
+
+
+@pytest.fixture
+def make_locked_repo(
+    make_repo: Callable[[dict[str, str | bytes]], Path],
+) -> Callable[[dict[str, str | bytes]], Path]:
+    """``make_repo``, then :func:`begin_run` (see :func:`locked`)."""
+    return locked(make_repo)
 
 
 @pytest.fixture

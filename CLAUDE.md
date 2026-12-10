@@ -160,9 +160,9 @@ plugins/
                        # research-topic, security-analysis, ship, spark-audit, spark-recon,
                        # spec-to-prototype, summarize-feedback, task-sync, ultra-plan, unlock,
                        # visual-explainer, wiki
-    agents/ (10)       # data-architect, integration-architect, performance-engineer,
-                       # platform-engineer, qa-architect, risk-compliance, security-architect,
-                       # software-engineer, solutions-architect, sre-operator
+    agents/ (11)       # data-architect, document-repo-reader, integration-architect,
+                       # performance-engineer, platform-engineer, qa-architect, risk-compliance,
+                       # security-architect, software-engineer, solutions-architect, sre-operator
     references/        # common-patterns.md, api-key-setup.md, flag-consistency.md,
                        # plan-template.md, research-models.md, validation-maturity-scorecard.md,
                        # adr-template.md, agents-md-template.md, anti-patterns.md,
@@ -197,7 +197,7 @@ plugins/
 ```
 <!-- END:inventory -->
 
-Two distinct agent surfaces, do not conflate: `plugins/personal-plugin/agents/` ships 9 arch-review domain agents plus `sre-operator` (fleet ops, not part of the arch-review team), while `.claude/agents/` holds only the three `implement-plan` model-routing tiers.
+Two distinct agent surfaces, do not conflate: `plugins/personal-plugin/agents/` ships 9 arch-review domain agents plus `sre-operator` (fleet ops, not part of the arch-review team) and `document-repo-reader` (the read-only analyst `document-repo` dispatches before its approval gate: Read, Glob and Grep only), while `.claude/agents/` holds only the three `implement-plan` model-routing tiers.
 
 ## Command Patterns
 

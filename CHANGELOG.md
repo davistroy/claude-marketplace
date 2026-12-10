@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v12.0.0] - 2026-12-10
+
+### Breaking
+
+- `document-repo` tool **contract 3**. The skill's version gate requires it, so a skill body from 11.x stops on a contract-3 tool, and this skill stops on a contract-2 tool. Update both together: `claude plugin update personal-plugin@troys-plugins`, then `/reload-plugins`.
+- New subcommands: `begin`, `end` (and `end --abort`) and `restore`. A run now holds a lock, `<git common dir>/document-repo.lock`, created with `O_CREAT|O_EXCL`. `begin` creates the run branch from a clean tree with hooks off, and `end --abort` keeps a branch that has commits. A second run is refused and the refusal names the holder's run directory, host and age; `--take-over` works only from the same host.
+- `--run-dir` is now required on every writer: `commit`, `backstop`, `upsert-section`, `keep-local`, and `build` unless `--validate-only`. A writer exits 2 before it touches the target when the lock belongs to another run, when HEAD is off the run branch, or when `backstop --base` is not the lock's full base id.
+- Analysis before the owner's gate is read-only. Module analysts and the synthesizer run as the new agent `personal-plugin:document-repo-reader` (`Read, Glob, Grep`; no Bash, Write, Edit or web tools). The skill stops if that agent is unavailable, and it stops before the gate if the target's work tree changed during analysis.
+- Commands are approved at the gate. Phase 0 runs nothing from the target. Build, test and lint commands are written to `proposed-commands.json`, with their exact text, `file:line` and what they run (npm `pre`/`post` scripts included). CI workflow steps are never proposed. The gate lists the commands, and only the subset the owner picks runs, after the gate. A stop at the gate runs `end --abort`.
+
+### Security
+
+- No hook from the target fires before the gate. Every `git status` in the skill uses `--no-optional-locks`, because a plain `git status` refreshes the index and runs a committed `post-index-change` hook. Branch creation, switch-back and restores run with `core.hooksPath` set to an empty directory. The TypeScript install runs from `~`, so a target `.npmrc` cannot configure it. An end-to-end run of the real skill on a repo with hostile `post-checkout`, `post-index-change` and `reference-transaction` hooks, a hostile CI step and a hostile `pretest` script reached the gate with the marker file absent.
+- Remaining after the gate: issue #293. Post-gate agents run as `general-purpose` with Bash, and `commit --skip-hooks` still lets `post-index-change` and `reference-transaction` fire.
+
+### Changed
+
+- Evals: S1, S2, S3 and S8 updated; new S12–S15 cover a hostile hook directory, a hostile CI command plus `pretest`, a branch switched mid-run, and a stale lock.
+
 ## [personal-plugin v11.14.0] - 2026-12-09
 
 ### Changed

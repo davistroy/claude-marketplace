@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import begin_run, run_dir_of, run_git
 from document_repo.cli import main
 from document_repo.docs import marker_pair, upsert_file, upsert_section
 
@@ -435,6 +436,7 @@ def test_cli_refuses_a_link_out_of_the_repo_with_exit_2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo, shared = _outside_layout(tmp_path)
+    _begin(repo)
     (shared / "x").write_text("# Shared\n")
     (repo / "README.md").symlink_to("../shared/x")
     content = tmp_path / "c.md"
@@ -526,7 +528,22 @@ def test_non_utf8_file_raises_value_error(tmp_path: Path) -> None:
     assert target.read_bytes() == b"# Latin-1 \xe9 text\n"
 
 
+def _begin(repo: Path) -> Path:
+    """Give ``repo`` (a fresh ``git init``) a commit and begin a run on it, as the skill does
+    before any ``upsert-section``. Returns the run directory, ``run_dir_of(repo)``."""
+    run_git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    return begin_run(repo)
+
+
+@pytest.fixture
+def begun(tmp_path: Path) -> Path:
+    """``tmp_path`` (already a work tree) with a run begun on it: the run directory."""
+    return _begin(tmp_path)
+
+
 def _cli(target: Path, section: str, content: Path, *extra: str) -> int:
+    """``upsert-section`` on ``target``, a file at the top level of a work tree a run began on
+    (``_begin``): the run directory is ``run_dir_of`` that work tree."""
     return main(
         [
             "upsert-section",
@@ -536,12 +553,14 @@ def _cli(target: Path, section: str, content: Path, *extra: str) -> int:
             section,
             "--content-file",
             str(content),
+            "--run-dir",
+            str(run_dir_of(target.parent)),
             *extra,
         ]
     )
 
 
-def test_cli(tmp_path: Path) -> None:
+def test_cli(tmp_path: Path, begun: Path) -> None:
     content = tmp_path / "c.md"
     content.write_text("Hello")
     target = tmp_path / "README.md"
@@ -555,7 +574,7 @@ def test_cli(tmp_path: Path) -> None:
 
 
 def test_cli_bad_section_name_reports_and_leaves_the_file_alone(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, begun: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     content = tmp_path / "c.md"
     content.write_text("Hello")
@@ -570,7 +589,7 @@ def test_cli_bad_section_name_reports_and_leaves_the_file_alone(
 
 
 def test_cli_rejects_a_content_file_that_contains_a_marker(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, begun: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     content = tmp_path / "c.md"
     content.write_text(f"Hello\n{END}\n")
@@ -583,7 +602,7 @@ def test_cli_rejects_a_content_file_that_contains_a_marker(
 
 
 def test_cli_missing_content_file_exits_2(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, begun: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = tmp_path / "README.md"
     target.write_bytes(b"# Mine\n")
@@ -592,7 +611,9 @@ def test_cli_missing_content_file_exits_2(
     assert target.read_bytes() == b"# Mine\n"
 
 
-def test_cli_non_utf8_target_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_non_utf8_target_exits_2(
+    tmp_path: Path, begun: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     content = tmp_path / "c.md"
     content.write_text("Hello")
     target = tmp_path / "README.md"
@@ -723,10 +744,12 @@ def test_cli_upsert_section_exits_2_when_git_times_out(
     tmp_path: Path, hang_git, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = _git_dir_init(tmp_path)
+    run_dir = _begin(repo)
     body = tmp_path / "body.md"
     body.write_text("gen\n")
     hang_git("rev-parse")
     args = ["upsert-section", "--file", str(repo / "README.md"), "--section", "a"]
+    args += ["--run-dir", str(run_dir)]
     assert main([*args, "--content-file", str(body), "--repo", str(repo)]) == 2
     assert "timed out" in capsys.readouterr().err
     assert not (repo / "README.md").exists()

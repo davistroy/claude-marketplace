@@ -2,6 +2,8 @@
 
 Fill the `{placeholders}`, prepend the preamble, and pass each prompt to the Agent tool. Each agent writes only the files its prompt names, and replies with 3 lines. Agents never commit and never push.
 
+Prompts 1 and 2 run before the owner's gate, on text the owner has not yet seen, so they go to `personal-plugin:document-repo-reader`, which has only Read, Glob and Grep (SKILL.md, "Agent dispatch"). A reader cannot write: its final message is the JSON, and the orchestrator saves that message, unchanged, as the file the prompt names. The 3-line reply does not apply to a reader. Every other prompt runs after the gate as `general-purpose`.
+
 | Placeholder | Value |
 |-------------|-------|
 | `{TARGET}` | Git top level of the repo being documented |
@@ -27,7 +29,8 @@ Rules for every agent in this run:
 - Follow ~/.claude/styles/WRITING_RULES.md for every sentence you write, when
   that file exists.
 - Finish with a 3-line reply: what you wrote, the counts, and anything the
-  orchestrator must know.
+  orchestrator must know. When your task says to return JSON as your final
+  message, that JSON is your whole reply instead.
 ```
 
 ## 1. Module analyst (Phase 1, one per module, up to 6 in parallel)
@@ -43,7 +46,8 @@ Module ids in this repo: {all_module_ids}
 Field guide: {SKILL_DIR}/references/model-schema.md (read all of it, including
 the module record example)
 
-Write JSON to {RUN_DIR}/modules/{id}.json with this shape:
+Return JSON as your final message, and nothing else: the orchestrator saves it
+as {RUN_DIR}/modules/{id}.json. Its shape:
 {"module": <one modules[] entry per the field guide>,
  "files": [{"path": str, "summary": str, "callers": [str], "side_effects": [str]}]}
 
@@ -60,9 +64,7 @@ Rules:
 - For files over 2000 lines, read them in parts, by class or function.
 - dependencies.internal holds ids from the module id list above and never this
   module's own id. dependencies.external holds package names.
-
-When done, run:
-python3 -I -S -c "import json;d=json.load(open('{RUN_DIR}/modules/{id}.json'));assert d['module']['id']=='{id}'"
+- Your reply starts with { and ends with }: no prose and no code fence.
 ```
 
 ## 2. Synthesizer (Phase 1, one agent, after all analysts)
@@ -76,9 +78,9 @@ Explorer rules: {SKILL_DIR}/references/explorer-contract.md. Read its
 "Diagrams" section before you draw anything.
 {UPDATE_LINE}
 
-Write {RUN_DIR}/system.json: an object with exactly six keys: project,
-architecture, flows, glossary, paths, agent_notes. Do not write meta or
-modules.
+Return, as your final message and nothing else, an object with exactly six
+keys: project, architecture, flows, glossary, paths, agent_notes. Do not
+include meta or modules. The orchestrator saves it as {RUN_DIR}/system.json.
 
 Rules:
 - Use only the field names in the guide. An unknown field makes the whole
@@ -110,9 +112,7 @@ Rules:
 - paths must include ids new-dev, ai-agent and change-x. A step with
   ref_type "doc" names a file that exists, as a path relative to the repo
   root, such as README.md or docs/ARCHITECTURE.md.
-
-When done, run:
-python3 -I -S -c "import json;d=json.load(open('{RUN_DIR}/system.json'));assert set(d)=={'project','architecture','flows','glossary','paths','agent_notes'}"
+- Your reply starts with { and ends with }: no prose and no code fence.
 ```
 
 `{UPDATE_LINE}` in an update run: `Update run: the base model is {BASE_MODEL}. Start from it and keep every statement that is still true. These modules changed since {SINCE}: {affected_modules}.`
@@ -138,15 +138,16 @@ existing line. Keep the file's line endings.
 After each file, run:
 python3 -I -S "{TOOL}" verify --repo "{TARGET}" --before HEAD <path>
 Read "detail" in the JSON result. If "ok" is false, restore the file with
-git -C "{TARGET}" checkout HEAD -- <path> and try once more with fewer, simpler
-insertions that avoid the rule "detail" names. If it fails again, restore it
+python3 -I -S "{TOOL}" restore --repo "{TARGET}" --run-dir "{RUN_DIR}" -- <path>
+(never git checkout or git restore: they run the target's hooks) and try once
+more with fewer, simpler insertions that avoid the rule "detail" names. If it fails again, restore it
 and move on. If "detail" says the TypeScript compiler is not available,
 restore the file, do not retry, and report every JS/TS file the same way. If it
 says the file does not parse cleanly, or its base version does not parse, restore
 it and move on.
 
 Other agents are editing other files in the same working tree. Touch only your
-files. Run git checkout only on your own files, and never git add, commit,
+files. Run restore only on your own files, and never git add, commit,
 stash or reset.
 
 Write {RUN_DIR}/comments/{id}.json:
@@ -164,7 +165,7 @@ For each module id in {ids}, write the body of the `module` section for
 README" template, and the "Rules for every body" in
 {SKILL_DIR}/references/doc-templates.md.
 For each id, write the body to {RUN_DIR}/docs/<id>.md, then run:
-python3 -I -S "{TOOL}" upsert-section --repo "{TARGET}" --file "{TARGET}/<module.path>/README.md" --section module --content-file "{RUN_DIR}/docs/<id>.md"
+python3 -I -S "{TOOL}" upsert-section --repo "{TARGET}" --run-dir "{RUN_DIR}" --file "{TARGET}/<module.path>/README.md" --section module --content-file "{RUN_DIR}/docs/<id>.md"
 Skip the root module (path ".") and any module whose status is not_analyzed:
 the root README is written separately. If upsert-section exits 2, do not retry.
 Copy its message into your reply. Never edit README text outside the markers.

@@ -71,6 +71,40 @@ def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _holding_tree(path: Path) -> Path:
+    """The top level of the work tree that holds ``path``, which need not exist yet.
+
+    ``SessionError`` when no work tree holds it: a write outside every repository belongs to no
+    run, so it is refused like any other write without the lock.
+    """
+    from .session import SessionError
+    from .verify import toplevel
+
+    probe = Path(os.path.abspath(path))
+    while not probe.is_dir() and probe != probe.parent:
+        probe = probe.parent
+    top = toplevel(probe)
+    if top is None:
+        raise SessionError(f"{path} is not inside a git work tree, so no run lock covers it")
+    return top
+
+
+def _run_checked(cmd: str, repo: Path, run_dir: Path, base: str | None = None) -> bool:
+    """True when ``run_dir`` holds ``repo``'s run lock and HEAD is on its branch (D79).
+
+    Otherwise one stderr line and False: the caller exits 2 before it touches the target.
+    """
+    from .gitrun import GitError
+    from .session import SessionError, check_run
+
+    try:
+        check_run(repo, run_dir, base)
+    except (SessionError, GitError, OSError) as exc:
+        sys.stderr.write(git_failure(cmd, exc) + "\n")
+        return False
+    return True
+
+
 def _cmd_inventory(args: argparse.Namespace) -> int:
     from .gitrun import GitError
     from .inventory import build_inventory
@@ -205,6 +239,23 @@ def _cmd_build(args: argparse.Namespace) -> int:
         return 1
     if args.validate_only:
         return 0
+    if args.run_dir is None:
+        sys.stderr.write("build: --run-dir is required unless --validate-only\n")
+        return 2
+    # The model is only read up to here; from now on the build writes into the target. The lock
+    # is checked on the work tree that holds --explorer-dir, and --repo must be that work tree.
+    try:
+        holder = _holding_tree(args.explorer_dir)
+        if args.repo is not None and not os.path.samefile(holder, args.repo):
+            raise ValueError(
+                f"--repo must be the top level of a git work tree holding --explorer-dir: "
+                f"{args.repo} is not {holder}"
+            )
+    except (OSError, ValueError, GitError) as exc:
+        sys.stderr.write(git_failure("build", exc) + "\n")
+        return 2
+    if not _run_checked("build", holder, args.run_dir):
+        return 2
     try:
         # Before any write, with or without --template: data written into a directory the
         # skill did not make would turn its marker valid (see build.ensure_installable).
@@ -239,6 +290,11 @@ def _register_build(sub: Any) -> None:
         "every file at meta.source_commit, so --update survives a squash merge",
     )
     p.add_argument("--validate-only", action="store_true")
+    p.add_argument(
+        "--run-dir",
+        type=_run_dir_arg,
+        help="the run holding the lock (begin); required unless --validate-only",
+    )
     p.set_defaults(func=_cmd_build)
 
 
@@ -307,6 +363,13 @@ def _cmd_upsert_section(args: argparse.Namespace) -> int:
     from .gitrun import GitError
 
     try:
+        repo = args.repo if args.repo is not None else _holding_tree(args.file)
+    except (OSError, ValueError, GitError) as exc:  # SessionError is a ValueError
+        sys.stderr.write(git_failure("upsert-section", exc) + "\n")
+        return 2
+    if not _run_checked("upsert-section", repo, args.run_dir):
+        return 2
+    try:
         body = args.content_file.read_text(encoding="utf-8")
         upsert_file(args.file, args.section, body, args.repo)
     except (OSError, ValueError, GitError) as exc:
@@ -326,6 +389,7 @@ def _register_upsert_section(sub: Any) -> None:
         help="top level of the git work tree the file must resolve into "
         "(default: the work tree that holds --file)",
     )
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help=_RUN_DIR_HELP)
     p.set_defaults(func=_cmd_upsert_section)
 
 
@@ -377,9 +441,27 @@ def _repo_arg(value: str) -> Path:
     return Path(value)
 
 
+#: ``--run-dir`` on the subcommands that write into the target (D79).
+_RUN_DIR_HELP = (
+    "the run holding the lock (begin): refused, exit 2, unless it holds the lock and HEAD is on "
+    "the run branch"
+)
+
+
+def _run_dir_arg(value: str) -> Path:
+    """``--run-dir`` and ``--take-over``: an empty value would name the current directory."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("the run directory is empty (an unset variable?)")
+    return Path(value)
+
+
 def _cmd_commit(args: argparse.Namespace) -> int:
     from .commit import GitError, InputError, commit_paths
 
+    # Before commit_paths reads or stages anything: the index is not touched for a run that does
+    # not hold the lock or a HEAD that left the run branch.
+    if not _run_checked("commit", args.repo, args.run_dir):
+        return 2
     try:
         outcome = commit_paths(
             args.repo,
@@ -429,6 +511,7 @@ def _register_commit(sub: Any) -> None:
     p.add_argument(
         "--skip-hooks", action="store_true", help="pass --no-verify to git commit (user's choice)"
     )
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help=_RUN_DIR_HELP)
     p.add_argument("files", nargs="*", metavar="FILE", help="paths relative to --repo")
     p.set_defaults(func=_cmd_commit)
 
@@ -436,6 +519,8 @@ def _register_commit(sub: Any) -> None:
 def _cmd_backstop(args: argparse.Namespace) -> int:
     from .commit import GitError, InputError, backstop
 
+    if not _run_checked("backstop", args.repo, args.run_dir, args.base):
+        return 2
     try:
         result = backstop(args.repo, args.base)
     except (InputError, GitError, OSError) as exc:
@@ -448,7 +533,12 @@ def _cmd_backstop(args: argparse.Namespace) -> int:
 def _register_backstop(sub: Any) -> None:
     p = sub.add_parser("backstop", help="verify the whole branch against its base, tree clean")
     p.add_argument("--repo", type=_repo_arg, required=True, help="top level of the git work tree")
-    p.add_argument("--base", required=True, help="the commit the branch started from")
+    p.add_argument(
+        "--base",
+        required=True,
+        help="the commit the branch started from: exactly the lock's base (RUN_DIR/base.txt)",
+    )
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help=_RUN_DIR_HELP)
     p.set_defaults(func=_cmd_backstop)
 
 
@@ -537,6 +627,8 @@ def _cmd_keep_local(args: argparse.Namespace) -> int:
     from .inventory import OUTPUT_DIR
     from .verify import toplevel
 
+    if not _run_checked("keep-local", args.repo, args.run_dir):
+        return 2
     top = toplevel(args.repo)
     if top is None or top.resolve() != args.repo.resolve():
         sys.stderr.write(f"keep-local: not the top level of a git work tree: {args.repo}\n")
@@ -583,6 +675,7 @@ def _register_keep_local(sub: Any) -> None:
         help="write explorer/.gitignore so a kept-local explorer leaves the tree clean",
     )
     p.add_argument("--repo", type=_repo_arg, required=True, help="top level of the git work tree")
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help=_RUN_DIR_HELP)
     p.set_defaults(func=_cmd_keep_local)
 
 
@@ -645,6 +738,123 @@ def _register_typescript_check(sub: Any) -> None:
     p.set_defaults(func=_cmd_typescript_check)
 
 
+def _cmd_begin(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
+    from .session import SessionError, begin
+
+    try:
+        record = begin(args.repo, args.run_dir, args.branch, args.take_over)
+    except (SessionError, GitError, OSError) as exc:
+        sys.stderr.write(git_failure("begin", exc) + "\n")
+        return 2
+    emit(record)
+    return 0
+
+
+def _keys(names: Sequence[str]) -> str:
+    """A key set as the help text prints it: ``{"a", "b"}``, from the module's own constant."""
+    return "{" + ", ".join(f'"{name}"' for name in names) + "}"
+
+
+def _register_begin(sub: Any) -> None:
+    from .session import BEGIN_KEYS
+
+    p = sub.add_parser(
+        "begin",
+        help="take the run lock, record the base, create the run branch with hooks off",
+        description=(
+            "Refuses (exit 2) unless the work tree is clean, the branch is absent and no run "
+            "holds the lock (<git common dir>/document-repo.lock). Writes RUN_DIR/base.txt and "
+            f"creates the branch with no git hook run. Prints {_keys(BEGIN_KEYS)}."
+        ),
+    )
+    p.add_argument("--repo", type=_repo_arg, required=True, help="top level of the git work tree")
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help="this run's directory")
+    p.add_argument("--branch", required=True, help="the run branch to create")
+    p.add_argument(
+        "--take-over",
+        type=_run_dir_arg,
+        metavar="OLD_RUN_DIR",
+        help="replace the lock that run holds (only one created on this host)",
+    )
+    p.set_defaults(func=_cmd_begin)
+
+
+def _cmd_end(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
+    from .session import SessionError, end
+
+    try:
+        record = end(args.repo, args.run_dir, abort=args.abort)
+    except (SessionError, GitError, OSError) as exc:
+        sys.stderr.write(git_failure("end", exc) + "\n")
+        return 2
+    emit(record)
+    return 0
+
+
+def _register_end(sub: Any) -> None:
+    from .session import END_KEYS
+
+    p = sub.add_parser(
+        "end",
+        help="release the run lock; --abort also switches back and deletes an empty run branch",
+        description=(
+            "Refuses (exit 2) unless the lock belongs to RUN_DIR. --abort switches back to the "
+            "branch the run began on, with no git hook run, and deletes the run branch; it "
+            "refuses, keeping branch and lock, when the branch has commits beyond the base or "
+            f"the work tree is not clean. Prints {_keys(END_KEYS)}."
+        ),
+    )
+    p.add_argument("--repo", type=_repo_arg, required=True, help="top level of the git work tree")
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help="the run holding the lock")
+    p.add_argument(
+        "--abort", action="store_true", help="undo begin: switch back, delete the run branch"
+    )
+    p.set_defaults(func=_cmd_end)
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
+    from .session import SessionError, restore
+
+    if not _run_checked("restore", args.repo, args.run_dir):
+        return 2
+    try:
+        record = restore(args.repo, args.paths, args.source, args.staged)
+    except (SessionError, GitError, OSError) as exc:
+        sys.stderr.write(git_failure("restore", exc) + "\n")
+        return 2
+    emit(record)
+    return 0
+
+
+def _register_restore(sub: Any) -> None:
+    from .session import RESTORE_KEYS
+
+    p = sub.add_parser(
+        "restore",
+        help="reset paths to a commit (index and work tree, or the index only) with hooks off",
+        description=(
+            "git restore --source=REF --staged [--worktree] with no git hook run, so a "
+            "post-checkout or post-index-change hook the target commits cannot run. REF must be "
+            "HEAD or an ancestor of it. Paths are literal; '.' is the whole tree. Refuses (exit "
+            "2) unless RUN_DIR holds the lock and HEAD is on its branch. "
+            f"Prints {_keys(RESTORE_KEYS)}."
+        ),
+    )
+    p.add_argument("--repo", type=_repo_arg, required=True, help="top level of the git work tree")
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help=_RUN_DIR_HELP)
+    p.add_argument(
+        "--source", default="HEAD", metavar="REF", help="HEAD (the default) or an ancestor of it"
+    )
+    p.add_argument(
+        "--staged", action="store_true", help="reset the index only; the work tree keeps its bytes"
+    )
+    p.add_argument("paths", nargs="+", metavar="PATH", help="paths relative to --repo")
+    p.set_defaults(func=_cmd_restore)
+
+
 def version_info() -> dict[str, Any]:
     """What ``--version`` prints: the tool, the plugin build it ships in, and its contract."""
     return {"tool": "document_repo", "version": __version__, "contract": CONTRACT_VERSION}
@@ -681,6 +891,9 @@ def build_parser() -> argparse.ArgumentParser:
     _register_keep_local(sub)
     _register_traps(sub)
     _register_typescript_check(sub)
+    _register_begin(sub)
+    _register_end(sub)
+    _register_restore(sub)
     return parser
 
 

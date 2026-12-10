@@ -18,7 +18,7 @@ Every command below uses `$TARGET`, `$TOOL`, `$SKILL_DIR` and `$RUN_DIR` for bre
    echo "$RUN_DIR"
    ```
 
-2. **Preflight as usual.** The tree must be clean. Create the branch `docs/document-repo-update-<YYYYMMDD>`, run step 3 at once, and only then find the commands and record the baseline. `changes` reads only committed state, but it refuses a dirty tree, and a test run can leave artifacts behind.
+2. **Preflight as usual** (SKILL.md Phase 0, the same steps as a full run). The tree must be clean. Phase 0 step 4 takes the lock and creates the branch with `python3 -I -S "$TOOL" begin --repo "$TARGET" --run-dir "$RUN_DIR" --branch docs/document-repo-update-<YYYYMMDD>`, never `git switch -c` (SKILL.md, "The run lock", lists its output keys; a refusal is one stderr line and exit 2, so stop). Run step 3 at once. Phase 0 step 6 only proposes commands: none runs before the gate (step 9), and the baseline runs after it, before step 10. `changes` reads only committed state, but it refuses a dirty tree.
 
 3. **Find the changes.**
 
@@ -53,16 +53,16 @@ Every command below uses `$TARGET`, `$TOOL`, `$SKILL_DIR` and `$RUN_DIR` for bre
    | `before_blobs` | `{path: blob id}` for each changed file that existed at the base, by its new path. `git diff <blob> HEAD:<path>` shows the change without the base commit. Commenters get it as `{BEFORE_BLOBS}`. |
    | `missing_blobs` | Changed files whose recorded blob is not in the object store (the file changed again on the docs branch before the merge). They could not be proven comment-only, so they count as changed and their modules are in `affected_modules`. Always empty for `anchor` `commit`. Name them in the report. |
 
-4. **If `affected_modules` and `unmapped_files` are both empty and `removed_files` is empty**, no module needs analysis. If `comment_only_files` is non-empty, people edited comments by hand, so line numbers moved: do steps 5 and 8 with no module records and no `system.json` (`files` is not needed in step 5), then the gate in step 9, then step 12. Nothing is written before the gate approves. Otherwise tell the user the docs are current and stop.
+4. **If `affected_modules` and `unmapped_files` are both empty and `removed_files` is empty**, no module needs analysis. If `comment_only_files` is non-empty, people edited comments by hand, so line numbers moved: do steps 5 and 8 with no module records and no `system.json` (`files` is not needed in step 5), then the gate in step 9, then step 12. Nothing is written before the gate approves. Otherwise tell the user the docs are current and stop: run `end --abort` as "Stopping" in SKILL.md says, so the original branch is checked out again and no lock is left.
 
 5. **Write `$RUN_DIR/modules.final.json`** from the base model's `modules[]`: one `{"id", "path", "files"}` entry each, with the same `id` and `path`. Set `files` to the non-skipped files in a fresh inventory that the module owns by longest path prefix. Use the inventory from preflight (Phase 0), and run `modules` on it as in a full run.
 
    - **New modules.** Group `unmapped_files` by directory. Take a new module for each group from the fresh `modules` proposal, or widen an existing module's `path` when the files belong to it. Check each new `id` against the existing ids and add `-2`, `-3` until it is free.
    - **Dropped modules.** Drop a module only when all its files are in `removed_files`.
 
-6. **Re-analyse** every module in `affected_modules` and every new module, with the module analyst prompt, writing `$RUN_DIR/modules/<id>.json`. A module without a record is not re-analysed: `assemble` takes it from the base model. If an analyst for an affected module fails twice, `assemble` keeps the old base-model record for it, not a `not_analyzed` stub (a new module with no record does become a stub). Report that module as "documented from the previous run" at the gate and in the run report.
+6. **Re-analyse** every module in `affected_modules` and every new module, with the module analyst prompt, dispatched as `personal-plugin:document-repo-reader` (SKILL.md, "Agent dispatch": never `general-purpose`), and save each reply as `$RUN_DIR/modules/<id>.json`. A module without a record is not re-analysed: `assemble` takes it from the base model. If an analyst for an affected module fails twice, `assemble` keeps the old base-model record for it, not a `not_analyzed` stub (a new module with no record does become a stub). Report that module as "documented from the previous run" at the gate and in the run report.
 
-7. **Decide on synthesis.** Run the synthesizer again only when an affected module's `interface` or `dependencies` differ from the base model's, or a module was added or removed. Give it the base model and tell it to keep what is still true. Its `system.json` replaces all six system sections as a whole; `assemble` does not merge. Skip synthesis otherwise. With no `system.json` in the run directory, `assemble` reuses the base model's sections.
+7. **Decide on synthesis.** Run the synthesizer again only when an affected module's `interface` or `dependencies` differ from the base model's, or a module was added or removed. Dispatch it as a reader too, save its reply as `$RUN_DIR/system.json`, give it the base model and tell it to keep what is still true. Its `system.json` replaces all six system sections as a whole; `assemble` does not merge. Skip synthesis otherwise. With no `system.json` in the run directory, `assemble` reuses the base model's sections.
 
    A dropped module that components, glossary terms or `dependencies.internal` still name fails validation in step 8. That is a signal to run synthesis.
 
@@ -76,7 +76,7 @@ Every command below uses `$TARGET`, `$TOOL`, `$SKILL_DIR` and `$RUN_DIR` for bre
 
    Leave out `--manifest` when `changes.json` says `anchor` `commit` (no manifest): `remap` then reads `source_commit` itself. With it, the old side of each file is the blob the manifest records, so the squashed-away commit is not needed. `remap` rewrites its model in place and prints `{"warnings": [...]}`. Put the warnings in the report. A warning that names a file in an affected module means a flow step points at code that changed beyond added lines, so its numbers are approximate. Treat that as a reason to run synthesis. A warning that a recorded blob is missing means that file's numbers were left as they were: its module is in `affected_modules` and is re-analysed. `remap` exits 2 on an invalid base model, for example one with another `schema_version`, a manifest the `state.json` beside it does not vouch for (`--manifest` must name `explorer/data/manifest.json` itself), or one built with another model; offer a full run. `assemble` exits 1 and lists validation errors, as in a full run. Fix the module records or `system.json`, then run it again.
 
-9. **Gate.** The plan lists only the affected and new modules, the files to comment, the doc sections to rewrite, and any module documented from the previous run. Ask for approval before any write.
+9. **Gate.** First check that nothing touched the target, as Phase 1 step 6 of SKILL.md says: `git -C "$TARGET" --no-optional-locks status --porcelain -uall` must print nothing, or stop before the gate. The plan lists only the affected and new modules, the files to comment, the doc sections to rewrite, any module documented from the previous run, and the proposed commands, each verbatim with its source, as the Gate in SKILL.md shows them. Ask as that Gate does, the command pick included: approval before any write and before any proposed command runs. **Stop** runs `end --abort`. After approval, and before step 10, run the Baseline in SKILL.md with the approved commands only.
 
 10. **Comments** (Phase 2). Comment the files in `changed_files` whose status is not `D` and that belong to an affected or new module, plus every file of a new module. Skip `comment_only_files`. Give each commenter `since` from `changes.json`, so it comments only items that are new or whose code changed. Existing comments are never touched. Verify, test and commit per module through the commit protocol (`references/commit-protocol.md`), and run the branch backstop, as in a full run. After the backstop, remap `$RUN_DIR/model.json` to HEAD, as in a full run.
 
@@ -95,7 +95,7 @@ Every command below uses `$TARGET`, `$TOOL`, `$SKILL_DIR` and `$RUN_DIR` for bre
 
     ```bash
     python3 -I -S "$TOOL" remap --model "$RUN_DIR/model.json" --repo "$TARGET" --to HEAD
-    python3 -I -S "$TOOL" build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET"
+    python3 -I -S "$TOOL" build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET" --run-dir "$RUN_DIR"
     ```
 
     The step-12 `remap` takes no `--manifest`: this model was assembled in this run, at a commit that exists. `build` writes a new `state.json` whose `source_commit` is that commit and a new `manifest.json` for it, so the next update starts from here, even after a squash merge. Then run the no-network check, commit `explorer/` through the commit protocol (skip the commit when the explorer is kept local, as Phase 4 steps 6 and 7 in SKILL.md say), and finish as in a full run, final backstop included.

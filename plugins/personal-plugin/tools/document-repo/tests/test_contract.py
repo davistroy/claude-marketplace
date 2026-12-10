@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from conftest import WRITERS, locked, run_dir_of, with_run_dir
 from document_repo import CONTRACT_VERSION, build
 from document_repo.cli import main
 
@@ -66,8 +67,17 @@ def _ticked(cell: str) -> list[str]:
     return re.findall(r"`([^`]+)`", cell)
 
 
+@pytest.fixture
+def make_repo(
+    make_repo: Callable[[dict[str, str | bytes]], Path],
+) -> Callable[[dict[str, str | bytes]], Path]:
+    """Every repository here is one a run has begun on, so the writers accept it (D79)."""
+    return locked(make_repo)
+
+
 def _run(capsys, argv: list[str], codes: tuple[int, ...] = (0,)) -> Any:
-    code = main(argv)
+    # A writer gets the --run-dir of the run begin started on its --repo.
+    code = main(with_run_dir(argv))
     out = capsys.readouterr()
     assert code in codes, (argv, code, out.err)
     return json.loads(out.out)
@@ -253,6 +263,62 @@ def test_the_history_fragment_is_what_changes_prints(make_repo, git, capsys) -> 
 def test_a_missing_anchor_fails_loudly(check: Callable[[], object]) -> None:
     with pytest.raises((ValueError, StopIteration)):
         check()
+
+
+def test_run_lock_keys(make_repo, git, capsys) -> None:
+    """``begin`` and ``end`` print exactly the key set SKILL.md names: an extra key, or a missing
+    one, fails here (the skill stops on a key its text does not name)."""
+    repo = make_repo({"a.py": "x = 1\n"})
+    run_dir = run_dir_of(repo)
+    ended = _run(capsys, ["end", "--repo", str(repo), "--run-dir", str(run_dir)])
+    assert set(ended) == documented("SKILL.md", "`end` prints")
+    # The lock is free again, and the run branch is behind HEAD's tree: a second begin on a
+    # new branch is the same call the skill makes.
+    argv = ["begin", "--repo", str(repo), "--run-dir", str(run_dir), "--branch", "docs/second"]
+    begun = _run(capsys, argv)
+    assert set(begun) == documented("SKILL.md", "The run lock. `begin` prints")
+    aborted = _run(capsys, ["end", "--repo", str(repo), "--run-dir", str(run_dir), "--abort"])
+    assert set(aborted) == documented("SKILL.md", "`end` prints")
+    assert aborted["aborted"] is True
+
+
+def test_restore_keys(make_repo, capsys) -> None:
+    """``restore`` prints exactly the key set SKILL.md names, for both forms the skill uses."""
+    repo = make_repo({"a.py": "x = 1\n"})
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    anchor = "**Restores go through the tool.**"
+    out = _run(capsys, ["restore", "--repo", str(repo), "--staged", "--", "."])
+    assert set(out) == documented("SKILL.md", anchor) and out["staged_only"] is True
+    out = _run(capsys, ["restore", "--repo", str(repo), "--", "a.py"])
+    assert set(out) == documented("SKILL.md", anchor) and out["staged_only"] is False
+
+
+def test_skill_restores_only_through_the_tool() -> None:
+    """No restore in the skill text uses git checkout or git restore, which run the target's
+    post-checkout and post-index-change hooks; and every git status skips the index refresh
+    that runs post-index-change."""
+    texts = [SKILL_DIR / "SKILL.md", *(SKILL_DIR / "references").glob("*.md")]
+    for path in texts:
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"git -C \S+ (?:checkout|restore|switch)\b", text), path.name
+        for found in re.finditer(r"git -C \S+ ([^`\n]*?)\bstatus\b", text):
+            assert "--no-optional-locks" in found.group(1), (path.name, found.group(0))
+
+
+def test_skill_documents_every_writer_with_run_dir() -> None:
+    """Every writer invocation in the skill text passes ``--run-dir`` (derived from WRITERS)."""
+    pattern = re.compile(
+        r"(?:\"\$TOOL\"|\"\{TOOL\}\") (" + "|".join(sorted(WRITERS)) + r")\b([^`\n]*)"
+    )
+    seen = 0
+    for path in [SKILL_DIR / "SKILL.md", *(SKILL_DIR / "references").glob("*.md")]:
+        for found in pattern.finditer(path.read_text(encoding="utf-8")):
+            seen += 1
+            assert "--run-dir" in found.group(2) or "--validate-only" in found.group(2), (
+                path.name,
+                found.group(0),
+            )
+    assert seen >= 8
 
 
 def test_typescript_check_keys(make_repo, capsys) -> None:

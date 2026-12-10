@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from conftest import RUN_BRANCH, locked, run_dir_of
 from document_repo import build
 from document_repo import manifest as manifest_mod
 from document_repo.changes import compute_changes
@@ -60,10 +61,19 @@ def _present(repo: Path, git: Callable[..., str], sha: str) -> bool:
     return True
 
 
+@pytest.fixture
+def make_repo(
+    make_repo: Callable[[dict[str, str | bytes]], Path],
+) -> Callable[[dict[str, str | bytes]], Path]:
+    """Every repository here is one a run has begun on, so ``build`` writes into it (D79)."""
+    return locked(make_repo)
+
+
 def _build(repo: Path, model: dict[str, Any], tmp_path: Path, capsys, *, with_repo: bool = True):
     model_file = tmp_path / f"model-{model['meta']['source_commit'][:8]}.json"
     model_file.write_text(json.dumps(model))
     argv = ["build", "--model", str(model_file), "--explorer-dir", str(repo / "explorer")]
+    argv += ["--run-dir", str(run_dir_of(repo))]
     code = main([*argv, *(["--repo", str(repo)] if with_repo else [])])
     out = capsys.readouterr()
     assert code == 0, out.err
@@ -79,7 +89,7 @@ def squashed(make_repo, git, commit_files, tmp_path, capsys):
     objects, as a clone from a forge does.
     """
     repo = make_repo({ROUTES_PATH: ROUTES, STORE: "x = 1\n", "README.md": "# demo\n"})
-    git(repo, "switch", "-q", "-c", "docs/document-repo")
+    # make_repo ran begin, which created the docs branch RUN_BRANCH and switched to it.
     docs_sha = commit_files(repo, {ROUTES_PATH: COMMENTED, STORE: "# Holds x.\nx = 1\n"}, "docs")
     state = _build(repo, _model(docs_sha), tmp_path, capsys)
     assert set(state) == build.MANIFEST_STATE_KEYS
@@ -88,9 +98,9 @@ def squashed(make_repo, git, commit_files, tmp_path, capsys):
     # commit the squash keeps.
     commit_files(repo, {STORE: "# Holds x.\nx = 2\n"}, "fix")
     git(repo, "switch", "-q", "main")
-    git(repo, "merge", "-q", "--squash", "docs/document-repo")
+    git(repo, "merge", "-q", "--squash", RUN_BRANCH)
     git(repo, "commit", "-q", "-m", "Document the repo (#1)")
-    git(repo, "branch", "-q", "-D", "docs/document-repo")
+    git(repo, "branch", "-q", "-D", RUN_BRANCH)
     git(repo, "reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
     git(repo, "gc", "-q", "--prune=now")
     assert len(git(repo, "rev-list", "--parents", "-n1", "HEAD").split()) == 2  # single parent
@@ -596,6 +606,7 @@ def test_cli_build_refuses_a_repo_that_is_not_a_top_level(
     target = repo / "src" if where == "subdir" else tmp_path / "plain"
     target.mkdir(exist_ok=True)
     argv = ["build", "--model", str(model_file), "--explorer-dir", str(repo / "explorer")]
+    argv += ["--run-dir", str(run_dir_of(repo))]
     assert main([*argv, "--repo", str(target)]) == 2
     assert "top level of a git work tree" in capsys.readouterr().err
     assert not (repo / "explorer").exists()
@@ -606,6 +617,7 @@ def test_cli_build_refuses_a_source_commit_that_is_not_here(make_repo, tmp_path,
     model_file = tmp_path / "model.json"
     model_file.write_text(json.dumps(_model("f" * 40)))
     argv = ["build", "--model", str(model_file), "--explorer-dir", str(repo / "explorer")]
+    argv += ["--run-dir", str(run_dir_of(repo))]
     assert main([*argv, "--repo", str(repo)]) == 2
     assert "is not a commit" in capsys.readouterr().err
     assert not (repo / "explorer").exists()

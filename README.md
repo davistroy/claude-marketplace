@@ -168,7 +168,7 @@ plugins/
       plugin.json           # Plugin metadata
     commands/               # Slash commands
     skills/                 # Proactive skills
-    agents/                 # Arch-review domain agents plus sre-operator (10)
+    agents/                 # Arch-review domain agents, sre-operator, document-repo-reader (11)
     hooks/                  # Workflow automation hooks (hooks/hooks.json)
     references/             # Shared patterns and templates
     tools/                  # Bundled Python tools

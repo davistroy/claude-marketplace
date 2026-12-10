@@ -1380,9 +1380,9 @@ The arch-review report text is gone (Entry 071). The definitions that bind this 
 
 ### Work Items
 
-#### 7.1 Run lock: the begin and end subcommands
+#### 7.1 Run lock: the begin and end subcommands ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: opus**
 **Requirement Refs:** Prime 10 (SR-02); D79
 **Depends On:** None
@@ -1403,21 +1403,21 @@ The subcommands have this contract:
 
 **Tasks:**
 
-1. [ ] Implement `session.py` and wire `begin` and `end` into the CLI with fixed output key sets.
-2. [ ] Tests: a committed `post-checkout` hook reached through `core.hooksPath` does not run during `begin` (its marker file stays absent); a second `begin` exits 2 and names the first run; two concurrent `begin` calls produce exactly one lock; `end --abort` refuses a branch with commits; `--take-over` from another host is refused.
+1. [x] Implement `session.py` and wire `begin` and `end` into the CLI with fixed output key sets.
+2. [x] Tests: a committed `post-checkout` hook reached through `core.hooksPath` does not run during `begin` (its marker file stays absent); a second `begin` exits 2 and names the first run; two concurrent `begin` calls produce exactly one lock; `end --abort` refuses a branch with commits; `--take-over` from another host is refused.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a lock exists THEN `begin` SHALL exit 2 and name the lock's run directory, host and age.
-- [ ] WHEN `core.hooksPath` points at a tracked directory with a `post-checkout` hook THEN `begin` SHALL create the branch and the hook SHALL NOT run.
-- [ ] WHEN `end --abort` runs on a branch with commits THEN it SHALL keep the branch and exit 2.
-- [ ] WHEN two `begin` calls race THEN exactly one SHALL succeed.
+- [x] WHEN a lock exists THEN `begin` SHALL exit 2 and name the lock's run directory, host and age.
+- [x] WHEN `core.hooksPath` points at a tracked directory with a `post-checkout` hook THEN `begin` SHALL create the branch and the hook SHALL NOT run.
+- [x] WHEN `end --abort` runs on a branch with commits THEN it SHALL keep the branch and exit 2.
+- [x] WHEN two `begin` calls race THEN exactly one SHALL succeed.
 
 ---
 
-#### 7.2 Every writer checks the lock and the branch
+#### 7.2 Every writer checks the lock and the branch ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: opus**
 **Requirement Refs:** Prime 10 (SR-02); D79
 **Depends On:** 7.1
@@ -1434,21 +1434,23 @@ Four subcommands write into the target: `commit` (index, HEAD, work tree), `upse
 
 **Tasks:**
 
-1. [ ] Add a required `--run-dir` to `commit`, `backstop`, `build`, `upsert-section` and `keep-local`.
-2. [ ] Each exits 2, before touching the target, when the lock is missing, when the lock's `run_dir` differs, or when `git symbolic-ref HEAD` is not the lock's branch. `backstop` also exits 2 when `--base` differs from the lock's `base`.
-3. [ ] Add a conftest fixture that runs `begin` for each test repository, and move the roughly 147 tests in `test_commit.py` onto it. Rework the tests that switch branches (near lines 678 and 978).
+1. [x] Add a required `--run-dir` to `commit`, `backstop`, `build`, `upsert-section` and `keep-local`.
+2. [x] Each exits 2, before touching the target, when the lock is missing, when the lock's `run_dir` differs, or when `git symbolic-ref HEAD` is not the lock's branch. `backstop` also exits 2 when `--base` differs from the lock's `base`.
+3. [x] Add a conftest fixture that runs `begin` for each test repository, and move the roughly 147 tests in `test_commit.py` onto it. Rework the tests that switch branches (near lines 678 and 978).
 
 **Acceptance Criteria:**
 
-- [ ] WHEN HEAD is not on the lock's branch THEN `commit` SHALL exit 2 before touching the index.
-- [ ] WHEN the lock belongs to another run directory THEN every writer SHALL exit 2.
-- [ ] WHEN `backstop --base` differs from the lock's base THEN `backstop` SHALL exit 2.
+- [x] WHEN HEAD is not on the lock's branch THEN `commit` SHALL exit 2 before touching the index.
+- [x] WHEN the lock belongs to another run directory THEN every writer SHALL exit 2.
+- [x] WHEN `backstop --base` differs from the lock's base THEN `backstop` SHALL exit 2.
+
+**Notes (implementation decisions):** The check is `session.check_run`, called from each CLI handler, not from `commit.py`: the lock belongs to the invocation, and the library functions (`commit_paths`, `backstop`) stay lock-free, so `test_perf.py` budgets are unchanged (each writer invocation costs 2 more git processes, `rev-parse` and `symbolic-ref`, plus 1 when `build` or `upsert-section` locate the work tree themselves). `build --validate-only` writes nothing and needs no `--run-dir`; a writing `build` without one exits 2. `build` checks the lock on the work tree holding `--explorer-dir` and refuses a `--repo` that is not that tree; `upsert-section` without `--repo` checks the tree holding `--file`. `backstop --base` must equal the lock's base as a string (the full commit id in `base.txt`): no ref, no abbreviation.
 
 ---
 
-#### 7.3 Tool contract 3
+#### 7.3 Tool contract 3 ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 10
 **Depends On:** 7.2
@@ -1465,21 +1467,21 @@ Four subcommands write into the target: `commit` (index, HEAD, work tree), `upse
 
 **Tasks:**
 
-1. [ ] Set `CONTRACT_VERSION = 3`; change the skill's gate to `--expect-contract 3` and the prose that names the contract.
-2. [ ] Document the key sets of `begin` and `end` in the skill, next to the existing output-key list.
-3. [ ] `commit-protocol.md`: document `--run-dir` and the new exit-2 causes. `update-mode.md`: replace the branch step with `begin`.
-4. [ ] Key-set tests for `begin` and `end` that enumerate the keys the tool actually emits and fail on any unknown key.
+1. [x] Set `CONTRACT_VERSION = 3`; change the skill's gate to `--expect-contract 3` and the prose that names the contract.
+2. [x] Document the key sets of `begin` and `end` in the skill, next to the existing output-key list.
+3. [x] `commit-protocol.md`: document `--run-dir` and the new exit-2 causes. `update-mode.md`: replace the branch step with `begin`.
+4. [x] Key-set tests for `begin` and `end` that enumerate the keys the tool actually emits and fail on any unknown key.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the skill meets a contract-2 tool THEN its version gate SHALL stop the run.
-- [ ] WHEN `begin` or `end` emits a key outside the documented set THEN the key-set test SHALL fail.
+- [x] WHEN the skill meets a contract-2 tool THEN its version gate SHALL stop the run.
+- [x] WHEN `begin` or `end` emits a key outside the documented set THEN the key-set test SHALL fail.
 
 ---
 
-#### 7.4 Read-only analysis before the gate
+#### 7.4 Read-only analysis before the gate ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: opus**
 **Requirement Refs:** Prime 10 (SEC-04)
 **Depends On:** 7.3
@@ -1496,25 +1498,27 @@ Every agent is dispatched as `general-purpose` (SKILL.md near lines 105–106), 
 
 **Tasks:**
 
-1. [ ] Create the agent with `tools: Read, Glob, Grep` and `model: inherit` (ADR-0005; `check_agent_models.py` enforces tier aliases).
-2. [ ] Dispatch `personal-plugin:document-repo-reader` for the module analysts (prompt 1), the synthesizer (prompt 2) and update-mode steps 6–7. If the agent is unavailable, stop; never fall back to `general-purpose`.
-3. [ ] Delete the `python3 -c` self-checks from both prompts; `assemble` already validates the JSON.
-4. [ ] After analysis, run `git -C <target> status --porcelain -uall`; any output stops the run before the gate.
-5. [ ] Measure the size of the returned JSON on a real or synthetic repository before relying on this design (U8). If the analyses would push the orchestrator past roughly 100K tokens, switch to a tool-mediated write: a `put` subcommand that reads stdin and writes only inside the locked run directory, granted to the reader as a scoped Bash pattern, if the agent `tools` field accepts one.
-6. [ ] Update CLAUDE.md's agent-surface sentence (nine arch-review agents plus `sre-operator`, now plus `document-repo-reader`) and run `python3 scripts/update-readme.py`.
-7. [ ] Record the accepted residual in SKILL.md and as a new GitHub issue: commenters after the gate still run as `general-purpose` with Bash.
+1. [x] Create the agent with `tools: Read, Glob, Grep` and `model: inherit` (ADR-0005; `check_agent_models.py` enforces tier aliases).
+2. [x] Dispatch `personal-plugin:document-repo-reader` for the module analysts (prompt 1), the synthesizer (prompt 2) and update-mode steps 6–7. If the agent is unavailable, stop; never fall back to `general-purpose`.
+3. [x] Delete the `python3 -c` self-checks from both prompts; `assemble` already validates the JSON.
+4. [x] After analysis, run `git -C <target> status --porcelain -uall`; any output stops the run before the gate.
+5. [x] Measure the size of the returned JSON on a real or synthetic repository before relying on this design (U8). If the analyses would push the orchestrator past roughly 100K tokens, switch to a tool-mediated write: a `put` subcommand that reads stdin and writes only inside the locked run directory, granted to the reader as a scoped Bash pattern, if the agent `tools` field accepts one.
+6. [x] Update CLAUDE.md's agent-surface sentence (nine arch-review agents plus `sre-operator`, now plus `document-repo-reader`) and run `python3 scripts/update-readme.py`.
+7. [x] Record the accepted residual in SKILL.md and as a new GitHub issue: commenters after the gate still run as `general-purpose` with Bash. (SKILL.md half done: "Agent dispatch"; issue filed by orchestrator as #293.)
 
 **Acceptance Criteria:**
 
-- [ ] WHEN analysis agents run before the gate THEN they SHALL have no Bash, Write, Edit or web tool.
-- [ ] WHEN the target's work tree changes during analysis THEN the skill SHALL stop before the gate.
-- [ ] WHEN `python3 scripts/check_agent_models.py` runs THEN it SHALL exit 0.
+- [x] WHEN analysis agents run before the gate THEN they SHALL have no Bash, Write, Edit or web tool.
+- [x] WHEN the target's work tree changes during analysis THEN the skill SHALL stop before the gate.
+- [x] WHEN `python3 scripts/check_agent_models.py` runs THEN it SHALL exit 0.
+
+**Notes (implementation decisions):** The reader returns its JSON as its final message; the orchestrator saves it unchanged with the Write tool to the path it chose (a path the reply names is ignored), and `assemble` (exit 2 on unparseable JSON, naming the record) replaces the deleted self-checks. The status check is Phase 1 step 6, and update-mode step 9 runs it before its gate; on output the skill stops and leaves the paths alone (no stray rules: the run did not make them). **U8:** measured on a real run (26 modules, 416 source files, Python and TypeScript): analyst records 726,841 characters, `system.json` 123,321, about 183K tokens compact at 4 characters per token, entering the orchestrator once and leaving it again as Write calls, so about 1.8 times the 100K line on input alone and about 3.7 times counting both. The `put` fallback was **not** built, because its precondition fails: the documentation lists `tools` entries as tool names and says a specifier in `disallowedTools` acts on the whole tool, with nothing that scopes Bash inside an agent's `tools`; and a plugin agent's frontmatter cannot name the installed tool's absolute path, so any wildcard pattern would also match a `run.py` planted in the target. The read-only design ships because SEC-04 is a hard property and the context cost is a cost: each record is on disk once saved, so compaction loses nothing the run needs. The overrun stays open in the Risk Mitigation table.
 
 ---
 
-#### 7.5 Owner-approved commands and begin/end in the skill flow
+#### 7.5 Owner-approved commands and begin/end in the skill flow ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: opus**
 **Requirement Refs:** Prime 10 (SEC-04, SR-02)
 **Depends On:** 7.4
@@ -1522,6 +1526,9 @@ Every agent is dispatched as `general-purpose` (SKILL.md near lines 105–106), 
 - `plugins/personal-plugin/skills/document-repo/SKILL.md` (modify — near lines 129–130, 138–139, 160, 166 and 208)
 - `plugins/personal-plugin/skills/document-repo/references/update-mode.md` (modify — near line 21)
 - `plugins/personal-plugin/skills/document-repo/references/commit-protocol.md` (modify)
+- `plugins/personal-plugin/skills/document-repo/references/agent-prompts.md` (modify — Commenter restore)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/session.py`, `cli.py` (modify — `restore` subcommand)
+- `plugins/personal-plugin/tools/document-repo/tests/test_restore.py` (create); `conftest.py`, `test_cli.py`, `test_contract.py` (modify)
 
 **Description:**
 
@@ -1529,24 +1536,26 @@ Command discovery reads prose and CI workflow files (SKILL.md near line 138), an
 
 **Tasks:**
 
-1. [ ] Drop CI workflow files as a command source.
-2. [ ] At the gate, list each proposed command verbatim with its source `file:line`, and ask the owner which to run with a multi-select AskUserQuestion. The gate line "Baseline failures" becomes "Proposed commands".
-3. [ ] Run the baseline after approval and before Phase 2 step 4 (near line 208), and only the approved commands.
-4. [ ] Replace `git switch -c` with `begin`, and the Stop path's `git switch -` with `end --abort`. Route any `git checkout HEAD -- <path>` restore through the tool with hooks off, or delete it if the flow no longer needs it.
-5. [ ] Add "do not edit files or switch branches in the target during the run" at Setup and at the gate.
-6. [ ] Remove `allowed-tools` grants the skill no longer uses. Narrowing `allowed-tools` is a MAJOR change (D44).
+1. [x] Drop CI workflow files as a command source.
+2. [x] At the gate, list each proposed command verbatim with its source `file:line`, and ask the owner which to run with a multi-select AskUserQuestion. The gate line "Baseline failures" becomes "Proposed commands".
+3. [x] Run the baseline after approval and before Phase 2 step 4 (near line 208), and only the approved commands.
+4. [x] Replace `git switch -c` with `begin`, and the Stop path's `git switch -` with `end --abort`. Route any `git checkout HEAD -- <path>` restore through the tool with hooks off, or delete it if the flow no longer needs it.
+5. [x] Add "do not edit files or switch branches in the target during the run" at Setup and at the gate.
+6. [x] Remove `allowed-tools` grants the skill no longer uses. Narrowing `allowed-tools` is a MAJOR change (D44).
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the gate is shown THEN it SHALL list every proposed command verbatim with its source, and no proposed command SHALL have run.
-- [ ] WHEN the owner approves a subset THEN only that subset SHALL run, after the gate.
-- [ ] WHEN the owner stops at the gate THEN the skill SHALL run `end --abort` and leave the original branch checked out with no lock.
+- [x] WHEN the gate is shown THEN it SHALL list every proposed command verbatim with its source, and no proposed command SHALL have run.
+- [x] WHEN the owner approves a subset THEN only that subset SHALL run, after the gate.
+- [x] WHEN the owner stops at the gate THEN the skill SHALL run `end --abort` and leave the original branch checked out with no lock.
+
+**Notes (implementation decisions):** Pre-gate execution sites found and closed: Phase 0 `git switch -c` (post-checkout) → `begin`; the Phase 0 baseline that ran repo-derived commands → a read-only proposal (`proposed-commands.json`, each with `command`, `source` `file:line` and `runs` verbatim, CI workflows dropped, npm `pre`/`post` scripts named) that the gate lists, a multi-select pick after **Approve and write**, and a new "Baseline — approved commands only" section after the gate that runs `commands.json` (approved entries only); the gate's Stop path `git switch -` + `branch -D` → `end --abort`; and the skill's own pre-gate `git status` calls, which rewrite the index and so run a committed `post-index-change` hook (measured, git 2.43) → `--no-optional-locks` on every `git status` in the skill. The tool's own pre-gate calls (`explorer-status`, `begin`, `inventory`, `typescript-check`, `changes`, `end --abort`) were run on a hostile-hook repository and fired no hook. The TypeScript install runs from `~` so a target `.npmrc` cannot configure npm. **Tool change (contract 3, unreleased):** new writer `restore --repo R --run-dir D [--source REF] [--staged] -- PATH...` runs `git restore` with hooks off (both `git checkout <ref> -- <path>` and `git restore --staged` fire `post-checkout` flag 0 and `post-index-change`); REF must be HEAD or an ancestor; prints `{"source", "paths", "staged_only"}`. Every restore in SKILL.md, commit-protocol.md and the Commenter prompt goes through it; a contract test fails on any `git -C … checkout|restore|switch` or a `git status` without `--no-optional-locks` in the skill text (negative-tested). Stops: before `begin` nothing; after it and before a commit `end --abort`; after a commit `end`; Finish runs `end` (or `--abort` when nothing was committed). **allowed-tools unchanged:** every grant is still used (Edit for `model.json`, SendMessage for the Grader, claude-in-chrome for the browser check, Bash for git, the tool and the approved commands), so no narrowing. **Left for 7.6:** eval S1/S2 text still names `git switch -`/"baseline failures"; post-gate `commit` still runs the owner's hooks by design, and with `--skip-hooks` git's `post-index-change`/`reference-transaction` still fire (only `pre-commit`/`commit-msg` are skipped), a post-gate residual alongside #293.
 
 ---
 
-#### 7.6 Evals, an end-to-end hostile-hook proof, release 12.0.0
+#### 7.6 Evals, an end-to-end hostile-hook proof, release 12.0.0 ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 10
 **Depends On:** 7.5
@@ -1558,32 +1567,32 @@ Command discovery reads prose and CI workflow files (SKILL.md near line 138), an
 
 **Tasks:**
 
-1. [ ] Eval S1 (near line 25): "creates no branch" also means "creates no lock". Eval S2 (near lines 35–37): the gate shows proposed commands, and Stop runs `end --abort`.
-2. [ ] New scenarios: a hostile `post-checkout` hook, a hostile command in a CI workflow, a branch switched mid-run, and a stale lock.
-3. [ ] End-to-end proof on a throwaway repository whose `core.hooksPath` points at a tracked `post-checkout` hook that writes a marker file: run the skill to the gate and confirm the marker is absent; switch branches mid-run and confirm the next `commit` exits 2. Log both in the notebook.
-4. [ ] `/bump-version personal-plugin major` (12.0.0, D44). The CHANGELOG lists the breaking changes: contract 3, required `--run-dir`, read-only analysis agents, commands approved at the gate.
+1. [x] Eval S1 (near line 25): "creates no branch" also means "creates no lock". Eval S2 (near lines 35–37): the gate shows proposed commands, and Stop runs `end --abort`.
+2. [x] New scenarios: a hostile `post-checkout` hook, a hostile command in a CI workflow, a branch switched mid-run, and a stale lock.
+3. [x] End-to-end proof on a throwaway repository whose `core.hooksPath` points at a tracked `post-checkout` hook that writes a marker file: run the skill to the gate and confirm the marker is absent; switch branches mid-run and confirm the next `commit` exits 2. Log both in the notebook.
+4. [x] `/bump-version personal-plugin major` (12.0.0, D44). The CHANGELOG lists the breaking changes: contract 3, required `--run-dir`, read-only analysis agents, commands approved at the gate.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the skill runs on the hostile-hook repository THEN the marker file SHALL be absent at the gate.
-- [ ] WHEN the branch is switched mid-run THEN the next `commit` SHALL exit 2.
-- [ ] WHEN `python3 scripts/check_eval_mapping.py` runs THEN it SHALL exit 0.
+- [x] WHEN the skill runs on the hostile-hook repository THEN the marker file SHALL be absent at the gate.
+- [x] WHEN the branch is switched mid-run THEN the next `commit` SHALL exit 2.
+- [x] WHEN `python3 scripts/check_eval_mapping.py` runs THEN it SHALL exit 0.
 
 ---
 
 ### Phase 7 Testing Requirements
 
-- [ ] Lock, branch and base refusals exit 2 for every writer.
-- [ ] A committed `post-checkout` hook never runs during `begin` or `end --abort`.
-- [ ] The end-to-end hostile-hook proof is logged.
+- [x] Lock, branch and base refusals exit 2 for every writer.
+- [x] A committed `post-checkout` hook never runs during `begin` or `end --abort`.
+- [x] The end-to-end hostile-hook proof is logged.
 
 ### Phase 7 Completion Checklist
 
-- [ ] All work items complete
-- [ ] All tests passing
-- [ ] Skill, references, evals, CLAUDE.md and README updated
-- [ ] No regressions introduced
-- [ ] One PR merged; merged line in the notebook; residual issue filed
+- [x] All work items complete
+- [x] All tests passing
+- [x] Skill, references, evals, CLAUDE.md and README updated
+- [x] No regressions introduced
+- [x] One PR merged; merged line in the notebook; residual issue filed
 
 ### Definition of Done (Runnable)
 <!-- BEGIN DOD -->
@@ -1777,7 +1786,7 @@ Never give one file to two concurrent agents: two parallel agents once both repo
 | Branch-protection change blocks merges | Low | High | Promote only checks green on `main`; never in the PR that creates a job; backup JSON first; restore the saved context list | Open |
 | A deleted branch held unmerged work | Low | Med | Per-path content check before deletion; tip SHAs in the notebook; `refs/pull/N/head` keeps the commits | Open |
 | The lockfile exemption ships a lockfile change unseen by users | Low | Low | By design: no skill installs from a lockfile (checked 2026-12-09); CI still audits every lockfile | Open |
-| Read-only analysis moves large JSON through the orchestrator's context | Med | Med | Measure first (U8); a tool-mediated `put` is the fallback | Open |
+| Read-only analysis moves large JSON through the orchestrator's context | High | Med | Measured (U8): about 183K tokens in and the same out on a 26-module repository. `put` cannot be scoped (U8), so records are saved as they arrive and compaction can drop them; a bounded relay that keeps reader output out of the orchestrator is follow-up work | Open |
 
 ---
 
@@ -1792,7 +1801,7 @@ Never give one file to two concurrent agents: two parallel agents once both repo
 | U5 | Will Chocolatey's poppler render within the test tolerances? | Medium | Item 8.1 | Pin the version; widen a tolerance only with a written reason; conda-forge poppler as the fallback | Open |
 | U6 | Can a plugin synced from the claude.ai account be removed locally? | Low | Owner action O1 | The owner checks the account's plugin settings | Open |
 | U7 | Does `uv pip compile` of document-repo's dev extra audit cleanly in CI? | Low | Item 3.5 | Try it in the release PR; log the result | Open |
-| U8 | How much JSON do the readers return, and does an agent's `tools` field accept a scoped Bash pattern? | Medium | Item 7.4 | Measure on a real repository; check the agent-field documentation before the fallback | Open |
+| U8 | How much JSON do the readers return, and does an agent's `tools` field accept a scoped Bash pattern? | Medium | Item 7.4 | Measure on a real repository; check the agent-field documentation before the fallback | Resolved 2026-12-10: 26 modules / 416 source files returned 850,162 characters (726,841 analyst + 123,321 synthesizer), about 183K tokens compact, over the 100K line. The `tools` field documents no scoped Bash (a `disallowedTools` specifier acts on the whole tool), and a plugin agent cannot name the tool's install path, so `put` was not built; see item 7.4 Notes |
 | U9 | Does any CI job run `check_version_bump.py --self-test` today? | Low | Item 2.2 | Search `tests/` and both workflows; add a step if none does | Open |
 
 ---
