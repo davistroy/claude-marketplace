@@ -1,6 +1,7 @@
 # Implementation Plan
 
 **Generated:** 2026-12-09 11:40:00
+**Completed:** 2026-12-10
 **Based On:** plan v15 — `/ultra-plan` over the 2026-12-09 `/prime` findings (Prime 1–11, listed in the appendix), action items A25, A27 and A31, and issues #243–#246. Design record and decisions: LAB_NOTEBOOK Entry 079 (D82, D83, D84). Prior plan v14 is archived at `docs/archive/IMPLEMENTATION_PLAN-v14.md`.
 **Total Phases:** 8
 **Estimated Total Effort:** ~5,400 LOC across ~90 files
@@ -1700,9 +1701,9 @@ Outcome (2026-12-10): run 48461283046 found 576 failures and 25 errors; six CI r
 
 ---
 
-#### 8.3 Promote the proven checks to required
+#### 8.3 Promote the proven checks to required ✅ Completed 2026-12-10
 
-**Status: IN_PROGRESS**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: sonnet**
 **Requirement Refs:** issue #245; A31; D83
 **Depends On:** 8.1, 8.2
@@ -1716,32 +1717,32 @@ A required check cannot be added in the PR that creates its job, or that PR dead
 
 **Tasks:**
 
-1. [ ] Wait until each of the five checks has passed on at least two runs on `main`.
-2. [ ] Take the exact names from a green `main` commit, never from this plan: `gh api repos/davistroy/claude-marketplace/commits/<sha>/check-runs --jq '.check_runs[].name'`.
-3. [ ] Back up: `gh api repos/davistroy/claude-marketplace/branches/main/protection > ~/backups/claude-marketplace-protection-<date>.json`, and record the path in the notebook.
-4. [ ] Add the five contexts with the API calls that Entry 072 used.
-5. [ ] Read the protection back and confirm 22 contexts.
-6. [ ] Update SECURITY.md and the notebook baseline; close issue #245 (`gh issue close 245 --comment "<what was promoted>"`); close A31; leave A27 open only for owner action O2.
+1. [x] Wait until each of the five checks has passed on at least two runs on `main`.
+2. [x] Take the exact names from a green `main` commit, never from this plan: `gh api repos/davistroy/claude-marketplace/commits/<sha>/check-runs --jq '.check_runs[].name'`.
+3. [x] Back up: `gh api repos/davistroy/claude-marketplace/branches/main/protection > ~/backups/claude-marketplace-protection-<date>.json`, and record the path in the notebook.
+4. [x] Add the five contexts with the API calls that Entry 072 used.
+5. [x] Read the protection back and confirm 22 contexts.
+6. [x] Update SECURITY.md and the notebook baseline; close issue #245 (`gh issue close 245 --comment "<what was promoted>"`); close A31; leave A27 open only for owner action O2.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the protection API is read after the change THEN it SHALL list 22 contexts, including the five new names.
-- [ ] WHEN the next PR opens THEN all 22 required checks SHALL report on it.
-- [ ] WHEN anything goes wrong THEN the saved context list SHALL restore the previous 17 through the same API.
+- [x] WHEN the protection API is read after the change THEN it SHALL list 22 contexts, including the five new names.
+- [x] WHEN the next PR opens THEN all 22 required checks SHALL report on it.
+- [x] WHEN anything goes wrong THEN the saved context list SHALL restore the previous 17 through the same API.
 
 ---
 
 ### Phase 8 Testing Requirements
 
-- [ ] Both new Windows legs pass on a PR and on at least two `main` runs before promotion.
+- [x] Both new Windows legs pass on a PR and on at least two `main` runs before promotion.
 
 ### Phase 8 Completion Checklist
 
-- [ ] All work items complete
-- [ ] All tests passing
-- [ ] SECURITY.md and the notebook baseline show 22 required checks
-- [ ] No regressions introduced
-- [ ] Issue #245 closed; A31 closed; A27 reduced to owner action O2
+- [x] All work items complete
+- [x] All tests passing
+- [x] SECURITY.md and the notebook baseline show 22 required checks
+- [x] No regressions introduced
+- [x] Issue #245 closed; A31 closed; A27 reduced to owner action O2
 
 ### Definition of Done (Runnable)
 <!-- BEGIN DOD -->
