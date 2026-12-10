@@ -50,7 +50,7 @@ def test_line_map_repeated_blocks_follow_the_insertions() -> None:
 
 
 def _model(sha: str) -> dict[str, Any]:
-    model: dict[str, Any] = json.loads(FIXTURE.read_text())
+    model: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
     model["meta"]["source_commit"] = sha
     return model
 
@@ -413,17 +413,19 @@ def test_cli_remap_undecodable_json_exits_2_and_names_the_file(
 ) -> None:
     repo = make_repo({"a.py": "x\n"})
     path = tmp_path / "model.json"
-    path.write_text("{not json")
+    path.write_text("{not json", encoding="utf-8", newline="")
     _cli_bad_input(["--model", str(path), "--repo", str(repo)], capsys, "model.json", path)
 
 
 def test_cli_remap(make_repo, commit_files, git, tmp_path: Path) -> None:
     repo = make_repo({"src/api/routes.py": ROUTES})
     path = tmp_path / "model.json"
-    path.write_text(json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())))
+    path.write_text(
+        json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())), encoding="utf-8", newline=""
+    )
     commit_files(repo, {"src/api/routes.py": "# h\n" + ROUTES})
     assert main(["remap", "--model", str(path), "--repo", str(repo)]) == 0
-    assert json.loads(path.read_text())["modules"][1]["interface"][0]["line"] == 13
+    assert json.loads(path.read_text(encoding="utf-8"))["modules"][1]["interface"][0]["line"] == 13
 
 
 def test_cli_remap_prints_warnings_and_rewrites_the_model_bytes_exactly(
@@ -444,10 +446,12 @@ def test_cli_remap_prints_warnings_and_rewrites_the_model_bytes_exactly(
 def test_cli_remap_output_validates(make_repo, commit_files, git, tmp_path: Path) -> None:
     repo = make_repo({ROUTES_PATH: ROUTES})
     path = tmp_path / "model.json"
-    path.write_text(json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())))
+    path.write_text(
+        json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())), encoding="utf-8", newline=""
+    )
     commit_files(repo, {ROUTES_PATH: "# h\n" + ROUTES})
     assert main(["remap", "--model", str(path), "--repo", str(repo)]) == 0
-    assert validate(json.loads(path.read_text())) == []
+    assert validate(json.loads(path.read_text(encoding="utf-8"))) == []
 
 
 def _cli_bad_input(
@@ -464,7 +468,9 @@ def _cli_bad_input(
 
 def _model_file(tmp_path: Path, repo: Path, git: Callable[..., str]) -> Path:
     path = tmp_path / "model.json"
-    path.write_text(json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())))
+    path.write_text(
+        json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())), encoding="utf-8", newline=""
+    )
     return path
 
 
@@ -478,7 +484,9 @@ def test_cli_remap_unknown_target_ref_exits_2(make_repo, git, tmp_path: Path, ca
 def test_cli_remap_source_commit_not_in_history_exits_2(make_repo, tmp_path: Path, capsys) -> None:
     repo = make_repo({"a.py": "x\n"})
     path = tmp_path / "model.json"
-    path.write_text(FIXTURE.read_text())  # its source_commit is not a commit of this repo
+    path.write_text(
+        FIXTURE.read_text(encoding="utf-8"), encoding="utf-8", newline=""
+    )  # its source_commit is not a commit of this repo
     _cli_bad_input(["--model", str(path), "--repo", str(repo)], capsys, "meta.source_commit", path)
 
 
@@ -509,7 +517,7 @@ def test_cli_remap_not_a_work_tree_exits_2(tmp_path: Path, capsys) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
     path = tmp_path / "model.json"
-    path.write_text(FIXTURE.read_text())
+    path.write_text(FIXTURE.read_text(encoding="utf-8"), encoding="utf-8", newline="")
     _cli_bad_input(["--model", str(path), "--repo", str(plain)], capsys, "work tree", path)
 
 
@@ -520,7 +528,7 @@ def test_cli_remap_unencodable_model_exits_2_and_keeps_the_file(
     model = _model(git(repo, "rev-parse", "HEAD").strip())
     model["project"]["tagline"] = "bad \ud800 text"
     path = tmp_path / "model.json"
-    path.write_text(json.dumps(model))  # written as a \ud800 escape
+    path.write_text(json.dumps(model), encoding="utf-8", newline="")  # written as a \ud800 escape
     _cli_bad_input(["--model", str(path), "--repo", str(repo)], capsys, "UTF-8", path)
 
 
@@ -553,7 +561,9 @@ def test_cli_remap_exits_2_when_git_times_out(
 ) -> None:
     repo = make_repo({"a.py": "x\n"})
     path = tmp_path / "model.json"
-    path.write_text(json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())))
+    path.write_text(
+        json.dumps(_model(git(repo, "rev-parse", "HEAD").strip())), encoding="utf-8", newline=""
+    )
     hang_git("rev-parse")
     assert main(["remap", "--model", str(path), "--repo", str(repo)]) == 2
     assert "timed out" in capsys.readouterr().err

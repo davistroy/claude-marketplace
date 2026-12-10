@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import time
 from collections.abc import Callable
@@ -10,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import write_hook
 
+from conftest import write_hook
 from document_repo import commit as commit_mod
 from document_repo import gitrun
 from document_repo.gitrun import GitError, GitTimeout, run_git, stream_git
@@ -20,6 +21,11 @@ from document_repo.gitrun import GitError, GitTimeout, run_git, stream_git
 IDENTITY = {"user.name": "test", "user.email": "test@example.com", "commit.gpgsign": "false"}
 #: ``git hash-object --stdin`` of nothing.
 EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+
+#: A file name that is also a glob matching ``a.py``. Not ``*.py``: ``*`` cannot be in a Windows
+#: file name, and ``[`` can, so the literal-versus-glob tests run on every OS.
+ODD = "[a].py"
+ODD_B = ODD.encode()
 
 posix_only = pytest.mark.skipif(os.name == "nt", reason="the hook fixtures are POSIX shell")
 
@@ -34,7 +40,7 @@ def _isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def repo(make_repo: Callable[[dict[str, str | bytes]], Path]) -> Path:
-    return make_repo({"a.py": "x = 1\n", "*.py": "odd name\n"})
+    return make_repo({"a.py": "x = 1\n", ODD: "odd name\n"})
 
 
 def _hook(repo: Path, name: str, body: str) -> None:
@@ -55,7 +61,7 @@ def _alive(pid: int) -> bool:
         return True
     stat = Path(f"/proc/{pid}/stat")
     try:  # a zombie no one has reaped yet is dead for this purpose
-        return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        return stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):  # pragma: no cover - no procfs, or it just went away
         return True
 
@@ -72,7 +78,7 @@ def _dies(pid: int, within: float = 5.0) -> bool:
 def _pid(pidfile: Path, within: float = 5.0) -> int:
     deadline = time.monotonic() + within
     while time.monotonic() < deadline:
-        text = pidfile.read_text().strip() if pidfile.exists() else ""
+        text = pidfile.read_text(encoding="utf-8").strip() if pidfile.exists() else ""
         if text:
             return int(text)
         time.sleep(0.02)
@@ -338,10 +344,10 @@ def test_extra_env(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
 
 def test_literal_pathspecs(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     spy = Spy(monkeypatch)
-    glob = run_git(repo, "ls-files", "--", "*.py").stdout.split()
-    literal = run_git(repo, "ls-files", "--", "*.py", literal_pathspecs=True).stdout.split()
-    assert sorted(glob) == [b"*.py", b"a.py"]
-    assert literal == [b"*.py"]
+    glob = run_git(repo, "ls-files", "--", ODD).stdout.split()
+    literal = run_git(repo, "ls-files", "--", ODD, literal_pathspecs=True).stdout.split()
+    assert sorted(glob) == [ODD_B, b"a.py"]
+    assert literal == [ODD_B]
     assert spy.env["GIT_LITERAL_PATHSPECS"] == "1"
 
 
@@ -351,7 +357,7 @@ def test_strip_pathspec_env(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("GIT_GLOB_PATHSPECS", "1")
     spy = Spy(monkeypatch)
     proc = run_git(repo, "ls-files", "--", ":(glob)*.py", strip_pathspec_env=True)
-    assert sorted(proc.stdout.split()) == [b"*.py", b"a.py"]
+    assert sorted(proc.stdout.split()) == [ODD_B, b"a.py"]
     for name in ("GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_GLOB_PATHSPECS"):
         assert name not in spy.env
 
@@ -385,7 +391,7 @@ def test_own_process_group_on_posix(repo: Path, monkeypatch: pytest.MonkeyPatch)
 def test_stream_reads_output(repo: Path) -> None:
     with stream_git(repo, "ls-files", "-z", optional_locks=False) as git:
         data = git.stdout.read()
-    assert sorted(p for p in data.split(b"\0") if p) == [b"*.py", b"a.py"]
+    assert sorted(p for p in data.split(b"\0") if p) == [ODD_B, b"a.py"]
     assert git.returncode == 0
     assert git.stderr == b""
 
@@ -412,14 +418,14 @@ def test_stream_environment_variants(repo: Path, monkeypatch: pytest.MonkeyPatch
         "ls-files",
         "-z",
         "--",
-        "*.py",
+        ODD,
         literal_pathspecs=True,
         strip_pathspec_env=True,
         optional_locks=False,
         config={"x.y": "z"},
         extra_env={"X_TEST": "1"},
     ) as git:
-        assert git.stdout.read() == b"*.py\0"
+        assert git.stdout.read() == ODD_B + b"\0"
     assert spy.argv[:5] == ["git", "--no-optional-locks", "-c", "x.y=z", "-C"]
     assert spy.env["GIT_LITERAL_PATHSPECS"] == "1"
     assert "GIT_GLOB_PATHSPECS" not in spy.env
@@ -664,8 +670,15 @@ def test_windows_kill_falls_back_to_popen_kill(
     assert proc.killed == 1
 
 
-def test_posix_kill_signals_the_group(monkeypatch: pytest.MonkeyPatch) -> None:
+def _posix_branch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Select the POSIX kill branch on any OS. Windows has no ``signal.SIGKILL``; give it the
+    POSIX value so the branch can be read there too (``os.killpg`` is patched by each test)."""
     monkeypatch.setattr(gitrun, "_is_windows", lambda: False)
+    monkeypatch.setattr(gitrun.signal, "SIGKILL", getattr(signal, "SIGKILL", 9), raising=False)
+
+
+def test_posix_kill_signals_the_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    _posix_branch(monkeypatch)
     sent: list[tuple[int, int]] = []
     monkeypatch.setattr(
         gitrun.os, "killpg", lambda pgid, sig: sent.append((pgid, sig)), raising=False
@@ -677,7 +690,7 @@ def test_posix_kill_signals_the_group(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_posix_kill_of_a_gone_group_is_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gitrun, "_is_windows", lambda: False)
+    _posix_branch(monkeypatch)
 
     def killpg(pgid: int, sig: int) -> None:
         raise ProcessLookupError
@@ -689,7 +702,7 @@ def test_posix_kill_of_a_gone_group_is_quiet(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_posix_kill_falls_back_to_popen_kill(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gitrun, "_is_windows", lambda: False)
+    _posix_branch(monkeypatch)
 
     def killpg(pgid: int, sig: int) -> None:
         raise PermissionError
@@ -701,7 +714,7 @@ def test_posix_kill_falls_back_to_popen_kill(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_last_resort_kill_error_is_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gitrun, "_is_windows", lambda: False)
+    _posix_branch(monkeypatch)
 
     def killpg(pgid: int, sig: int) -> None:
         raise PermissionError

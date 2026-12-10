@@ -24,7 +24,7 @@ def test_template_files_exist() -> None:
 
 
 def test_index_loads_only_local_scripts_in_order() -> None:
-    html = (TEMPLATE / "index.html").read_text()
+    html = (TEMPLATE / "index.html").read_text(encoding="utf-8")
     assert re.findall(r'<script src="([^"]+)"', html) == [
         "data/model.js",
         "vendor/mermaid.min.js",
@@ -35,14 +35,14 @@ def test_index_loads_only_local_scripts_in_order() -> None:
 
 def test_no_network_in_own_files() -> None:
     for name in OWN_FILES:
-        text = (TEMPLATE / name).read_text()
+        text = (TEMPLATE / name).read_text(encoding="utf-8")
         assert "http://" not in text and "https://" not in text, name
         for banned in ("fetch(", "XMLHttpRequest", "import(", "@import", "sendBeacon", "WebSocket"):
             assert banned not in text, f"{name} uses {banned}"
 
 
 def test_mermaid_checksum_matches_readme() -> None:
-    readme = (TEMPLATE / "vendor" / "README.md").read_text()
+    readme = (TEMPLATE / "vendor" / "README.md").read_text(encoding="utf-8")
     match = re.search(r"sha256: ([0-9a-f]{64})", readme)
     assert match, "vendor/README.md must record the sha256"
     digest = hashlib.sha256((TEMPLATE / "vendor" / "mermaid.min.js").read_bytes()).hexdigest()
@@ -62,7 +62,7 @@ CSP_DIRECTIVES = [
 
 
 def test_index_sets_the_content_security_policy() -> None:
-    html = (TEMPLATE / "index.html").read_text()
+    html = (TEMPLATE / "index.html").read_text(encoding="utf-8")
     metas = re.findall(
         r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', html, flags=re.I
     )
@@ -114,7 +114,7 @@ LENSES = ["functional", "technical"]
 
 
 def sample_model() -> dict:
-    return json.loads(SAMPLE_MODEL.read_text())
+    return json.loads(SAMPLE_MODEL.read_text(encoding="utf-8"))
 
 
 def render_many(model: dict, hashes: list[str], lens: str = "functional") -> list[dict]:

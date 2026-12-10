@@ -16,7 +16,7 @@ DOC_HINT = "expected a relative POSIX path: no leading '/', no '..' segment, no 
 
 @pytest.fixture
 def model() -> dict:
-    return json.loads(FIXTURE.read_text())
+    return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
 def test_fixture_is_valid(model) -> None:

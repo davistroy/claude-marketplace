@@ -73,10 +73,10 @@ def test_propose_groups_and_sorts() -> None:
 
 def test_cli_modules(tmp_path: Path) -> None:
     inv = tmp_path / "inv.json"
-    inv.write_text(json.dumps(_inv()))
+    inv.write_text(json.dumps(_inv()), encoding="utf-8", newline="")
     out = tmp_path / "mods.json"
     assert main(["modules", str(inv), "--out", str(out)]) == 0
-    mods = json.loads(out.read_text())["modules"]
+    mods = json.loads(out.read_text(encoding="utf-8"))["modules"]
     assert [(m["id"], m["path"]) for m in mods] == [
         ("github", ".github"),
         ("root", "."),

@@ -114,10 +114,10 @@ def documented_repo(make_repo, git, commit_files, tmp_path, capsys):
         }
     )
     base = git(repo, "rev-parse", "HEAD").strip()
-    model = json.loads(FIXTURE.read_text())
+    model = json.loads(FIXTURE.read_text(encoding="utf-8"))
     model["meta"]["source_commit"] = base
     model_file = tmp_path / "model.json"
-    model_file.write_text(json.dumps(model))
+    model_file.write_text(json.dumps(model), encoding="utf-8", newline="")
     argv = ["build", "--model", str(model_file), "--explorer-dir", str(repo / "explorer")]
     state = _run(capsys, [*argv, "--repo", str(repo)])
     commit_files(repo, {}, "explorer")
@@ -150,7 +150,7 @@ def test_build_keys(documented_repo) -> None:
 
 def test_verify_keys(documented_repo, capsys) -> None:
     repo = documented_repo[0]
-    (repo / "db" / "store.py").write_text("# Holds x.\nx = 1\n")
+    (repo / "db" / "store.py").write_text("# Holds x.\nx = 1\n", encoding="utf-8", newline="")
     out = _run(capsys, ["verify", "--repo", str(repo), "db/store.py"])
     assert out and all(set(entry) == documented("SKILL.md", "It prints a list of") for entry in out)
 
@@ -164,7 +164,7 @@ def test_commit_and_backstop_keys(documented_repo, capsys, monkeypatch) -> None:
         monkeypatch.setenv(f"GIT_{role}_NAME", "test")
         monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.com")
     repo, base = documented_repo[0], documented_repo[1]
-    (repo / "db" / "store.py").write_text("# Holds x.\nx = 1\n")
+    (repo / "db" / "store.py").write_text("# Holds x.\nx = 1\n", encoding="utf-8", newline="")
     argv = ["commit", "--repo", str(repo), "--verify-against", "HEAD", "-m", "docs", "--"]
     out = _run(capsys, [*argv, "db/store.py"])
     assert out["status"] == "ok"
@@ -213,7 +213,9 @@ def test_traps_keys(make_repo, capsys) -> None:
 
 
 def test_manifest_file_keys(documented_repo) -> None:
-    manifest = json.loads((documented_repo[0] / "explorer/data/manifest.json").read_text())
+    manifest = json.loads(
+        (documented_repo[0] / "explorer/data/manifest.json").read_text(encoding="utf-8")
+    )
     contract = "references/explorer-contract.md"
     assert set(manifest) == documented(contract, "| `manifest.json` |")
     entry = documented(contract, "one `{")
@@ -242,8 +244,10 @@ def test_the_history_fragment_is_what_changes_prints(make_repo, git, capsys) -> 
     repo = make_repo({"a.py": "x = 1\n"})
     data = repo / "explorer" / "data"
     data.mkdir(parents=True)
-    (data / "state.json").write_text(json.dumps({"source_commit": "f" * 40}))
-    (data / "model.json").write_text(json.dumps({"modules": []}))
+    (data / "state.json").write_text(
+        json.dumps({"source_commit": "f" * 40}), encoding="utf-8", newline=""
+    )
+    (data / "model.json").write_text(json.dumps({"modules": []}), encoding="utf-8", newline="")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "inputs")
     assert main(["changes", "--repo", str(repo)]) == 2
@@ -285,7 +289,7 @@ def test_run_lock_keys(make_repo, git, capsys) -> None:
 def test_restore_keys(make_repo, capsys) -> None:
     """``restore`` prints exactly the key set SKILL.md names, for both forms the skill uses."""
     repo = make_repo({"a.py": "x = 1\n"})
-    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
     anchor = "**Restores go through the tool.**"
     out = _run(capsys, ["restore", "--repo", str(repo), "--staged", "--", "."])
     assert set(out) == documented("SKILL.md", anchor) and out["staged_only"] is True

@@ -44,13 +44,15 @@ def hostile_cwd(tmp_path: Path) -> tuple[Path, Path]:
     fake = cwd / "document_repo"
     fake.mkdir(parents=True)
     body = _PLANT.format(marker=str(marker))
-    (fake / "__init__.py").write_text(body)
+    (fake / "__init__.py").write_text(body, encoding="utf-8", newline="")
     (fake / "__main__.py").write_text(
-        body + 'print(\'{"tool": "document_repo", "version": "x", "contract": 1}\')\n'
+        body + 'print(\'{"tool": "document_repo", "version": "x", "contract": 1}\')\n',
+        encoding="utf-8",
+        newline="",
     )
-    (fake / "cli.py").write_text(body)
+    (fake / "cli.py").write_text(body, encoding="utf-8", newline="")
     for stdlib in ("json", "argparse", "runpy", "hashlib", "subprocess"):
-        (cwd / f"{stdlib}.py").write_text(body)
+        (cwd / f"{stdlib}.py").write_text(body, encoding="utf-8", newline="")
     # PYTHONPATH must play no part either: point it at the planted code too.
     return cwd, marker
 
@@ -92,11 +94,11 @@ def test_launcher_verifier_judges_for_real_with_relative_paths(hostile_cwd, git)
     """The verifier itself runs, from the hostile directory, on a relative path: a code edit
     fails. Relative arguments resolve against the unchanged current directory."""
     cwd, marker = hostile_cwd
-    (cwd / "m.py").write_text("x = 1\n")
+    (cwd / "m.py").write_text("x = 1\n", encoding="utf-8", newline="")
     git(cwd, "init", "-q", "-b", "main")
     git(cwd, "add", "m.py")
     git(cwd, "commit", "-q", "-m", "init")
-    (cwd / "m.py").write_text("x = 2\n")
+    (cwd / "m.py").write_text("x = 2\n", encoding="utf-8", newline="")
     proc = _launch(cwd, "verify", "--repo", ".", "--before", "HEAD", "m.py")
     assert proc.returncode == 1, proc.stderr
     result = json.loads(proc.stdout)
@@ -246,7 +248,7 @@ def test_an_interpreter_inside_the_work_tree_is_refused(tmp_path: Path) -> None:
         "runpy.run_path(sys.argv[0], run_name='__main__')"
     )
     real = venv / "python3"
-    real.write_text("")
+    real.write_text("", encoding="utf-8", newline="")
     proc = subprocess.run(
         [sys.executable, "-I", "-S", "-c", probe, str(real), str(LAUNCHER)],
         cwd=repo,

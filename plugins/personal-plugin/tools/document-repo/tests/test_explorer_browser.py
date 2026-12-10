@@ -676,14 +676,14 @@ def drop_csp(template: Path) -> None:
     lines = index.read_text(encoding="utf-8").splitlines(keepends=True)
     kept = [line for line in lines if CSP_META not in line]
     assert len(kept) == len(lines) - 1, "the CSP meta line was not found exactly once"
-    index.write_text("".join(kept), encoding="utf-8")
+    index.write_text("".join(kept), encoding="utf-8", newline="")
 
 
 def drop_secure_list(template: Path) -> None:
     app = template / "app.js"
     text, n = SECURE_LIST.subn("", app.read_text(encoding="utf-8"))
     assert n == 1, "the Mermaid secure list was not found exactly once"
-    app.write_text(text, encoding="utf-8")
+    app.write_text(text, encoding="utf-8", newline="")
 
 
 LABEL_SANITIZER = "        dompurifyConfig: LABEL_SANITIZER,\n"
@@ -694,7 +694,7 @@ def drop_label_sanitizer(template: Path) -> None:
     app = template / "app.js"
     text = app.read_text(encoding="utf-8")
     assert text.count(LABEL_SANITIZER) == 1, "the Mermaid dompurifyConfig line was not found once"
-    app.write_text(text.replace(LABEL_SANITIZER, ""), encoding="utf-8")
+    app.write_text(text.replace(LABEL_SANITIZER, ""), encoding="utf-8", newline="")
 
 
 def drop_inert_strip(template: Path) -> None:
@@ -704,14 +704,18 @@ def drop_inert_strip(template: Path) -> None:
     for line in INERT_STRIP:
         assert text.count(line) == 1, f"{line.strip()!r} was not found exactly once"
         text = text.replace(line, line.replace("t.content", "[] || t.content", 1))
-    app.write_text(text, encoding="utf-8")
+    app.write_text(text, encoding="utf-8", newline="")
 
 
 def identity_esc(template: Path) -> None:
     app = template / "app.js"
     text = app.read_text(encoding="utf-8")
     assert text.count(ESC_LINE) == 1, "esc() was not found exactly once"
-    app.write_text(text.replace(ESC_LINE, "const esc = (s) => String(s == null ? '' : s);"))
+    app.write_text(
+        text.replace(ESC_LINE, "const esc = (s) => String(s == null ? '' : s);"),
+        encoding="utf-8",
+        newline="",
+    )
 
 
 CONTROLS = {
@@ -793,7 +797,7 @@ def inject_into_drawn_svg(template: Path, beacon_url: str) -> None:
         f"{extra!r} + '</svg>') }}; }}; }})();\n"
     )
     vendor = template / "vendor" / "mermaid.min.js"
-    vendor.write_text(vendor.read_text(encoding="utf-8") + wrapper, encoding="utf-8")
+    vendor.write_text(vendor.read_text(encoding="utf-8") + wrapper, encoding="utf-8", newline="")
 
 
 @browser

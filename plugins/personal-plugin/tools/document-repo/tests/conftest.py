@@ -24,8 +24,27 @@ GIT = [
     "core.excludesFile=",
 ]
 # Ignore the developer's global/system git config so rules like a global `archive/` ignore cannot
-# drop files.
-GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+# drop files, and the system attributes file (see ``_no_system_git`` below).
+GIT_ENV = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_ATTR_NOSYSTEM": "1",
+}
+
+
+@pytest.fixture(autouse=True)
+def _no_system_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every git the tool starts in a test ignores the machine's system config and attributes.
+
+    Git for Windows ships ``<prefix>/etc/gitconfig`` (``core.autocrlf=true``) and
+    ``<prefix>/etc/gitattributes`` (``diff=astextplain`` rules for Office and PDF files). The tool
+    refuses, by design, when a system attributes file holds any rule, and autocrlf changes what a
+    blob hashes to, so without this every test would measure the runner image instead of the
+    code. Tests of the system-file handling override these with their own ``monkeypatch``.
+    """
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_ATTR_NOSYSTEM", "1")
 
 
 def run_git(repo: Path, *args: str) -> str:
@@ -41,7 +60,7 @@ def _write(repo: Path, files: dict[str, str | bytes]) -> None:
         if isinstance(content, bytes):
             path.write_bytes(content)
         else:
-            path.write_text(content, encoding="utf-8")
+            path.write_text(content, encoding="utf-8", newline="")
 
 
 def write_hook(path: Path, body: str) -> Path:

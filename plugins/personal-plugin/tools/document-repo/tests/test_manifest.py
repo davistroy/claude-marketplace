@@ -44,7 +44,7 @@ STORE = "db/store.py"
 
 
 def _model(sha: str) -> dict[str, Any]:
-    model: dict[str, Any] = json.loads(FIXTURE.read_text())
+    model: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
     model["meta"]["source_commit"] = sha
     return model
 
@@ -71,7 +71,7 @@ def make_repo(
 
 def _build(repo: Path, model: dict[str, Any], tmp_path: Path, capsys, *, with_repo: bool = True):
     model_file = tmp_path / f"model-{model['meta']['source_commit'][:8]}.json"
-    model_file.write_text(json.dumps(model))
+    model_file.write_text(json.dumps(model), encoding="utf-8", newline="")
     argv = ["build", "--model", str(model_file), "--explorer-dir", str(repo / "explorer")]
     argv += ["--run-dir", str(run_dir_of(repo))]
     code = main([*argv, *(["--repo", str(repo)] if with_repo else [])])
@@ -144,7 +144,9 @@ def test_changes_after_a_squash_merge_uses_the_manifest(squashed, git, commit_fi
     assert report["affected_modules"] == ["db", "src-api"]
     recorded = next(
         e["oid"]
-        for e in json.loads((clone / "explorer/data" / MANIFEST_FILE).read_text())["entries"]
+        for e in json.loads((clone / "explorer/data" / MANIFEST_FILE).read_text(encoding="utf-8"))[
+            "entries"
+        ]
         if e["path"] == ROUTES_PATH
     )
     assert report["before_blobs"][ROUTES_PATH] == recorded
@@ -166,7 +168,7 @@ def test_remap_after_a_squash_merge_reads_the_recorded_blobs(
     manifest = str(clone / "explorer/data" / MANIFEST_FILE)
     assert main([*argv, "--manifest", manifest]) == 0
     assert json.loads(capsys.readouterr().out) == {"warnings": []}
-    moved = json.loads(base.read_text())
+    moved = json.loads(base.read_text(encoding="utf-8"))
     assert moved["meta"]["source_commit"] == _head(git, clone)
     assert moved["modules"][1]["interface"][0]["line"] == 13  # one comment line above it
     step = moved["flows"][0]["steps"][0]
@@ -176,9 +178,11 @@ def test_remap_after_a_squash_merge_reads_the_recorded_blobs(
 def test_a_v1_explorer_after_a_squash_merge_still_refuses(squashed, git, capsys) -> None:
     clone, docs_sha, _ = squashed
     data = clone / "explorer" / "data"
-    state = json.loads((data / "state.json").read_text())
+    state = json.loads((data / "state.json").read_text(encoding="utf-8"))
     del state["manifest_hash"]
-    (data / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+    (data / "state.json").write_text(
+        json.dumps(state, indent=2) + "\n", encoding="utf-8", newline=""
+    )
     (data / MANIFEST_FILE).unlink()
     git(clone, "commit", "-q", "-am", "an explorer from before manifests")
     assert main(["changes", "--repo", str(clone)]) == 2
@@ -457,7 +461,10 @@ def test_load_manifest_accepts_a_crlf_checkout(tmp_path) -> None:
     "breakage,message",
     [
         (lambda d, s: (d / MANIFEST_FILE).unlink(), "missing or does not match"),
-        (lambda d, s: (d / MANIFEST_FILE).write_text("{}\n"), "missing or does not match"),
+        (
+            lambda d, s: (d / MANIFEST_FILE).write_text("{}\n", encoding="utf-8", newline=""),
+            "missing or does not match",
+        ),
         (lambda d, s: s.update(manifest_hash=7), "missing or does not match"),
         (lambda d, s: s.update(source_commit="c" * 40), "describes commit"),
         (lambda d, s: s.update(source_commit=None), "describes commit"),
@@ -516,7 +523,7 @@ def test_build_with_a_repo_writes_a_vouched_manifest(make_repo, git, tmp_path, c
     data = repo / "explorer" / "data"
     raw = (data / MANIFEST_FILE).read_bytes()
     assert state["manifest_hash"] == _sha(raw)
-    assert json.loads((data / "state.json").read_text()) == state
+    assert json.loads((data / "state.json").read_text(encoding="utf-8")) == state
     assert build.is_our_explorer(repo / "explorer")
     assert build.foreign_files(build.TEMPLATE_DIR, repo / "explorer") == []
     from document_repo.verify import is_exempt
@@ -536,7 +543,7 @@ def test_build_without_a_repo_removes_a_stale_manifest(make_repo, git, tmp_path,
 @pytest.mark.parametrize(
     "tamper",
     [
-        lambda d: (d / MANIFEST_FILE).write_text("{}\n"),
+        lambda d: (d / MANIFEST_FILE).write_text("{}\n", encoding="utf-8", newline=""),
         lambda d: (d / MANIFEST_FILE).unlink(),
         lambda d: _replace_with_link(d / MANIFEST_FILE),
     ],
@@ -570,7 +577,11 @@ def test_a_reindented_manifest_stays_ours(make_repo, git, tmp_path, capsys) -> N
     repo = make_repo({ROUTES_PATH: ROUTES})
     _build(repo, _model(_head(git, repo)), tmp_path, capsys)
     path = repo / "explorer" / "data" / MANIFEST_FILE
-    path.write_text(json.dumps(json.loads(path.read_text()), indent=4))
+    path.write_text(
+        json.dumps(json.loads(path.read_text(encoding="utf-8")), indent=4),
+        encoding="utf-8",
+        newline="",
+    )
     assert build.is_our_explorer(repo / "explorer")
 
 
@@ -580,7 +591,7 @@ def test_a_state_with_a_non_string_manifest_hash_is_not_a_build_state(tmp_path, 
     data.mkdir()
     state = {k: "x" for k in build.MANIFEST_STATE_KEYS}
     state["manifest_hash"] = value
-    (data / "state.json").write_text(json.dumps(state))
+    (data / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="")
     assert build._build_state(data) is None
 
 
@@ -602,7 +613,7 @@ def test_cli_build_refuses_a_repo_that_is_not_a_top_level(
 ) -> None:
     repo = make_repo({ROUTES_PATH: ROUTES})
     model_file = tmp_path / "model.json"
-    model_file.write_text(json.dumps(_model(_head(git, repo))))
+    model_file.write_text(json.dumps(_model(_head(git, repo))), encoding="utf-8", newline="")
     target = repo / "src" if where == "subdir" else tmp_path / "plain"
     target.mkdir(exist_ok=True)
     argv = ["build", "--model", str(model_file), "--explorer-dir", str(repo / "explorer")]
@@ -615,7 +626,7 @@ def test_cli_build_refuses_a_repo_that_is_not_a_top_level(
 def test_cli_build_refuses_a_source_commit_that_is_not_here(make_repo, tmp_path, capsys) -> None:
     repo = make_repo({ROUTES_PATH: ROUTES})
     model_file = tmp_path / "model.json"
-    model_file.write_text(json.dumps(_model("f" * 40)))
+    model_file.write_text(json.dumps(_model("f" * 40)), encoding="utf-8", newline="")
     argv = ["build", "--model", str(model_file), "--explorer-dir", str(repo / "explorer")]
     argv += ["--run-dir", str(run_dir_of(repo))]
     assert main([*argv, "--repo", str(repo)]) == 2
@@ -637,7 +648,11 @@ def _built(make_repo, git, tmp_path, capsys) -> Path:
 def test_cli_changes_refuses_a_manifest_that_does_not_match(make_repo, git, tmp_path, capsys):
     repo = _built(make_repo, git, tmp_path, capsys)
     path = repo / "explorer" / "data" / MANIFEST_FILE
-    path.write_text(path.read_text().replace('"100644"', '"100755"'))
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('"100644"', '"100755"'),
+        encoding="utf-8",
+        newline="",
+    )
     git(repo, "commit", "-q", "-am", "edit the manifest")
     assert main(["changes", "--repo", str(repo)]) == 2
     assert "does not match the manifest_hash" in capsys.readouterr().err
@@ -657,7 +672,7 @@ def test_cli_remap_refuses_a_bad_manifest(make_repo, git, tmp_path, capsys) -> N
     argv = ["remap", "--model", str(model), "--repo", str(repo), "--manifest"]
     # Not the file state.json vouches for: another name, or no state.json beside it.
     bad = tmp_path / "bad.json"
-    bad.write_text("{}")
+    bad.write_text("{}", encoding="utf-8", newline="")
     assert main([*argv, str(bad)]) == 2
     assert "the manifest.json beside the state.json" in capsys.readouterr().err
     loose = tmp_path / "loose" / MANIFEST_FILE
@@ -666,18 +681,24 @@ def test_cli_remap_refuses_a_bad_manifest(make_repo, git, tmp_path, capsys) -> N
     assert main([*argv, str(loose)]) == 2
     assert "state.json" in capsys.readouterr().err
     # A state.json without manifest_hash vouches for no manifest.
-    (loose.parent / "state.json").write_text(json.dumps({"source_commit": _head(git, repo)}))
+    (loose.parent / "state.json").write_text(
+        json.dumps({"source_commit": _head(git, repo)}), encoding="utf-8", newline=""
+    )
     assert main([*argv, str(loose)]) == 2
     assert "vouches for no manifest" in capsys.readouterr().err
     # Edited after the build: the hash in state.json no longer matches.
     real = repo / "explorer" / "data" / MANIFEST_FILE
-    real.write_text(real.read_text().replace('"100644"', '"100755"'))
+    real.write_text(
+        real.read_text(encoding="utf-8").replace('"100644"', '"100755"'),
+        encoding="utf-8",
+        newline="",
+    )
     assert main([*argv, str(real)]) == 2
     assert "does not match the manifest_hash" in capsys.readouterr().err
     git(repo, "checkout", "--", "explorer")
     # Vouched for, but built with another model.
     other = _model("e" * 40)
-    model.write_text(json.dumps(other))
+    model.write_text(json.dumps(other), encoding="utf-8", newline="")
     assert main([*argv, str(real)]) == 2
     assert "give the manifest built with this model" in capsys.readouterr().err
 
@@ -758,7 +779,9 @@ def test_verify_blob_ids_refuses_what_verify_blobs_refuses(make_repo, git, tmp_p
         "not inside a git work tree"
         in verify_blob_ids(tmp_path, "a.py", ("100644", oid), ("100644", oid)).detail
     )
-    (repo / ".git" / "info" / "attributes").write_text("* text eol=crlf\n")
+    (repo / ".git" / "info" / "attributes").write_text(
+        "* text eol=crlf\n", encoding="utf-8", newline=""
+    )
     result = verify_blob_ids(repo, "a.py", ("100644", oid), ("100644", oid))
     assert not result.ok and "attributes outside any commit" in result.detail
 
@@ -792,9 +815,11 @@ def test_a_retargeted_symlink_named_like_code_is_a_change(make_repo, git, commit
 def _to_v1(repo: Path) -> None:
     """Turn a manifest-era build into a v1 one: no manifest, no ``manifest_hash``."""
     data = repo / "explorer" / "data"
-    state = json.loads((data / "state.json").read_text())
+    state = json.loads((data / "state.json").read_text(encoding="utf-8"))
     del state["manifest_hash"]
-    (data / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+    (data / "state.json").write_text(
+        json.dumps(state, indent=2) + "\n", encoding="utf-8", newline=""
+    )
     (data / MANIFEST_FILE).unlink()
 
 
@@ -857,15 +882,17 @@ def test_the_build_output_still_never_counts(make_repo, git, commit_files, capsy
 def _forge(repo: Path, git, path: str, oid: str) -> None:
     """Point the manifest's entry for ``path`` at ``oid`` and re-vouch for it in state.json."""
     data = repo / "explorer" / "data"
-    manifest = json.loads((data / MANIFEST_FILE).read_text())
+    manifest = json.loads((data / MANIFEST_FILE).read_text(encoding="utf-8"))
     for entry in manifest["entries"]:
         if entry["path"] == path:
             entry["oid"] = oid
     raw = manifest_bytes(manifest)
     (data / MANIFEST_FILE).write_bytes(raw)
-    state = json.loads((data / "state.json").read_text())
+    state = json.loads((data / "state.json").read_text(encoding="utf-8"))
     state["manifest_hash"] = _sha(raw)
-    (data / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+    (data / "state.json").write_text(
+        json.dumps(state, indent=2) + "\n", encoding="utf-8", newline=""
+    )
 
 
 def test_a_forged_manifest_is_refused_while_its_commit_exists(

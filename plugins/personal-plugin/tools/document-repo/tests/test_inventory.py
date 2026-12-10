@@ -95,16 +95,16 @@ def test_entry_candidates_without_tomllib_skip_pyproject_scripts(make_repo, monk
 
 def test_untracked_included_and_gitignored_excluded(make_repo) -> None:
     repo = make_repo({".gitignore": "secret.py\n", "a.py": "x = 1\n"})
-    (repo / "new.py").write_text("y = 2\n")
-    (repo / "secret.py").write_text("z = 3\n")
+    (repo / "new.py").write_text("y = 2\n", encoding="utf-8", newline="")
+    (repo / "secret.py").write_text("z = 3\n", encoding="utf-8", newline="")
     paths = {f["path"] for f in build_inventory(repo)["files"]}
     assert "new.py" in paths and "secret.py" not in paths
 
 
 def test_non_git_directory_falls_back_to_walk(tmp_path: Path) -> None:
     (tmp_path / "node_modules").mkdir()
-    (tmp_path / "node_modules" / "x.js").write_text("x\n")
-    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "node_modules" / "x.js").write_text("x\n", encoding="utf-8", newline="")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8", newline="")
     paths = {f["path"] for f in build_inventory(tmp_path)["files"]}
     assert paths == {"a.py"}
 
@@ -118,7 +118,7 @@ def test_cli_inventory_writes_file(make_repo, tmp_path: Path) -> None:
     repo = make_repo({"a.py": "x = 1\n"})
     out = tmp_path / "out" / "inv.json"
     assert main(["inventory", str(repo), "--out", str(out)]) == 0
-    assert json.loads(out.read_text())["summary"]["source_files"] == 1
+    assert json.loads(out.read_text(encoding="utf-8"))["summary"]["source_files"] == 1
 
 
 # --- Fix round 1 -----------------------------------------------------------
@@ -211,7 +211,7 @@ def test_inventory_rejects_missing_or_non_directory_root(tmp_path: Path) -> None
     with pytest.raises(NotADirectoryError):
         build_inventory(tmp_path / "missing")
     a_file = tmp_path / "f.py"
-    a_file.write_text("x = 1\n")
+    a_file.write_text("x = 1\n", encoding="utf-8", newline="")
     with pytest.raises(NotADirectoryError):
         build_inventory(a_file)
 
@@ -230,7 +230,7 @@ def test_cli_inventory_bad_repo_path_exits_2(
 
 
 def test_walk_fallback_skips_dangling_symlink(tmp_path: Path) -> None:
-    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8", newline="")
     try:
         os.symlink(tmp_path / "does-not-exist", tmp_path / "dangling.py")
     except (AttributeError, NotImplementedError, OSError):
@@ -368,9 +368,9 @@ def test_tracked_symlinks_are_skipped(make_repo, git, tmp_path: Path) -> None:
     # git cannot restore, and one inside it would give two modules the same inode.
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "deploy.sh").write_text("echo deploy\n")
+    (outside / "deploy.sh").write_text("echo deploy\n", encoding="utf-8", newline="")
     (outside / "lib").mkdir()
-    (outside / "lib" / "x.py").write_text("x = 1\n")
+    (outside / "lib" / "x.py").write_text("x = 1\n", encoding="utf-8", newline="")
     repo = make_repo({"src/real.py": "x = 1\n", "src/pkg/m.py": "y = 1\n"})
     (repo / "deploy.sh").symlink_to("../outside/deploy.sh")
     (repo / "alias.py").symlink_to("src/real.py")
@@ -392,7 +392,7 @@ def test_tracked_symlinks_are_skipped(make_repo, git, tmp_path: Path) -> None:
 
 @needs_symlinks
 def test_walk_fallback_skips_symlinks(tmp_path: Path) -> None:
-    (tmp_path / "real.py").write_text("x = 1\n")
+    (tmp_path / "real.py").write_text("x = 1\n", encoding="utf-8", newline="")
     (tmp_path / "alias.py").symlink_to("real.py")
     by = {f["path"]: f for f in build_inventory(tmp_path)["files"]}
     assert by["alias.py"]["skip"] == "symlink" and by["real.py"]["skip"] is None
@@ -440,5 +440,5 @@ def test_list_files_walks_when_git_is_not_installed(
         raise FileNotFoundError("git")
 
     monkeypatch.setattr(gitrun, "_popen", no_git)
-    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8", newline="")
     assert inventory_module.list_files(tmp_path) == ["a.py"]

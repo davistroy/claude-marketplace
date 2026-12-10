@@ -500,7 +500,9 @@ def test_a_migration_fails_verify(make_repo) -> None:
     from document_repo.verify import verify_file
 
     repo = make_repo({"db/migrations/001.sql": "SELECT 1;\n"})
-    (repo / "db/migrations/001.sql").write_text("-- note\nSELECT 1;\n")
+    (repo / "db/migrations/001.sql").write_text(
+        "-- note\nSELECT 1;\n", encoding="utf-8", newline=""
+    )
     result = verify_file(repo, "db/migrations/001.sql")
     assert not result.ok and "migration" in result.detail
 
@@ -570,16 +572,18 @@ def test_every_minified_suffix_is_skipped(tmp_path: Path, suffix: str) -> None:
 
 @pytest.mark.parametrize("marker", sorted({*GENERATED_MARKERS} | GENERATED_WITNESSES))
 def test_every_generated_marker_is_skipped(tmp_path: Path, marker: str) -> None:
-    (tmp_path / "gen.py").write_text(f"# {marker.upper()} by a tool\nx = 1\n")
+    (tmp_path / "gen.py").write_text(
+        f"# {marker.upper()} by a tool\nx = 1\n", encoding="utf-8", newline=""
+    )
     assert skip_reason(tmp_path, "gen.py") == "generated"
 
 
 def test_skip_reasons_are_exactly_the_reasons_skip_reason_gives(tmp_path: Path) -> None:
-    (tmp_path / "real.py").write_text("x = 1\n")
+    (tmp_path / "real.py").write_text("x = 1\n", encoding="utf-8", newline="")
     (tmp_path / "link.py").symlink_to(tmp_path / "real.py")
     (tmp_path / "bin.py").write_bytes(b"\0\1")
-    (tmp_path / "data.bin").write_text("x\n")
-    (tmp_path / "gen.py").write_text("# @generated\n")
+    (tmp_path / "data.bin").write_text("x\n", encoding="utf-8", newline="")
+    (tmp_path / "gen.py").write_text("# @generated\n", encoding="utf-8", newline="")
     examples = {
         "symlink": "link.py",
         "skipped-dir": "node_modules/a.py",

@@ -55,7 +55,7 @@ def _hostile_hooks(repo: Path, git: Callable[..., str], marks: Path) -> dict[str
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "hooks")
     git(repo, "config", "core.hooksPath", ".githooks")
-    (repo / "a.py").write_text("x = 99\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 99\n", encoding="utf-8", newline="")
     git(repo, "checkout", "HEAD", "--", "a.py")
     assert markers["post-checkout"].exists(), "post-checkout did not run on a file checkout"
     assert markers["post-index-change"].exists(), "post-index-change did not run"
@@ -70,8 +70,8 @@ def test_restore_runs_no_committed_hook(
     marks = tmp_path / "marks"
     marks.mkdir()
     markers = _hostile_hooks(repo, git, marks)
-    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
-    (repo / "sub" / "c.py").write_text("z = 4\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
+    (repo / "sub" / "c.py").write_text("z = 4\n", encoding="utf-8", newline="")
     git(repo, "add", "sub/c.py")  # runs post-index-change itself: clear the markers after it
     for marker in markers.values():
         marker.unlink(missing_ok=True)
@@ -87,9 +87,9 @@ def test_restore_runs_no_committed_hook(
 def test_restore_dot_resets_the_whole_tree_and_leaves_untracked_files(
     capsys: pytest.CaptureFixture[str], repo: Path, git: Callable[..., str]
 ) -> None:
-    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
     (repo / "b.py").unlink()
-    (repo / "new.txt").write_text("artifact\n", encoding="utf-8")
+    (repo / "new.txt").write_text("artifact\n", encoding="utf-8", newline="")
     code, _, err = _restore(capsys, repo, "--", ".")
     assert code == 0, err
     assert (repo / "a.py").read_text(encoding="utf-8") == "x = 1\n"
@@ -100,7 +100,7 @@ def test_restore_dot_resets_the_whole_tree_and_leaves_untracked_files(
 def test_staged_resets_the_index_only(
     capsys: pytest.CaptureFixture[str], repo: Path, git: Callable[..., str]
 ) -> None:
-    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
     git(repo, "add", "a.py")
     assert _status(git, repo) == "M  a.py\n"
     code, out, err = _restore(capsys, repo, "--staged", "--", ".")
@@ -149,7 +149,7 @@ def test_a_bad_source_is_refused_and_nothing_changes(
     git(repo, "switch", "-q", "-c", "elsewhere")
     commit_files(repo, {"a.py": "x = 5\n"}, "side")
     git(repo, "switch", "-q", RUN_BRANCH)
-    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
     code, out, err = _restore(capsys, repo, f"--source={source}", "--", "a.py")
     assert code == 2 and out is None
     lines = err.splitlines()
@@ -161,7 +161,7 @@ def test_a_bad_source_is_refused_and_nothing_changes(
 def test_an_unknown_path_is_refused_literally(
     capsys: pytest.CaptureFixture[str], repo: Path, git: Callable[..., str], path: str
 ) -> None:
-    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
     code, out, err = _restore(capsys, repo, "--", path)
     assert code == 2 and out is None
     assert err.startswith("restore: git restore") and "did not match" in err, err
@@ -202,7 +202,7 @@ def test_restore_refuses_after_the_branch_was_switched(
     capsys: pytest.CaptureFixture[str], repo: Path, git: Callable[..., str]
 ) -> None:
     git(repo, "switch", "-q", "-c", "owner-branch")
-    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
     code, out, err = _restore(capsys, repo, "--", "a.py")
     assert code == 2 and out is None and "not on the run branch" in err, err
     assert (repo / "a.py").read_text(encoding="utf-8") == "x = 2\n"
