@@ -1305,9 +1305,9 @@ A comment-lines judgment builds `difflib.SequenceMatcher(autojunk=False)` 5 time
 
 ---
 
-#### 6.5 Measure again, set the budget, release
+#### 6.5 Measure again, set the budget, release ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 9 (PERF-01)
 **Depends On:** 6.2, 6.3, 6.4
@@ -1320,31 +1320,31 @@ A comment-lines judgment builds `difflib.SequenceMatcher(autojunk=False)` 5 time
 
 **Tasks:**
 
-1. [ ] Re-run the timing test on the same synthetic repository and log before and after.
-2. [ ] Tighten `test_git_process_budget` to the measured counts plus a small stated margin.
-3. [ ] Record the measured backstop time next to the 10-minute Bash timeout in `commit-protocol.md`.
-4. [ ] `/bump-version personal-plugin minor` (over-cap files now fail, which is new user-visible behaviour); fill the CHANGELOG entries.
+1. [x] Re-run the timing test on the same synthetic repository and log before and after.
+2. [x] Tighten `test_git_process_budget` to the measured counts plus a small stated margin.
+3. [x] Record the measured backstop time next to the 10-minute Bash timeout in `commit-protocol.md`.
+4. [x] `/bump-version personal-plugin minor` (over-cap files now fail, which is new user-visible behaviour); fill the CHANGELOG entries.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN backstop runs over the 1,000-file synthetic repository on the development VM THEN it SHALL finish in under 60 seconds, and the notebook SHALL hold both timings.
-- [ ] WHEN a change raises the per-file git-process count THEN `test_git_process_budget` SHALL fail.
+- [x] WHEN backstop runs over the 1,000-file synthetic repository on the development VM THEN it SHALL finish in under 60 seconds, and the notebook SHALL hold both timings.
+- [x] WHEN a change raises the per-file git-process count THEN `test_git_process_budget` SHALL fail.
 
 ---
 
 ### Phase 6 Testing Requirements
 
-- [ ] The budget test runs in the default suite; the timing test runs with `-m perf`.
-- [ ] Old-path and new-path verdicts match on every guard table.
-- [ ] `guard_mutants.py` reports 0 result-changing survivors.
+- [x] The budget test runs in the default suite; the timing test runs with `-m perf`.
+- [x] Old-path and new-path verdicts match on every guard table.
+- [x] `guard_mutants.py` reports 0 result-changing survivors.
 
 ### Phase 6 Completion Checklist
 
-- [ ] All work items complete
-- [ ] All tests passing
-- [ ] Measured numbers in the notebook and in `commit-protocol.md`
-- [ ] No regressions introduced
-- [ ] PR merged; merged line in the notebook
+- [x] All work items complete
+- [x] All tests passing
+- [x] Measured numbers in the notebook and in `commit-protocol.md`
+- [x] No regressions introduced
+- [x] PR merged; merged line in the notebook
 
 ### Definition of Done (Runnable)
 <!-- BEGIN DOD -->

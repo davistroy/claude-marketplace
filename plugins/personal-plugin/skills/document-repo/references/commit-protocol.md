@@ -17,7 +17,7 @@ python3 -I -S "$TOOL" commit --repo "$TARGET" --verify-against HEAD \
   -- <path> <path> ...
 ```
 
-Run `commit` and `backstop` with a 10-minute Bash timeout, as Phase 0 does for commands. Both can run the TypeScript verifier (up to 2 minutes per file) and the target's hooks, so the default 2-minute timeout can kill a run after the commit landed.
+Run `commit` and `backstop` with a 10-minute Bash timeout, as Phase 0 does for commands. Both can run the TypeScript verifier (up to 2 minutes per file) and the target's hooks, so the default 2-minute timeout can kill a run after the commit landed. Measured 2026-12-09 on the development VM, `backstop` over a 1,000-file synthetic repository takes under 1 second (0.6-0.7 s, three runs), so the 10-minute ceiling is for the TypeScript verifier and hooks, not for the backstop itself.
 
 - `--repo` is the literal target path Setup printed. It must be the top level of the work tree. An empty value is refused.
 - Exactly one of `--verify-against REF` and `--no-content-check` is required. There is no default and no empty form.

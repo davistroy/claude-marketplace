@@ -18,8 +18,11 @@ commit precheck        916     17.96     51 files judged (50 comment-only + 1 re
 ``backstop``           954     19.08     50 files; includes the one-off merge-base/status
 =====================  ======  ========  =================================================
 
-The budget below is those totals. A change that adds a git process per file fails the test; one
-that removes some should lower the budget in the same commit.
+After Phase 6 (items 6.2-6.4: batched attribute-source check, batched backstop reads, one diff
+per file) the same repository measures verify 600, commit precheck 321, backstop 28 (0.7 s for
+1,000 files). The budget below is those counts plus a margin of 3 processes. A change that adds a
+git process per file adds 50 or 51, far past the margin, and fails the test; one that removes some
+should lower the budget in the same commit.
 """
 
 from __future__ import annotations
@@ -44,8 +47,11 @@ from document_repo.verify import verify_file
 N = 50
 RUN_PY = Path(__file__).resolve().parents[1] / "run.py"
 
-#: Git processes allowed over N judged files, per case. See the module docstring.
-BUDGET = {"verify": 780, "commit precheck": 916, "backstop": 954}
+#: Git processes allowed over N judged files, per case: the measured count (600, 321, 28) plus a
+#: margin of 3. The counts are deterministic for a given git, so the margin only absorbs a one-off
+#: call (a config or rev-parse) differing between git versions; it must stay far below N, because
+#: a per-file regression adds N processes and has to fail. See the module docstring.
+BUDGET = {"verify": 603, "commit precheck": 324, "backstop": 31}
 
 
 @contextmanager
