@@ -26,6 +26,8 @@ If the file already has a header comment or docstring, leave it alone and do not
 
 After the method passes, shared guards run on every language.
 
+A file over 16 MiB (4 MiB for Python) in either version, or whose diff has more than 200,000 lines or 25 million pairs of equal lines, fails with "too large to verify" before it is judged: leave it uncommented and report it.
+
 Check a file with the command in your prompt, which has `{TOOL}` and `{TARGET}` already filled in. Your shell has no `$TOOL` or `$TARGET`. The file path is relative to the git top level.
 
 ```bash

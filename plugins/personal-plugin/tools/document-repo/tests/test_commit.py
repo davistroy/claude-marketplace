@@ -2525,8 +2525,8 @@ def test_tree_blobs_keeps_the_wanted_blobs_only(make_repo, git) -> None:
     tip = head(git, repo)
     got = verify_mod.tree_blobs(repo, tip, {"m.py", "d/n.py", "d", "gone.py"})
     assert got == {
-        "m.py": ("100644", git(repo, "rev-parse", "HEAD:m.py").strip()),
-        "d/n.py": ("100644", git(repo, "rev-parse", "HEAD:d/n.py").strip()),
+        "m.py": ("100644", git(repo, "rev-parse", "HEAD:m.py").strip(), len(M.encode())),
+        "d/n.py": ("100644", git(repo, "rev-parse", "HEAD:d/n.py").strip(), len(N.encode())),
     }
     with pytest.raises(commit_mod.GitError, match="ls-tree failed"):
         verify_mod.tree_blobs(repo, "0" * 40, {"m.py"})

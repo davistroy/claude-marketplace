@@ -1272,9 +1272,9 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 ---
 
-#### 6.4 Build the diff once and cap file sizes
+#### 6.4 Build the diff once and cap file sizes ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 9 (PERF-02)
 **Depends On:** 6.1
@@ -1291,17 +1291,17 @@ A comment-lines judgment builds `difflib.SequenceMatcher(autojunk=False)` 5 time
 
 **Tasks:**
 
-1. [ ] Compute the opcodes once in `_judge` and pass them to the five consumers. `_split_ends` yields the same content lines as `splitlines()`, so the opcodes are identical.
-2. [ ] Add a test that runs the guard tables through the old and the new path and asserts identical verdicts.
-3. [ ] Move the caps and `_matching_pairs` into `limits.py`. `traps` imports `verify`, so `limits.py` must import neither.
-4. [ ] In the verifiers, check size before reading content (`git_size` for blobs, `lstat` for work-tree files) and refuse an over-cap file with "too large to verify". Add no fallback.
-5. [ ] Optional: inventory marks such files `too_large` so commenters never receive them; if added, document it in the skill.
+1. [x] Compute the opcodes once in `_judge` and pass them to the five consumers. `_split_ends` yields the same content lines as `splitlines()`, so the opcodes are identical.
+2. [x] Add a test that runs the guard tables through the old and the new path and asserts identical verdicts.
+3. [x] Move the caps and `_matching_pairs` into `limits.py`. `traps` imports `verify`, so `limits.py` must import neither.
+4. [x] In the verifiers, check size before reading content (`git_size` for blobs, `lstat` for work-tree files) and refuse an over-cap file with "too large to verify". Add no fallback.
+5. [ ] Optional (not done: the verifier refuses such files, and comment-standards.md now tells commenters to leave them out): inventory marks such files `too_large` so commenters never receive them; if added, document it in the skill.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a file exceeds a cap THEN verification SHALL fail with "too large to verify" before the content is read.
-- [ ] WHEN a file is within the caps THEN its verdict SHALL equal the verdict before this item.
-- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+- [x] WHEN a file exceeds a cap THEN verification SHALL fail with "too large to verify" before the content is read.
+- [x] WHEN a file is within the caps THEN its verdict SHALL equal the verdict before this item.
+- [x] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
 
 ---
 

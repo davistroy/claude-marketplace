@@ -896,3 +896,27 @@ def test_yaml_insert_between_bare_scalar_lines_fails(before: str, inserted: str)
     at = next(i for i, line in enumerate(lines) if line.strip() == "bar")
     after = "".join(lines[:at] + [inserted + "\n"] + lines[at:])
     assert context_guard(before, after, lang("yaml")) is not None
+
+
+def test_a_line_diff_is_built_on_first_use_and_shared() -> None:
+    """Item 6.4: one ``LineDiff`` serves every consumer; each consumer without one builds its own,
+    over the same lines, so both give the same answers."""
+    import difflib
+
+    from document_repo.guards import LineDiff, _removed_lines, inserted_lines
+
+    before, after = "a\nb\nc\n", "# x\na\nc\n# y\n"
+    diff = LineDiff.of(before, after)
+    assert diff._opcodes is None  # nothing built until a consumer reads the opcodes
+    assert diff.a == before.splitlines() and diff.b == after.splitlines()
+    first = diff.opcodes
+    assert diff.opcodes is first  # built once
+    matcher = difflib.SequenceMatcher(a=diff.a, b=diff.b, autojunk=False)
+    assert first == matcher.get_opcodes()
+    assert inserted_lines(before, after, diff) == inserted_lines(before, after)
+    assert _removed_lines(before, after, diff) == _removed_lines(before, after) == [(1, "b")]
+    lang = detect("a.sh")
+    assert lang is not None
+    shared = common_guards("a.sh", before, after, lang, diff)
+    assert shared == common_guards("a.sh", before, after, lang)
+    assert context_guard(before, after, lang, diff) == context_guard(before, after, lang)

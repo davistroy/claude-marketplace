@@ -1608,7 +1608,7 @@ def test_the_pair_count_is_only_taken_when_the_product_could_exceed_the_limit(
     def no_counter(*args, **kwargs):
         raise AssertionError("counted lines of a small file")
 
-    monkeypatch.setattr(traps_mod, "Counter", no_counter)
+    monkeypatch.setattr(traps_mod, "_matching_pairs", no_counter)
     assert found(repo, sha) == [("a.js", 1, "x")]
 
 

@@ -231,17 +231,55 @@ def template_file(rel: str, before: str, lang: Lang) -> bool:
     )
 
 
-def inserted_lines(before: str, after: str) -> list[tuple[int, int, list[str]]]:
+Opcode = tuple[str, int, int, int, int]
+
+
+class LineDiff:
+    """The line diff of two texts, built once per judgment and read by every consumer.
+
+    ``a`` and ``b`` are the lines of each side as ``str.splitlines()`` makes them, and ``opcodes``
+    are ``difflib.SequenceMatcher(autojunk=False)``'s over them, built on first use. Before plan
+    v15 item 6.4 each of the five consumers (``verify._comment_lines``, ``_line_ending_guard``,
+    ``_removed_lines``, and ``inserted_lines`` for ``common_guards`` and ``context_guard``) built
+    its own matcher over the same lines: difflib's cost, which grows with the pairs of equal
+    lines, was paid five times. ``_line_ending_guard`` split with ``_split_ends``, whose content
+    lines are ``splitlines()``'s, so the opcodes are the same for every consumer.
+
+    Every consumer takes ``diff=None`` and then builds its own, as before; ``verify._judge``
+    passes one. Nothing may change ``a``, ``b`` or ``opcodes``: they are shared.
+    """
+
+    def __init__(self, a: list[str], b: list[str]) -> None:
+        self.a = a
+        self.b = b
+        self._opcodes: list[Opcode] | None = None
+
+    @classmethod
+    def of(cls, before: str, after: str) -> LineDiff:
+        return cls(before.splitlines(), after.splitlines())
+
+    @property
+    def opcodes(self) -> list[Opcode]:
+        if self._opcodes is None:
+            matcher = difflib.SequenceMatcher(a=self.a, b=self.b, autojunk=False)
+            self._opcodes = list(matcher.get_opcodes())
+        return self._opcodes
+
+
+def inserted_lines(
+    before: str, after: str, diff: LineDiff | None = None
+) -> list[tuple[int, int, list[str]]]:
     """New lines in ``after``: ``(base_insert_pos, edited_start_line_1based, lines)``.
 
     Covers every ``insert`` opcode and the ``b`` side of every ``replace`` opcode of a
-    ``difflib.SequenceMatcher(autojunk=False)`` over ``splitlines()``.
+    ``difflib.SequenceMatcher(autojunk=False)`` over ``splitlines()`` (``diff``, or one built
+    here).
     """
-    a, b = before.splitlines(), after.splitlines()
-    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
+    diff = diff or LineDiff.of(before, after)
+    b = diff.b
     return [
         (i1, j1 + 1, b[j1:j2])
-        for tag, i1, _i2, j1, j2 in matcher.get_opcodes()
+        for tag, i1, _i2, j1, j2 in diff.opcodes
         if tag in ("insert", "replace")
     ]
 
@@ -253,14 +291,13 @@ def _split_ends(text: str) -> tuple[list[str], list[str]]:
     return content, [r[len(c) :] for r, c in zip(raw, content)]
 
 
-def _line_ending_guard(before: str, after: str) -> str | None:
+def _line_ending_guard(before: str, after: str, diff: LineDiff | None = None) -> str | None:
     if ("\r\n" in before) != ("\r\n" in after):
         return "line endings changed"
     a, a_end = _split_ends(before)
     b, b_end = _split_ends(after)
     allowed = {e for e in a_end if e} or {"\n"}
-    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    for tag, i1, i2, j1, j2 in (diff or LineDiff(a, b)).opcodes:
         if tag == "equal":
             for i, j in zip(range(i1, i2), range(j1, j2)):
                 last_gains_newline = i == len(a) - 1 and not a_end[i] and b_end[j] in allowed
@@ -300,12 +337,12 @@ def _is_comment_line(line: str, lang: Lang) -> bool:
     )
 
 
-def _removed_lines(before: str, after: str) -> list[tuple[int, str]]:
-    a, b = before.splitlines(), after.splitlines()
-    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
+def _removed_lines(before: str, after: str, diff: LineDiff | None = None) -> list[tuple[int, str]]:
+    diff = diff or LineDiff.of(before, after)
+    a = diff.a
     return [
         (i, a[i])
-        for tag, i1, i2, _j1, _j2 in matcher.get_opcodes()
+        for tag, i1, i2, _j1, _j2 in diff.opcodes
         if tag in ("delete", "replace")
         for i in range(i1, i2)
     ]
@@ -326,21 +363,26 @@ def _go_block_output(lines: list[str]) -> str | None:
     return None
 
 
-def common_guards(rel: str, before: str, after: str, lang: Lang) -> str | None:
-    """Run the guards every verify method shares. Return a failure detail, or None when clean."""
+def common_guards(
+    rel: str, before: str, after: str, lang: Lang, diff: LineDiff | None = None
+) -> str | None:
+    """Run the guards every verify method shares. Return a failure detail, or None when clean.
+
+    ``diff`` is the judgment's one ``LineDiff``; without it each guard builds its own.
+    """
     if before.startswith("\ufeff") != after.startswith("\ufeff"):
         return "byte order mark changed"
-    why = _line_ending_guard(before, after)
+    why = _line_ending_guard(before, after, diff)
     if why:
         return why
-    base = before.splitlines()
+    base = diff.a if diff is not None else before.splitlines()
     protected = _last_protected(base, lang)
     templated = template_file(rel, before, lang)
-    for i, line in _removed_lines(before, after):
+    for i, line in _removed_lines(before, after, diff):
         directive = _is_directive(line, lang, templated) and _is_comment_line(line, lang)
         if i <= protected or directive:
             return f"removed or changed directive-like line: {line.strip()!r} (base line {i + 1})"
-    for pos, start, lines in inserted_lines(before, after):
+    for pos, start, lines in inserted_lines(before, after, diff):
         if pos <= protected:
             return f"inserted above a protected header line (base line {protected + 1})"
         prev = base[pos - 1] if pos > 0 else ""
@@ -1114,18 +1156,20 @@ def _tail_conflict(tail: _BlockTail, lines: list[str]) -> tuple[int, str] | None
     return None
 
 
-def context_guard(before: str, after: str, lang: Lang) -> str | None:
+def context_guard(before: str, after: str, lang: Lang, diff: LineDiff | None = None) -> str | None:
     """Fail any comment-lines insert at an unsafe position. Return a detail, or None.
 
     The position right after a YAML block scalar is the one case decided by the inserted text
     rather than by the position alone, so it is checked here, where the inserts are known.
+    ``diff`` is the judgment's one ``LineDiff``; without it one is built here. The scanners only
+    read the base lines, so they may share ``diff.a``.
     """
-    base = before.splitlines()
+    base = diff.a if diff is not None else before.splitlines()
     continued = _continuation_points(base)
     examples = go_example_output_points(base) if lang.name == "go" else set()
     unsafe = continued | _verbatim_points(base, lang)
     tails = _yaml_scan(base)[1] if lang.name == "yaml" else {}
-    for pos, start, lines in inserted_lines(before, after):
+    for pos, start, lines in inserted_lines(before, after, diff):
         if pos in continued:
             return f"inserted after a line continuation (base line {pos}, edited line {start})"
         if pos in examples:

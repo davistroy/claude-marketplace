@@ -79,6 +79,7 @@ from .inventory import OUTPUT_DIR, SKIP_DIRS
 from .verify import (
     GITATTRIBUTES,
     Result,
+    TreeBlob,
     attribute_failures,
     attribute_source_problem,
     changed_files,
@@ -1003,7 +1004,7 @@ def _prove_round(
     head: str,
     rels: list[str],
     tags: dict[str, str],
-    trees: tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]],
+    trees: tuple[dict[str, TreeBlob], dict[str, TreeBlob]],
     attrs_checked: frozenset[str],
 ) -> dict[str, dict[str, Any]]:
     """One round of ``_committed_proofs``: one blob read and one work-tree hash for ``rels``."""
