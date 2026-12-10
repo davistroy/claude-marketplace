@@ -1629,9 +1629,9 @@ Command discovery reads prose and CI workflow files (SKILL.md near line 138), an
 
 ### Work Items
 
-#### 8.1 patternlib on windows-latest
+#### 8.1 patternlib on windows-latest ✅ Completed 2026-12-10
 
-**Status: IN_PROGRESS**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: sonnet**
 **Requirement Refs:** A31; D83
 **Depends On:** None
@@ -1653,8 +1653,8 @@ The patternlib job runs on Ubuntu only and installs poppler with `apt-get`. The 
 
 **Acceptance Criteria:**
 
-- [ ] WHEN CI runs THEN "Sewing Patternlib Tests (windows-latest)" SHALL pass with coverage at or above 90.
-- [ ] WHEN CI runs THEN "Sewing Patternlib Tests (ubuntu-latest)" SHALL keep its name and pass.
+- [x] WHEN CI runs THEN "Sewing Patternlib Tests (windows-latest)" SHALL pass with coverage at or above 90.
+- [x] WHEN CI runs THEN "Sewing Patternlib Tests (ubuntu-latest)" SHALL keep its name and pass.
 
 **Notes:**
 
