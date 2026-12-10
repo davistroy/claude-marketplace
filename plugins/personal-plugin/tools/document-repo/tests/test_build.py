@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from conftest import locked, run_dir_of
 from document_repo import build
 from document_repo.build import (
     JS_PREFIX,
@@ -51,6 +52,18 @@ def _hermetic_git(monkeypatch: pytest.MonkeyPatch) -> None:
 )
 def test_normalize_remote(url, expected) -> None:
     assert normalize_remote(url) == expected
+
+
+@pytest.fixture
+def make_repo(make_repo):
+    """Every repository here is one a run has begun on, so ``build`` and ``keep-local`` write
+    into it (D79)."""
+    return locked(make_repo)
+
+
+def _rd(repo: Path) -> list[str]:
+    """``--run-dir`` for a writer aimed at ``repo``, a repository from ``make_repo``."""
+    return ["--run-dir", str(run_dir_of(repo))]
 
 
 def _run_dir(tmp_path: Path, with_db_record: bool = True) -> Path:
@@ -367,9 +380,10 @@ def test_install_template_refuses_a_vendor_symlink_the_template_would_write_thro
     assert list(outside.iterdir()) == []
 
 
-def test_cli_build_refuses_a_foreign_explorer(tmp_path: Path, capsys) -> None:
+def test_cli_build_refuses_a_foreign_explorer(make_repo, tmp_path: Path, capsys) -> None:
     template = _tiny_template(tmp_path)
-    explorer = tmp_path / "explorer"
+    repo = make_repo({"main.py": "x = 1\n"})
+    explorer = repo / "explorer"
     explorer.mkdir()
     (explorer / "app.js").write_text("// mine\n")
     model = tmp_path / "model.json"
@@ -383,6 +397,7 @@ def test_cli_build_refuses_a_foreign_explorer(tmp_path: Path, capsys) -> None:
             str(explorer),
             "--template",
             str(template),
+            *_rd(repo),
         ]
     )
     assert code == 2 and "not made by document-repo" in capsys.readouterr().err
@@ -419,15 +434,16 @@ def test_cli_assemble_and_build(make_repo, tmp_path: Path) -> None:
                 "--model",
                 str(run / "model.json"),
                 "--explorer-dir",
-                str(tmp_path / "ex"),
+                str(repo / "ex"),
                 "--template",
                 str(tpl),
+                *_rd(repo),
             ]
         )
         == 0
     )
-    assert (tmp_path / "ex" / "index.html").exists()
-    assert (tmp_path / "ex" / "data" / "state.json").exists()
+    assert (repo / "ex" / "index.html").exists()
+    assert (repo / "ex" / "data" / "state.json").exists()
 
 
 def test_cli_build_invalid_exits_1(tmp_path: Path, capsys) -> None:
@@ -1095,21 +1111,26 @@ def test_cli_assemble_unwritable_output_exits_2(
     assert err.startswith("assemble: ") and blocked in err
 
 
-def test_cli_build_unencodable_model_exits_2(tmp_path: Path, capsys) -> None:
+def test_cli_build_unencodable_model_exits_2(make_repo, tmp_path: Path, capsys) -> None:
+    repo = make_repo({"main.py": "x = 1\n"})
     model_path = tmp_path / "m.json"
     model_path.write_text(json.dumps(_model_with_tagline("bad \ud800 text")))  # as a \ud800 escape
-    assert main(["build", "--model", str(model_path), "--explorer-dir", str(tmp_path / "ex")]) == 2
-    assert "build: " in capsys.readouterr().err
-    assert not (tmp_path / "ex").exists()
+    argv = ["build", "--model", str(model_path), "--explorer-dir", str(repo / "ex"), *_rd(repo)]
+    assert main(argv) == 2
+    err = capsys.readouterr().err
+    assert "build: " in err and "lock" not in err, err
+    assert not (repo / "ex").exists()
 
 
-def test_cli_build_prints_state_and_writes_data(tmp_path: Path, capsys) -> None:
+def test_cli_build_prints_state_and_writes_data(make_repo, tmp_path: Path, capsys) -> None:
+    repo = make_repo({"main.py": "x = 1\n"})
     model_path = tmp_path / "m.json"
     model_path.write_text(FIXTURE.read_text())
-    assert main(["build", "--model", str(model_path), "--explorer-dir", str(tmp_path / "ex")]) == 0
+    argv = ["build", "--model", str(model_path), "--explorer-dir", str(repo / "ex"), *_rd(repo)]
+    assert main(argv) == 0
     state = json.loads(capsys.readouterr().out)
-    assert state == json.loads((tmp_path / "ex" / "data" / "state.json").read_text())
-    assert not (tmp_path / "ex" / "index.html").exists()
+    assert state == json.loads((repo / "ex" / "data" / "state.json").read_text())
+    assert not (repo / "ex" / "index.html").exists()
 
 
 @pytest.mark.parametrize("content", ["{broken", ""])
@@ -1134,7 +1155,8 @@ def test_cli_build_non_object_model_exits_1(tmp_path: Path, capsys) -> None:
     assert "(root): expected object" in capsys.readouterr().err
 
 
-def test_cli_build_missing_template_exits_2(tmp_path: Path, capsys) -> None:
+def test_cli_build_missing_template_exits_2(make_repo, tmp_path: Path, capsys) -> None:
+    repo = make_repo({"main.py": "x = 1\n"})
     model_path = tmp_path / "m.json"
     model_path.write_text(FIXTURE.read_text())
     args = [
@@ -1142,9 +1164,10 @@ def test_cli_build_missing_template_exits_2(tmp_path: Path, capsys) -> None:
         "--model",
         str(model_path),
         "--explorer-dir",
-        str(tmp_path / "ex"),
+        str(repo / "ex"),
         "--template",
         str(tmp_path / "no-template"),
+        *_rd(repo),
     ]
     assert main(args) == 2
     assert "no-template" in capsys.readouterr().err
@@ -1387,7 +1410,8 @@ def test_install_template_refuses_a_symlinked_file(tmp_path: Path) -> None:
 
 
 def _build_cli(explorer: Path, model: Path, template: Path | None = None) -> int:
-    argv = ["build", "--model", str(model), "--explorer-dir", str(explorer)]
+    """``build`` into ``explorer``, which sits at the top level of a ``make_repo`` repository."""
+    argv = ["build", "--model", str(model), "--explorer-dir", str(explorer), *_rd(explorer.parent)]
     return main(argv + (["--template", str(template)] if template else []))
 
 
@@ -1405,8 +1429,10 @@ def test_cli_build_without_template_refuses_a_foreign_explorer(make_repo, tmp_pa
     )
 
 
-def test_cli_build_without_template_refuses_a_stray_in_data(tmp_path: Path, capsys) -> None:
-    explorer = tmp_path / "explorer"
+def test_cli_build_without_template_refuses_a_stray_in_data(
+    make_repo, tmp_path: Path, capsys
+) -> None:
+    explorer = make_repo({"main.py": "x = 1\n"}) / "explorer"
     _write_marker(explorer)
     (explorer / "data" / "loader.js").write_text("var f;\n")
     model = tmp_path / "model.json"
@@ -1490,9 +1516,11 @@ def test_explorer_status_reads_an_installable_directory_as_absent(
     assert _status(capsys, repo)[1]["explorer"] == "ours"
 
 
-def test_a_refusal_after_a_partial_build_says_how_to_recover(tmp_path: Path, capsys) -> None:
+def test_a_refusal_after_a_partial_build_says_how_to_recover(
+    make_repo, tmp_path: Path, capsys
+) -> None:
     # write_explorer_data replaced model.json and stopped: the old state no longer matches.
-    explorer = _built(tmp_path)
+    explorer = _built(make_repo({"main.py": "x = 1\n"}))
     (explorer / "data" / "model.json").write_text('{"half": "written"}\n')
     model = tmp_path / "model.json"
     model.write_text(FIXTURE.read_text())
@@ -1854,7 +1882,7 @@ def test_explorer_status_an_ordinary_explorer_gitignore_is_not_the_marker(
 
 
 def _keep_local(capsys, repo: Path) -> tuple[int, dict, str]:
-    code = main(["keep-local", "--repo", str(repo)])
+    code = main(["keep-local", "--repo", str(repo), *_rd(repo)])
     cap = capsys.readouterr()
     return code, (json.loads(cap.out) if cap.out.strip() else {}), cap.err
 
@@ -1929,7 +1957,7 @@ def test_keep_local_needs_the_top_level(make_repo, capsys, tmp_path: Path) -> No
     code, out, err = _keep_local(capsys, repo / "sub")
     assert code == 2 and "top level" in err, err
     code, out, err = _keep_local(capsys, tmp_path / "nope")
-    assert code == 2 and "top level" in err, err
+    assert code == 2 and "is not a directory" in err, err
 
 
 def test_keep_local_stops_when_git_cannot_say_what_is_ignored(

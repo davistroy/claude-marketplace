@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from conftest import locked, with_run_dir
 from document_repo import CONTRACT_VERSION, build
 from document_repo.cli import main
 
@@ -66,8 +67,17 @@ def _ticked(cell: str) -> list[str]:
     return re.findall(r"`([^`]+)`", cell)
 
 
+@pytest.fixture
+def make_repo(
+    make_repo: Callable[[dict[str, str | bytes]], Path],
+) -> Callable[[dict[str, str | bytes]], Path]:
+    """Every repository here is one a run has begun on, so the writers accept it (D79)."""
+    return locked(make_repo)
+
+
 def _run(capsys, argv: list[str], codes: tuple[int, ...] = (0,)) -> Any:
-    code = main(argv)
+    # A writer gets the --run-dir of the run begin started on its --repo.
+    code = main(with_run_dir(argv))
     out = capsys.readouterr()
     assert code in codes, (argv, code, out.err)
     return json.loads(out.out)

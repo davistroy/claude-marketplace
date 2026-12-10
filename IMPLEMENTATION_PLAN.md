@@ -1415,9 +1415,9 @@ The subcommands have this contract:
 
 ---
 
-#### 7.2 Every writer checks the lock and the branch
+#### 7.2 Every writer checks the lock and the branch ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: opus**
 **Requirement Refs:** Prime 10 (SR-02); D79
 **Depends On:** 7.1
@@ -1434,15 +1434,17 @@ Four subcommands write into the target: `commit` (index, HEAD, work tree), `upse
 
 **Tasks:**
 
-1. [ ] Add a required `--run-dir` to `commit`, `backstop`, `build`, `upsert-section` and `keep-local`.
-2. [ ] Each exits 2, before touching the target, when the lock is missing, when the lock's `run_dir` differs, or when `git symbolic-ref HEAD` is not the lock's branch. `backstop` also exits 2 when `--base` differs from the lock's `base`.
-3. [ ] Add a conftest fixture that runs `begin` for each test repository, and move the roughly 147 tests in `test_commit.py` onto it. Rework the tests that switch branches (near lines 678 and 978).
+1. [x] Add a required `--run-dir` to `commit`, `backstop`, `build`, `upsert-section` and `keep-local`.
+2. [x] Each exits 2, before touching the target, when the lock is missing, when the lock's `run_dir` differs, or when `git symbolic-ref HEAD` is not the lock's branch. `backstop` also exits 2 when `--base` differs from the lock's `base`.
+3. [x] Add a conftest fixture that runs `begin` for each test repository, and move the roughly 147 tests in `test_commit.py` onto it. Rework the tests that switch branches (near lines 678 and 978).
 
 **Acceptance Criteria:**
 
-- [ ] WHEN HEAD is not on the lock's branch THEN `commit` SHALL exit 2 before touching the index.
-- [ ] WHEN the lock belongs to another run directory THEN every writer SHALL exit 2.
-- [ ] WHEN `backstop --base` differs from the lock's base THEN `backstop` SHALL exit 2.
+- [x] WHEN HEAD is not on the lock's branch THEN `commit` SHALL exit 2 before touching the index.
+- [x] WHEN the lock belongs to another run directory THEN every writer SHALL exit 2.
+- [x] WHEN `backstop --base` differs from the lock's base THEN `backstop` SHALL exit 2.
+
+**Notes (implementation decisions):** The check is `session.check_run`, called from each CLI handler, not from `commit.py`: the lock belongs to the invocation, and the library functions (`commit_paths`, `backstop`) stay lock-free, so `test_perf.py` budgets are unchanged (each writer invocation costs 2 more git processes, `rev-parse` and `symbolic-ref`, plus 1 when `build` or `upsert-section` locate the work tree themselves). `build --validate-only` writes nothing and needs no `--run-dir`; a writing `build` without one exits 2. `build` checks the lock on the work tree holding `--explorer-dir` and refuses a `--repo` that is not that tree; `upsert-section` without `--repo` checks the tree holding `--file`. `backstop --base` must equal the lock's base as a string (the full commit id in `base.txt`): no ref, no abbreviation.
 
 ---
 

@@ -17,6 +17,10 @@ like), would otherwise run code from the target before the owner has approved an
 It is a directory and not ``/dev/null`` because the tool also runs on Windows.
 
 ``begin`` and ``end`` refuse with :class:`SessionError` (exit 2) before they change anything.
+Every subcommand that writes into the target (``build``, ``upsert-section``, ``commit``,
+``keep-local``) and ``backstop`` take a ``--run-dir`` and call :func:`check_run` before anything
+else touches the target, so a write happens only for the run that holds the lock and only on its
+branch.
 """
 
 from __future__ import annotations
@@ -243,6 +247,48 @@ def _check_branch_name(top: Path, branch: str) -> None:
         raise SessionError(f"--branch {branch!r} is not a branch name")
     if run_git(top, "check-ref-format", f"refs/heads/{branch}").returncode != 0:
         raise SessionError(f"--branch {branch!r} is not a valid branch name")
+
+
+def check_run(repo: Path, run_dir: Path, base: str | None = None) -> dict[str, Any]:
+    """Refuse (``SessionError``) unless the run ``run_dir`` holds ``repo``'s lock and HEAD is on
+    the lock's branch. Every subcommand that writes into the target calls this first (D79).
+
+    ``repo`` must be the top level of a work tree. Refuses when there is no lock (no ``begin``
+    ran, or ``end`` already released it), when the lock names another run directory, when HEAD
+    is detached or on another branch (``git symbolic-ref HEAD``: someone switched branches
+    during the run), and, when ``base`` is given (``backstop --base``), when it is not exactly the
+    lock's ``base``: the branch must be proved against the commit ``begin`` started it from, so
+    the comparison is on the full commit id, never on a ref that could be made to name another.
+
+    Costs two git processes per call (``rev-parse`` and ``symbolic-ref``), not one per file.
+    Returns the lock record.
+    """
+    top, lock = _locate(repo)
+    raw = _read_raw(lock)
+    if raw is None:
+        raise SessionError(
+            f"no run lock at {lock}: run begin first (or the run already ended); nothing was "
+            "changed"
+        )
+    held = _parse(lock, raw)
+    if _norm(run_dir) != _norm(str(held["run_dir"])):
+        raise SessionError(
+            f"--run-dir {run_dir} does not hold the lock: {_describe(lock, held)}; nothing was "
+            "changed"
+        )
+    on = _head_branch(top)
+    if on != held["branch"]:
+        where = "HEAD is detached" if on is None else f"HEAD is on branch {on}"
+        raise SessionError(
+            f"{where}, not on the run branch {held['branch']}: a branch was switched during the "
+            "run. Switch back to the run branch, or end the run; nothing was changed"
+        )
+    if base is not None and base != held["base"]:
+        raise SessionError(
+            f"--base {base!r} is not this run's base {held['base']} (from the lock); nothing "
+            "was checked"
+        )
+    return held
 
 
 def begin(repo: Path, run_dir: Path, branch: str, take_over: Path | None = None) -> dict[str, Any]:

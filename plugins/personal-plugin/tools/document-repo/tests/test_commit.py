@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 import document_repo.commit as commit_mod
+from conftest import RUN_BRANCH, locked, run_dir_of, with_run_dir
 from document_repo import changes as changes_mod
 from document_repo import gitrun
 from document_repo import manifest as manifest_mod
@@ -42,8 +43,18 @@ def _git_identity(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.com")
 
 
+@pytest.fixture
+def make_repo(
+    make_repo: Callable[[dict[str, str | bytes]], Path],
+) -> Callable[[dict[str, str | bytes]], Path]:
+    """Every repository in this module is one a run has begun on (``begin_run``): it holds the
+    run lock and HEAD is on ``RUN_BRANCH``, so ``commit`` and ``backstop`` accept it (D79)."""
+    return locked(make_repo)
+
+
 def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, dict[str, Any]]:
-    code = main(list(argv))
+    # A writer gets the --run-dir of the run begin_run started on its --repo.
+    code = main(with_run_dir(argv))
     cap = capsys.readouterr()
     result = json.loads(cap.out) if cap.out.strip() else {}
     result["_err"] = cap.err
@@ -286,7 +297,9 @@ def test_bad_paths_exit_2(make_repo, git, capsys, files, why) -> None:
     (repo / "m.py").write_text(M_COMMENTED)
     git(repo, "add", "m.py")
     code = main(
-        ["commit", "--repo", str(repo), "--verify-against", "HEAD", "-m", "s", "--", *files]
+        with_run_dir(
+            ["commit", "--repo", str(repo), "--verify-against", "HEAD", "-m", "s", "--", *files]
+        )
     )
     err = capsys.readouterr().err
     assert code == 2 and why in err, err
@@ -319,7 +332,10 @@ def test_subdirectory_repo_exit_2(make_repo, capsys) -> None:
 
 def test_not_a_repo_exit_2(tmp_path, capsys) -> None:
     code, out = commit(capsys, tmp_path, "m.py")
-    assert code == 2 and "not inside a git work tree" in out["_err"]
+    # The run check comes first, and a directory outside git holds no run lock.
+    assert code == 2 and "top level of a git work tree" in out["_err"], out
+    with pytest.raises(commit_mod.InputError, match="not inside a git work tree"):
+        commit_mod.commit_paths(tmp_path, ["m.py"], ["s"], "HEAD")
 
 
 def test_wrong_repo_f1(make_repo, git, capsys, monkeypatch) -> None:
@@ -382,8 +398,11 @@ def test_empty_message_exit_2(make_repo, capsys) -> None:
 def test_repo_without_commits_exit_2(tmp_path, git, capsys) -> None:
     git(tmp_path, "init", "-q")
     (tmp_path / "m.py").write_text(M)
+    # begin refuses a repository without a commit, so no run can hold its lock.
     code, out = commit(capsys, tmp_path, "m.py", ref=None)
-    assert code == 2 and "HEAD" in out["_err"]
+    assert code == 2 and "no run lock" in out["_err"], out
+    with pytest.raises(commit_mod.InputError, match="HEAD"):
+        commit_mod.commit_paths(tmp_path, ["m.py"], ["s"], None)
 
 
 def test_git_error_is_exit_2(make_repo, capsys, monkeypatch) -> None:
@@ -672,17 +691,23 @@ def test_backstop_catches_dirty_tree(make_repo, git, capsys) -> None:
 @pytest.mark.parametrize(("base", "why"), [("", "empty"), ("nope", "does not name")])
 def test_backstop_bad_base_minor6(make_repo, capsys, base, why) -> None:
     repo = make_repo({"m.py": M})
+    # The command refuses any --base but the lock's before backstop reads it ...
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
-    assert code == 2 and why in out["_err"]
+    assert code == 2 and "not this run's base" in out["_err"], out
+    # ... and backstop itself still refuses a bad one.
+    with pytest.raises(commit_mod.InputError, match=why):
+        commit_mod.backstop(repo, base)
 
 
 def test_backstop_base_not_ancestor(make_repo, git, commit_files, capsys) -> None:
     repo = make_repo({"m.py": M})
     git(repo, "switch", "-q", "-c", "side")
     side = commit_files(repo, {"s.py": N}, "side")
-    git(repo, "switch", "-q", "main")
+    git(repo, "switch", "-q", RUN_BRANCH)
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", side)
-    assert code == 2 and "ancestor" in out["_err"]
+    assert code == 2 and "not this run's base" in out["_err"], out
+    with pytest.raises(commit_mod.InputError, match="ancestor"):
+        commit_mod.backstop(repo, side)
 
 
 def test_backstop_subdirectory_exit_2(make_repo, git, capsys) -> None:
@@ -897,8 +922,10 @@ def test_non_utf8_path_deletion_reports_json_minor1(make_repo, git, capsysbinary
     git(repo, "commit", "-q", "-m", "odd name")
     pre = head(git, repo)
     code = main(
-        ["commit", "--repo", str(repo), "--no-content-check", "-m", "del", "--"]
-        + [os.fsdecode(name)]
+        with_run_dir(
+            ["commit", "--repo", str(repo), "--no-content-check", "-m", "del", "--"]
+            + [os.fsdecode(name)]
+        )
     )
     out = json.loads(capsysbinary.readouterr().out.decode("utf-8", "surrogateescape"))
     assert code == 0 and out["status"] == "ok" and out["paths"] == [os.fsdecode(name)], out
@@ -980,7 +1007,7 @@ def test_verify_against_must_be_an_ancestor_minor5(make_repo, git, commit_files,
     repo = make_repo({"m.py": M})
     git(repo, "switch", "-q", "-c", "side")
     side = commit_files(repo, {"m.py": "x = 7\n"}, "side")
-    git(repo, "switch", "-q", "main")
+    git(repo, "switch", "-q", RUN_BRANCH)
     pre = head(git, repo)
     (repo / "m.py").write_text("x = 7\n")
     code, out = commit(capsys, repo, "m.py", ref=side)
@@ -1692,6 +1719,8 @@ def _run_build(capsys, repo: Path, template: Path) -> None:
             str(repo / "explorer"),
             "--template",
             str(template),
+            "--run-dir",
+            str(run_dir_of(repo)),
         ]
     )
     capsys.readouterr()
@@ -1769,7 +1798,10 @@ def test_a_partial_build_in_a_kept_local_explorer_recovers_with_the_command_it_n
     # write_explorer_data replaced model.json and stopped: the old state no longer matches.
     (repo / "explorer/data/model.json").write_text('{"half": "written"}\n')
     model = repo.parent / "model.json"
-    code = main(["build", "--model", str(model), "--explorer-dir", str(repo / "explorer")])
+    code = main(
+        ["build", "--model", str(model), "--explorer-dir", str(repo / "explorer")]
+        + ["--run-dir", str(run_dir_of(repo))]
+    )
     err = capsys.readouterr().err
     assert code == 2 and "stopped partway" in err and "git clean -fdqx -- explorer" in err, err
     # The plain clean the committed-explorer message gives removes nothing here ...

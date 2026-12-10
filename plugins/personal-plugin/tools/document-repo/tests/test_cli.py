@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import document_repo.cli as cli
+from conftest import RUN_BRANCH, WRITERS, run_dir_of
 from document_repo import CONTRACT_VERSION, __version__, _plugin_version
 from document_repo.cli import emit, load_json, main
 
@@ -162,14 +163,16 @@ def repo_dir(tmp_path: Path) -> Path:
 
 
 def _argvs(repo: Path) -> list[list[str]]:
+    # The writers' run check is their first git call, so a hung git stops them there.
+    run = ["--run-dir", str(repo.parent / "run")]
     return [
         ["inventory", str(repo)],
         ["verify", "--repo", str(repo), "--changed"],
         ["verify", "--repo", str(repo), "a.py"],
-        ["commit", "--repo", str(repo), "--no-content-check", "-m", "x", "--", "a.py"],
-        ["backstop", "--repo", str(repo), "--base", "HEAD"],
+        ["commit", "--repo", str(repo), *run, "--no-content-check", "-m", "x", "--", "a.py"],
+        ["backstop", "--repo", str(repo), "--base", "HEAD", *run],
         ["explorer-status", "--repo", str(repo)],
-        ["keep-local", "--repo", str(repo)],
+        ["keep-local", "--repo", str(repo), *run],
         ["traps", "--repo", str(repo)],
     ]
 
@@ -222,3 +225,231 @@ def test_main_catches_a_git_error_no_handler_caught(
     assert main(["modules", "inv.json"]) == 2
     err = capsys.readouterr().err
     assert err == "modules: git gc timed out after 5s\n"
+
+
+# --- D79: every writer checks the run lock and the branch before it touches the target ----------
+
+#: A repository every writer can succeed in: ``data/`` keeps a kept-local explorer's data out.
+WRITER_FILES: dict[str, str | bytes] = {".gitignore": "data/\n", "a.py": "x = 1\n"}
+FIXTURE_MODEL = Path(__file__).parent / "fixtures" / "sample_model.json"
+
+
+@pytest.fixture
+def git_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``commit`` runs plain git: an identity, and no global or system config."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.com")
+
+
+def _writer_argv(writer: str, repo: Path, git) -> list[str]:
+    """Set ``repo`` up so ``writer`` succeeds, and return its argv without ``--run-dir``."""
+    from document_repo import build
+
+    side = repo.parent / f"{repo.name}-inputs"
+    side.mkdir(exist_ok=True)
+    if writer == "build":
+        model = json.loads(FIXTURE_MODEL.read_text())
+        model["meta"]["source_commit"] = git(repo, "rev-parse", "HEAD").strip()
+        (side / "model.json").write_text(json.dumps(model))
+        return ["build", "--model", str(side / "model.json"), "--explorer-dir"] + [
+            str(repo / "explorer"),
+            "--repo",
+            str(repo),
+        ]
+    if writer == "upsert-section":
+        (side / "body.md").write_text("Generated.\n")
+        return ["upsert-section", "--repo", str(repo), "--file", str(repo / "README.md")] + [
+            "--section",
+            "overview",
+            "--content-file",
+            str(side / "body.md"),
+        ]
+    if writer == "commit":
+        (repo / "a.py").write_text("# Why: x is the answer.\nx = 1\n")
+        git(repo, "add", "a.py")  # staged already: a refusal must leave the index as it is
+        return ["commit", "--repo", str(repo), "--verify-against", "HEAD", "-m", "docs"] + [
+            "--",
+            "a.py",
+        ]
+    if writer == "backstop":
+        base = (run_dir_of(repo) / "base.txt").read_text().strip()
+        return ["backstop", "--repo", str(repo), "--base", base]
+    assert writer == "keep-local"
+    build.install_template(build.TEMPLATE_DIR, repo / "explorer")
+    build.write_explorer_data(json.loads(FIXTURE_MODEL.read_text()), repo / "explorer" / "data")
+    return ["keep-local", "--repo", str(repo)]
+
+
+def _snapshot(repo: Path, git) -> tuple[str, str, bytes, dict[str, bytes]]:
+    """HEAD, the branch, the index, and every file outside ``.git``, ignored ones included."""
+    files = {
+        path.relative_to(repo).as_posix(): path.read_bytes()
+        for path in sorted(repo.rglob("*"))
+        if path.is_file() and ".git" not in path.relative_to(repo).parts
+    }
+    return (
+        git(repo, "rev-parse", "HEAD").strip(),
+        git(repo, "symbolic-ref", "-q", "HEAD").strip(),
+        (repo / ".git" / "index").read_bytes(),
+        files,
+    )
+
+
+def _with(argv: list[str], run_dir: Path) -> list[str]:
+    """``argv`` with ``--run-dir`` right after the subcommand, ahead of any ``--``."""
+    return [argv[0], "--run-dir", str(run_dir), *argv[1:]]
+
+
+def _refused(capsys: pytest.CaptureFixture[str], argv: list[str], writer: str) -> str:
+    assert main(argv) == 2
+    captured = capsys.readouterr()
+    lines = [ln for ln in captured.err.splitlines() if ln.strip()]
+    assert len(lines) == 1 and lines[0].startswith(f"{writer}: "), captured.err
+    assert captured.out == "", "a refusal prints no JSON"
+    return lines[0]
+
+
+def _accepted(capsys: pytest.CaptureFixture[str], argv: list[str]) -> None:
+    code = main(argv)
+    captured = capsys.readouterr()
+    assert code == 0, captured.err
+
+
+@pytest.mark.parametrize("writer", sorted(WRITERS))
+def test_every_writer_refuses_a_lock_another_run_holds(
+    writer: str, make_locked_repo, git, git_identity, tmp_path: Path, capsys
+) -> None:
+    repo = make_locked_repo(WRITER_FILES)
+    argv = _writer_argv(writer, repo, git)
+    other = tmp_path / "another-run"
+    other.mkdir()
+    before = _snapshot(repo, git)
+    line = _refused(capsys, _with(argv, other), writer)
+    assert "does not hold the lock" in line and str(run_dir_of(repo).resolve()) in line, line
+    assert _snapshot(repo, git) == before
+    # The control: the run that holds the lock is accepted with the same argv.
+    _accepted(capsys, _with(argv, run_dir_of(repo)))
+
+
+@pytest.mark.parametrize("writer", sorted(WRITERS))
+def test_every_writer_refuses_when_head_left_the_run_branch(
+    writer: str, make_locked_repo, git, git_identity, capsys
+) -> None:
+    repo = make_locked_repo(WRITER_FILES)
+    argv = _with(_writer_argv(writer, repo, git), run_dir_of(repo))
+    git(repo, "switch", "-q", "-c", "elsewhere")  # the owner switched branches mid-run
+    assert git(repo, "symbolic-ref", "--short", "HEAD").strip() == "elsewhere"
+    before = _snapshot(repo, git)
+    line = _refused(capsys, argv, writer)
+    assert f"not on the run branch {RUN_BRANCH}" in line and "elsewhere" in line, line
+    assert _snapshot(repo, git) == before, "nothing was written, the index included"
+    git(repo, "switch", "-q", RUN_BRANCH)
+    _accepted(capsys, argv)
+
+
+@pytest.mark.parametrize("writer", sorted(WRITERS))
+def test_every_writer_refuses_without_a_lock(
+    writer: str, make_locked_repo, git, git_identity, capsys
+) -> None:
+    from document_repo.session import end
+
+    repo = make_locked_repo(WRITER_FILES)
+    argv = _with(_writer_argv(writer, repo, git), run_dir_of(repo))
+    end(repo, run_dir_of(repo))  # the run already ended: the lock is gone, the branch stays
+    assert not (repo / ".git" / "document-repo.lock").exists()
+    before = _snapshot(repo, git)
+    assert "no run lock" in _refused(capsys, argv, writer)
+    assert _snapshot(repo, git) == before
+
+
+def test_commit_refuses_a_detached_head_before_touching_the_index(
+    make_locked_repo, git, git_identity, capsys
+) -> None:
+    repo = make_locked_repo(WRITER_FILES)
+    argv = _with(_writer_argv("commit", repo, git), run_dir_of(repo))
+    git(repo, "switch", "-q", "--detach")
+    index = (repo / ".git" / "index").read_bytes()
+    head = git(repo, "rev-parse", "HEAD").strip()
+    assert "HEAD is detached" in _refused(capsys, argv, "commit")
+    assert (repo / ".git" / "index").read_bytes() == index
+    assert git(repo, "rev-parse", "HEAD").strip() == head
+
+
+def test_backstop_refuses_a_base_that_is_not_the_locks(
+    make_locked_repo, git, commit_files, capsys
+) -> None:
+    repo = make_locked_repo(WRITER_FILES)
+    base = (run_dir_of(repo) / "base.txt").read_text().strip()
+    later = commit_files(repo, {"NOTES.md": "notes\n"}, "notes")
+    run = ["--run-dir", str(run_dir_of(repo))]
+    for wrong in (later, base[:12], base.upper(), "HEAD~1"):
+        line = _refused(
+            capsys, ["backstop", "--repo", str(repo), "--base", wrong, *run], "backstop"
+        )
+        assert f"is not this run's base {base}" in line, line
+    _accepted(capsys, ["backstop", "--repo", str(repo), "--base", base, *run])
+
+
+def test_a_writing_build_needs_a_run_dir_and_validate_only_does_not(
+    make_locked_repo, git, capsys
+) -> None:
+    repo = make_locked_repo(WRITER_FILES)
+    argv = _writer_argv("build", repo, git)
+    assert main(argv) == 2
+    assert capsys.readouterr().err == "build: --run-dir is required unless --validate-only\n"
+    assert not (repo / "explorer").exists()
+    assert main([*argv, "--validate-only"]) == 0
+
+
+def test_build_refuses_an_explorer_dir_outside_the_locked_repo(
+    make_locked_repo, git, tmp_path: Path, capsys
+) -> None:
+    repo = make_locked_repo(WRITER_FILES)
+    argv = _writer_argv("build", repo, git)
+    outside = tmp_path / "elsewhere" / "explorer"
+    argv[argv.index("--explorer-dir") + 1] = str(outside)
+    line = _refused(capsys, _with(argv, run_dir_of(repo)), "build")
+    assert "not inside a git work tree" in line, line
+    assert not outside.exists()
+
+
+def test_upsert_section_without_repo_checks_the_tree_that_holds_the_file(
+    make_locked_repo, git, tmp_path: Path, capsys
+) -> None:
+    repo = make_locked_repo(WRITER_FILES)
+    argv = _writer_argv("upsert-section", repo, git)
+    del argv[1:3]  # no --repo: the work tree holding --file is checked
+    assert "--repo" not in argv
+    other = tmp_path / "another-run"
+    other.mkdir()
+    assert "does not hold the lock" in _refused(capsys, _with(argv, other), "upsert-section")
+    assert not (repo / "README.md").exists()
+    _accepted(capsys, _with(argv, run_dir_of(repo)))
+    assert "Generated." in (repo / "README.md").read_text()
+    loose = tmp_path / "loose" / "README.md"
+    line = _refused(
+        capsys,
+        ["upsert-section", "--file", str(loose), "--section", "overview"]
+        + ["--content-file", str(repo.parent / f"{repo.name}-inputs" / "body.md")]
+        + ["--run-dir", str(run_dir_of(repo))],
+        "upsert-section",
+    )
+    assert "not inside a git work tree" in line, line
+
+
+def test_build_refuses_a_repo_that_does_not_hold_the_explorer_dir(
+    make_locked_repo, git, tmp_path: Path, capsys
+) -> None:
+    repo = make_locked_repo(WRITER_FILES)
+    argv = _writer_argv("build", repo, git)
+    # A clone holds the same commits, so without the check its manifest would be recorded and
+    # written into an explorer the --repo does not hold.
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(repo), str(clone))
+    argv[argv.index("--repo") + 1] = str(clone)
+    line = _refused(capsys, _with(argv, run_dir_of(repo)), "build")
+    assert "top level of a git work tree holding --explorer-dir" in line, line
+    assert not (repo / "explorer").exists()
