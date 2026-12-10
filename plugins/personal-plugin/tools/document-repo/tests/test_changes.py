@@ -958,10 +958,6 @@ def test_a_path_that_looks_like_pathspec_magic_is_a_plain_path(
     assert result["comment_only_files"] == [odd]
 
 
-needs_sh = pytest.mark.skipif(sys.platform == "win32", reason="the stale hook is a /bin/sh script")
-
-
-@needs_sh
 def test_a_working_tree_that_differs_from_head_is_refused_though_git_status_is_clean(
     make_repo, commit_files, git, tmp_path: Path
 ) -> None:
@@ -971,7 +967,8 @@ def test_a_working_tree_that_differs_from_head_is_refused_though_git_status_is_c
     commit_files(repo, {"web/w.py": "w = 2\n"})
     # A token and no changed paths.
     hook = write_hook(tmp_path / "fsmonitor-hook.sh", '#!/bin/sh\nprintf "token\\0"\n')
-    git(repo, "config", "core.fsmonitor", str(hook))
+    # Git for Windows runs the hook under its own sh, which reads a forward-slash path.
+    git(repo, "config", "core.fsmonitor", hook.as_posix())
     git(repo, "status", "--porcelain")  # records the token; from here on git believes the hook
     (repo / "web" / "w.py").write_text("w = 1\n", encoding="utf-8", newline="")
     assert git(repo, "status", "--porcelain") == ""  # the premise: git sees nothing
