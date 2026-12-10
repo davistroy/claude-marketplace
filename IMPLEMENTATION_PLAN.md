@@ -1553,9 +1553,9 @@ Command discovery reads prose and CI workflow files (SKILL.md near line 138), an
 
 ---
 
-#### 7.6 Evals, an end-to-end hostile-hook proof, release 12.0.0
+#### 7.6 Evals, an end-to-end hostile-hook proof, release 12.0.0 ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 10
 **Depends On:** 7.5
@@ -1567,32 +1567,32 @@ Command discovery reads prose and CI workflow files (SKILL.md near line 138), an
 
 **Tasks:**
 
-1. [ ] Eval S1 (near line 25): "creates no branch" also means "creates no lock". Eval S2 (near lines 35–37): the gate shows proposed commands, and Stop runs `end --abort`.
-2. [ ] New scenarios: a hostile `post-checkout` hook, a hostile command in a CI workflow, a branch switched mid-run, and a stale lock.
-3. [ ] End-to-end proof on a throwaway repository whose `core.hooksPath` points at a tracked `post-checkout` hook that writes a marker file: run the skill to the gate and confirm the marker is absent; switch branches mid-run and confirm the next `commit` exits 2. Log both in the notebook.
-4. [ ] `/bump-version personal-plugin major` (12.0.0, D44). The CHANGELOG lists the breaking changes: contract 3, required `--run-dir`, read-only analysis agents, commands approved at the gate.
+1. [x] Eval S1 (near line 25): "creates no branch" also means "creates no lock". Eval S2 (near lines 35–37): the gate shows proposed commands, and Stop runs `end --abort`.
+2. [x] New scenarios: a hostile `post-checkout` hook, a hostile command in a CI workflow, a branch switched mid-run, and a stale lock.
+3. [x] End-to-end proof on a throwaway repository whose `core.hooksPath` points at a tracked `post-checkout` hook that writes a marker file: run the skill to the gate and confirm the marker is absent; switch branches mid-run and confirm the next `commit` exits 2. Log both in the notebook.
+4. [x] `/bump-version personal-plugin major` (12.0.0, D44). The CHANGELOG lists the breaking changes: contract 3, required `--run-dir`, read-only analysis agents, commands approved at the gate.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the skill runs on the hostile-hook repository THEN the marker file SHALL be absent at the gate.
-- [ ] WHEN the branch is switched mid-run THEN the next `commit` SHALL exit 2.
-- [ ] WHEN `python3 scripts/check_eval_mapping.py` runs THEN it SHALL exit 0.
+- [x] WHEN the skill runs on the hostile-hook repository THEN the marker file SHALL be absent at the gate.
+- [x] WHEN the branch is switched mid-run THEN the next `commit` SHALL exit 2.
+- [x] WHEN `python3 scripts/check_eval_mapping.py` runs THEN it SHALL exit 0.
 
 ---
 
 ### Phase 7 Testing Requirements
 
-- [ ] Lock, branch and base refusals exit 2 for every writer.
-- [ ] A committed `post-checkout` hook never runs during `begin` or `end --abort`.
-- [ ] The end-to-end hostile-hook proof is logged.
+- [x] Lock, branch and base refusals exit 2 for every writer.
+- [x] A committed `post-checkout` hook never runs during `begin` or `end --abort`.
+- [x] The end-to-end hostile-hook proof is logged.
 
 ### Phase 7 Completion Checklist
 
-- [ ] All work items complete
-- [ ] All tests passing
-- [ ] Skill, references, evals, CLAUDE.md and README updated
-- [ ] No regressions introduced
-- [ ] One PR merged; merged line in the notebook; residual issue filed
+- [x] All work items complete
+- [x] All tests passing
+- [x] Skill, references, evals, CLAUDE.md and README updated
+- [x] No regressions introduced
+- [x] One PR merged; merged line in the notebook; residual issue filed
 
 ### Definition of Done (Runnable)
 <!-- BEGIN DOD -->
