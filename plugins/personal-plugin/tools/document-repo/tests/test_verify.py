@@ -1271,7 +1271,11 @@ def test_executable_bit_staged_only_fails_by_default(make_repo, git) -> None:
     (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     git(repo, "add", "--chmod=+x", "run.sh")
     os.chmod(repo / "run.sh", 0o644)  # the work tree is a plain file again
-    assert git(repo, "diff", "HEAD", "--raw", "--", "run.sh").split()[:2] == [":100644", "100644"]
+    # Where git trusts the file system's mode bits it sees the work tree as plain. Where it does
+    # not (core.fileMode=false, which git init sets on Windows), it reports the index's mode.
+    trusts_modes = git(repo, "config", "--bool", "core.fileMode").strip() == "true"
+    seen = "100644" if trusts_modes else "100755"
+    assert git(repo, "diff", "HEAD", "--raw", "--", "run.sh").split()[:2] == [":100644", seen]
     r = verify_file(repo, "run.sh")
     assert not r.ok and "file mode changed" in r.detail, (r.method, r.detail)
 
@@ -1612,7 +1616,10 @@ def test_a_crlf_checkout_keeps_the_explorer_exempt(make_repo, git, tmp_path) -> 
 def _two_commits(make_repo, commit_files, rel: str, before: str, after: str):
     repo = make_repo({rel: before})
     base = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
     head = commit_files(repo, {rel: after}, "edit")
     return repo, base, head
@@ -1725,7 +1732,10 @@ def _store_raw(repo: Path, rel: str, data: bytes) -> str:
         check=True,
     )
     return subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
 
 
@@ -1853,6 +1863,8 @@ def test_attribute_sources_outside_the_commit_are_refused(
 
 def test_committed_attributes_and_comment_only_info_file_pass(make_repo, git, commit_files) -> None:
     repo = make_repo({".gitattributes": "* text=auto\n", "sub/m.sh": SH})
+    # text=auto checks out with core.eol, which is CRLF on Windows; the test writes LF files.
+    git(repo, "config", "core.eol", "lf")
     base = git(repo, "rev-parse", "HEAD").strip()
     head = commit_files(repo, {"sub/m.sh": SH_COMMENTED}, "docs")
     (repo / ".git" / "info" / "attributes").write_text(
@@ -1878,13 +1890,13 @@ def test_attribute_check_falls_back_when_git_var_is_missing(make_repo, git, monk
     monkeypatch.setattr(verify_mod, "_git_plain", no_var)
     monkeypatch.delenv("GIT_ATTR_NOSYSTEM", raising=False)
     files = verify_mod._outside_attr_files(repo)
-    assert files is not None and any(str(f) == "/etc/gitattributes" for f in files)
+    assert files is not None and any(f.as_posix() == "/etc/gitattributes" for f in files)
     monkeypatch.setenv("GIT_ATTR_NOSYSTEM", "1")
     (repo.parent / "attrs").write_text("* -text\n", encoding="utf-8", newline="")
     git(repo, "config", "core.attributesFile", str(repo.parent / "attrs"))
     files = verify_mod._outside_attr_files(repo)
     assert files is not None and repo.parent / "attrs" in files
-    assert not any(str(f) == "/etc/gitattributes" for f in files)
+    assert not any(f.as_posix() == "/etc/gitattributes" for f in files)
     why = verify_mod.attribute_source_problem(repo, "m.sh")
     assert why and "attrs sets rules" in why, why
 
@@ -2132,7 +2144,8 @@ def test_verify_file_without_attrs_checked_runs_its_own_check(make_repo, monkeyp
     calls = _count_attr_checks(monkeypatch)
     for kwargs in ({}, {"attrs_checked": frozenset({"other.py"})}, {"top": repo}):
         r = verify_file(repo, "m.py", **kwargs)
-        assert not r.ok and "info/attributes sets rules" in r.detail, (kwargs, r.detail)
+        detail = r.detail.replace(os.sep, "/")
+        assert not r.ok and "info/attributes sets rules" in detail, (kwargs, r.detail)
     assert calls == ["m.py", "m.py", "m.py"]
     # A caller's batch that passed m.py is trusted for this step: no second check.
     assert verify_file(repo, "m.py", top=repo, attrs_checked=frozenset({"m.py"})).ok

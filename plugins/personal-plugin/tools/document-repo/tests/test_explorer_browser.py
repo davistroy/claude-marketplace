@@ -130,6 +130,7 @@ def serve() -> Iterator[Callable[[Path], str]]:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
         )
         started.append(proc)
         line: list[str] = []

@@ -254,8 +254,11 @@ def normalize_paths(top: Path, raw: list[str]) -> list[str]:
         if not item.strip():
             raise InputError("an empty path was given (an unfilled placeholder?)")
         absolute = item if os.path.isabs(item) else os.path.join(top, item)
-        rel = os.path.relpath(os.path.normpath(absolute), top).replace(os.sep, "/")
-        rel = posixpath.normpath(rel)
+        try:
+            rel = os.path.relpath(os.path.normpath(absolute), top)
+        except ValueError:  # Windows: a path on another drive has no path relative to top
+            raise InputError(f"{item!r} is outside the repository {top}") from None
+        rel = posixpath.normpath(rel.replace(os.sep, "/"))
         if precompose:
             # git precomposes its own argv here, so it records and reports the NFC spelling.
             rel = unicodedata.normalize("NFC", rel)

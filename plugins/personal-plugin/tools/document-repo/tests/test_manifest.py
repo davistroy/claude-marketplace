@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from conftest import RUN_BRANCH, locked, run_dir_of
+from conftest import GIT, GIT_ENV, RUN_BRANCH, locked, run_dir_of
 from document_repo import build
 from document_repo import manifest as manifest_mod
 from document_repo.changes import compute_changes
@@ -312,8 +312,13 @@ def test_record_manifest_refuses_what_is_not_a_commit(make_repo, ref: str) -> No
 def test_a_path_that_is_not_utf8_round_trips(make_repo, git, tmp_path) -> None:
     repo = make_repo({"a.py": "x\n"})
     blob = git(repo, "rev-parse", "HEAD:a.py").strip()
-    # Argv is encoded with surrogateescape on POSIX, so this names the raw byte 0xff.
-    git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},b\udcff.py")
+    # Through stdin, not argv: a Windows command line is UTF-16 and cannot carry the byte 0xff.
+    subprocess.run(
+        [*GIT, "-C", str(repo), "update-index", "--index-info"],
+        input=b"100644 " + blob.encode() + b"\tb\xff.py\n",
+        check=True,
+        env=GIT_ENV,
+    )
     git(repo, "commit", "-q", "-m", "odd name")
     manifest = record_manifest(repo, "HEAD")
     data = manifest_bytes(manifest)
@@ -486,7 +491,8 @@ def test_load_manifest_refuses_a_vouched_but_invalid_manifest(tmp_path) -> None:
 
 
 def test_read_manifest_file_refuses_what_is_not_a_manifest_file(tmp_path, monkeypatch) -> None:
-    with pytest.raises(ValueError, match="No such file"):
+    # The OS's own words: "No such file" on POSIX, "cannot find the file" on Windows.
+    with pytest.raises(ValueError, match="No such file|cannot find the file"):
         read_manifest_file(tmp_path / "none.json")
     (tmp_path / "dir").mkdir()
     with pytest.raises(ValueError, match="not a regular file"):

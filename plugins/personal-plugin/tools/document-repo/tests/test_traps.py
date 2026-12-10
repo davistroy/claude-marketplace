@@ -826,6 +826,7 @@ def test_the_command_runs_as_a_module(make_repo, commit_files, git) -> None:
         [sys.executable, "-m", "document_repo", "traps", "--repo", str(repo), "--before", sha],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(TOOL_SRC)},
     )
     assert proc.returncode == 0, proc.stderr

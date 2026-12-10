@@ -134,7 +134,7 @@ def test_backstop_timing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
         base,
     ]
     start = time.perf_counter()
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+    proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", timeout=600)
     seconds = time.perf_counter() - start
     with capsys.disabled():
         print(f"\n[backstop timing] 1000 files: {seconds:.1f} s; command: {' '.join(argv)}")

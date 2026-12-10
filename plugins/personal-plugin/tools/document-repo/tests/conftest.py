@@ -49,7 +49,12 @@ def _no_system_git(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def run_git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        [*GIT, "-C", str(repo), *args], check=True, capture_output=True, text=True, env=GIT_ENV
+        [*GIT, "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=GIT_ENV,
     ).stdout
 
 

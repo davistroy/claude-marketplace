@@ -1986,7 +1986,7 @@ def test_keep_local_never_overwrites_an_ignore_file_it_did_not_write(make_repo, 
     repo = _built_repo(make_repo)
     (repo / "explorer" / ".gitignore").write_text("*.map\n", encoding="utf-8", newline="")
     code, out, err = _keep_local(capsys, repo)
-    assert code == 2 and "explorer/.gitignore" in err, err
+    assert code == 2 and "explorer/.gitignore" in err.replace(os.sep, "/"), err
     assert (repo / "explorer" / ".gitignore").read_text(encoding="utf-8") == "*.map\n"
 
 

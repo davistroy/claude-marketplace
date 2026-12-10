@@ -130,6 +130,7 @@ def render_many(model: dict, hashes: list[str], lens: str = "functional") -> lis
         input=json.dumps({"model": model, "hashes": hashes, "lens": lens}),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stderr

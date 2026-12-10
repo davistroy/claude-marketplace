@@ -79,6 +79,7 @@ def test_the_planted_modules_would_win_without_isolation(hostile_cwd) -> None:
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(TOOL_DIR / "src")},
     )
     assert marker.exists()
@@ -121,6 +122,7 @@ def test_launcher_resolves_its_src_through_a_symlink(tmp_path: Path, hostile_cwd
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.startswith("usage: ")
@@ -138,6 +140,7 @@ def _probe(cwd: Path, setup: str, *argv: str, env=None) -> subprocess.CompletedP
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
     )
 
@@ -215,6 +218,7 @@ def _assert_refused(python: Path, cwd: Path, pth_marker: Path, env=None, argv=("
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
     )
     assert proc.returncode == 2, (proc.stdout, proc.stderr)
@@ -332,6 +336,7 @@ def test_a_normal_interpreter_runs_from_the_file_system_root() -> None:
         cwd=root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode in (0, 3), (proc.stdout, proc.stderr)
     assert "refuses to run" not in proc.stderr
@@ -382,6 +387,7 @@ def test_a_tool_venv_under_home_runs_from_a_project_elsewhere(tmp_path: Path) ->
         cwd=project,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=_home_env(home),
     )
     assert proc.returncode != 2 and "refuses to run" not in proc.stderr, proc.stderr
@@ -492,6 +498,7 @@ def test_check_deps_exits_3_when_a_required_module_is_missing(tmp_path: Path, ho
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode == 3, (proc.stdout, proc.stderr)
     assert json.loads(proc.stdout)["required"] == {"json": True, "no_such_dep_xyz": False}

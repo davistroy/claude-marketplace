@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -64,6 +65,7 @@ def _launch(cwd: Path, *argv: str) -> subprocess.CompletedProcess[str]:
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
     )
 
@@ -76,6 +78,7 @@ def test_the_planted_modules_would_win_without_isolation(hostile_cwd) -> None:
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(TOOL_DIR / "src")},
     )
     assert marker.exists(), proc.stderr
@@ -125,6 +128,7 @@ def test_launcher_resolves_its_src_through_a_symlink(tmp_path: Path, hostile_cwd
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout)["version"] == __version__
@@ -187,6 +191,23 @@ def test_setup_gates_the_version_output_in_the_shell() -> None:
     assert 'set(d)=={"tool","version","contract"}' in setup
 
 
+def _bash() -> str:
+    """The bash the skill text runs under: Git Bash on Windows.
+
+    A bare ``bash`` there resolves through System32 first, to WSL's launcher, which is not the
+    shell Claude Code uses and need not have any distribution installed.
+    """
+    if os.name != "nt":
+        return "bash"
+    git = shutil.which("git")
+    assert git, "git is not on PATH"
+    for root in Path(git).resolve().parents:
+        candidate = root / "bin" / "bash.exe"
+        if candidate.is_file():
+            return str(candidate)
+    raise AssertionError(f"no Git Bash beside {git}")
+
+
 def test_setup_version_gate_fails_closed(tmp_path: Path) -> None:
     """Run Setup's gate pipeline against good and forged ``--version`` output."""
     text = _skill_texts()["SKILL.md"]
@@ -213,7 +234,11 @@ def test_setup_version_gate_fails_closed(tmp_path: Path) -> None:
     script = f'VERSION_JSON="$1"\n{gate}\necho PASSED'
     for value, passes in [(good, True)] + [(f, False) for f in forged]:
         proc = subprocess.run(
-            ["bash", "-c", script, "gate", value], cwd=tmp_path, capture_output=True, text=True
+            [_bash(), "-c", script, "gate", value],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         )
         assert ("PASSED" in proc.stdout) is passes, (value, proc.stdout, proc.stderr)
         assert (proc.returncode == 0) is passes, (value, proc.returncode)
@@ -254,6 +279,7 @@ def test_an_interpreter_inside_the_work_tree_is_refused(tmp_path: Path) -> None:
         cwd=repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode == 2, (proc.stdout, proc.stderr)
     assert "refuses to run" in proc.stderr and "is inside" in proc.stderr
@@ -263,5 +289,6 @@ def test_an_interpreter_inside_the_work_tree_is_refused(tmp_path: Path) -> None:
         cwd=repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert outside.returncode == 0, outside.stderr

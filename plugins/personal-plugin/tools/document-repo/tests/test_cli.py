@@ -67,6 +67,7 @@ def test_module_entry_runs() -> None:
         [sys.executable, "-m", "document_repo", "--version"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(TOOL_SRC)},
     )
     assert proc.returncode == 0

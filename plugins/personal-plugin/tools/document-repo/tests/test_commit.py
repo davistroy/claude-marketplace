@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -304,6 +305,31 @@ def test_bad_paths_exit_2(make_repo, git, capsys, files, why) -> None:
     )
     err = capsys.readouterr().err
     assert code == 2 and why in err, err
+    assert staged(git, repo) == "m.py\n", "bad input must not touch the index"
+
+
+def test_a_path_on_another_drive_is_outside_exit_2(make_repo, git, capsys, monkeypatch) -> None:
+    # On Windows os.path.relpath raises ValueError for a path on another drive ("path is on
+    # mount 'D:', start on mount 'C:'"). That is bad input, refused as outside, not a crash.
+    repo = make_repo({"m.py": M})
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    git(repo, "add", "m.py")
+    real = os.path.relpath
+
+    def relpath(path: str, start: str | None = None) -> str:
+        if os.path.basename(path) == "elsewhere.py":
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return real(path, start)
+
+    monkeypatch.setattr(commit_mod.os.path, "relpath", relpath)
+    code = main(
+        with_run_dir(
+            ["commit", "--repo", str(repo), "--verify-against", "HEAD", "-m", "s", "--"]
+            + ["elsewhere.py"]
+        )
+    )
+    err = capsys.readouterr().err
+    assert code == 2 and "'elsewhere.py' is outside the repository" in err, err
     assert staged(git, repo) == "m.py\n", "bad input must not touch the index"
 
 
@@ -730,6 +756,7 @@ def test_backstop_runs_as_module(make_repo, git) -> None:
         ["python3", "-m", "document_repo", "backstop", "--repo", str(repo), "--base", ""],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(src)},
     )
     assert proc.returncode == 2 and "Traceback" not in proc.stderr
@@ -1189,9 +1216,13 @@ def test_undo_failure_before_reset_says_head_may_hold_it_r2m1(
 
 # --- round 3: a hook that reformats the explorer's JSON ------------------------------------------
 
+#: This Python as a hook (a ``sh`` script) can run it: forward slashes, quoted. A bare Windows
+#: path loses every backslash to the shell.
+PY = shlex.quote(Path(sys.executable).as_posix())
+
 REFORMAT_JSON = (
     "for f in $(git diff --cached --name-only --diff-filter=AM | grep '\\.json$'); do\n"
-    f'  {sys.executable} -c "import json,sys;p=sys.argv[1];d=json.load(open(p));'
+    f'  {PY} -c "import json,sys;p=sys.argv[1];d=json.load(open(p));'
     'open(p,\'w\').write(json.dumps(d,indent=4)+\'\\n\')" "$f"; git add "$f"\n'
     "done\n"
 )
@@ -1223,7 +1254,7 @@ def test_undone_names_the_ownership_failure(make_repo, git, capsys) -> None:
     hook(
         repo,
         "pre-commit",
-        f"{sys.executable} -c \"import json;p='explorer/data/model.json';d=json.load(open(p));"
+        f"{PY} -c \"import json;p='explorer/data/model.json';d=json.load(open(p));"
         "d['meta']['generated_at']='x';open(p,'w').write(json.dumps(d))\"\n"
         "git add explorer/data/model.json\n",
     )
@@ -2075,7 +2106,8 @@ def test_backstop_fails_under_info_attributes(make_repo, git, commit_files, caps
     _recheckout(git, repo, "m.sh")
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
     assert code == 1 and not out["ok"], out
-    assert "info/attributes sets rules" in json.dumps(out["verify"]), out
+    details = [r["detail"].replace(os.sep, "/") for r in out["verify"]]
+    assert any("info/attributes sets rules" in d for d in details), out
 
 
 def test_backstop_fails_a_last_line_crlf_change(make_repo, git, commit_files, capsys) -> None:
@@ -2235,7 +2267,8 @@ def test_a_hook_that_writes_info_attributes_fails_the_post_commit_proof(
     assert code == 1 and out["status"] == "undone", out
     assert "attributes outside any commit apply to the committed files" in out["detail"], out
     assert any(
-        r["path"] == "m.py" and "info/attributes sets rules" in r["detail"] for r in out["verify"]
+        r["path"] == "m.py" and "info/attributes sets rules" in r["detail"].replace(os.sep, "/")
+        for r in out["verify"]
     ), out
     assert head(git, repo) == pre
 
