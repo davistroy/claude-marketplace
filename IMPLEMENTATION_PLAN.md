@@ -1702,7 +1702,7 @@ Outcome (2026-12-10): run 48461283046 found 576 failures and 25 errors; six CI r
 
 #### 8.3 Promote the proven checks to required
 
-**Status: PENDING**
+**Status: IN_PROGRESS**
 **Model Tier: sonnet**
 **Requirement Refs:** issue #245; A31; D83
 **Depends On:** 8.1, 8.2
