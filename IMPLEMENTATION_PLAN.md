@@ -1380,9 +1380,9 @@ The arch-review report text is gone (Entry 071). The definitions that bind this 
 
 ### Work Items
 
-#### 7.1 Run lock: the begin and end subcommands
+#### 7.1 Run lock: the begin and end subcommands ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: opus**
 **Requirement Refs:** Prime 10 (SR-02); D79
 **Depends On:** None
@@ -1403,15 +1403,15 @@ The subcommands have this contract:
 
 **Tasks:**
 
-1. [ ] Implement `session.py` and wire `begin` and `end` into the CLI with fixed output key sets.
-2. [ ] Tests: a committed `post-checkout` hook reached through `core.hooksPath` does not run during `begin` (its marker file stays absent); a second `begin` exits 2 and names the first run; two concurrent `begin` calls produce exactly one lock; `end --abort` refuses a branch with commits; `--take-over` from another host is refused.
+1. [x] Implement `session.py` and wire `begin` and `end` into the CLI with fixed output key sets.
+2. [x] Tests: a committed `post-checkout` hook reached through `core.hooksPath` does not run during `begin` (its marker file stays absent); a second `begin` exits 2 and names the first run; two concurrent `begin` calls produce exactly one lock; `end --abort` refuses a branch with commits; `--take-over` from another host is refused.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a lock exists THEN `begin` SHALL exit 2 and name the lock's run directory, host and age.
-- [ ] WHEN `core.hooksPath` points at a tracked directory with a `post-checkout` hook THEN `begin` SHALL create the branch and the hook SHALL NOT run.
-- [ ] WHEN `end --abort` runs on a branch with commits THEN it SHALL keep the branch and exit 2.
-- [ ] WHEN two `begin` calls race THEN exactly one SHALL succeed.
+- [x] WHEN a lock exists THEN `begin` SHALL exit 2 and name the lock's run directory, host and age.
+- [x] WHEN `core.hooksPath` points at a tracked directory with a `post-checkout` hook THEN `begin` SHALL create the branch and the hook SHALL NOT run.
+- [x] WHEN `end --abort` runs on a branch with commits THEN it SHALL keep the branch and exit 2.
+- [x] WHEN two `begin` calls race THEN exactly one SHALL succeed.
 
 ---
 

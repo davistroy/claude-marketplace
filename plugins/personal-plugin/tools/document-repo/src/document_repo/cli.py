@@ -377,6 +377,13 @@ def _repo_arg(value: str) -> Path:
     return Path(value)
 
 
+def _run_dir_arg(value: str) -> Path:
+    """``--run-dir`` and ``--take-over``: an empty value would name the current directory."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("the run directory is empty (an unset variable?)")
+    return Path(value)
+
+
 def _cmd_commit(args: argparse.Namespace) -> int:
     from .commit import GitError, InputError, commit_paths
 
@@ -645,6 +652,82 @@ def _register_typescript_check(sub: Any) -> None:
     p.set_defaults(func=_cmd_typescript_check)
 
 
+def _cmd_begin(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
+    from .session import SessionError, begin
+
+    try:
+        record = begin(args.repo, args.run_dir, args.branch, args.take_over)
+    except (SessionError, GitError, OSError) as exc:
+        sys.stderr.write(git_failure("begin", exc) + "\n")
+        return 2
+    emit(record)
+    return 0
+
+
+def _keys(names: Sequence[str]) -> str:
+    """A key set as the help text prints it: ``{"a", "b"}``, from the module's own constant."""
+    return "{" + ", ".join(f'"{name}"' for name in names) + "}"
+
+
+def _register_begin(sub: Any) -> None:
+    from .session import BEGIN_KEYS
+
+    p = sub.add_parser(
+        "begin",
+        help="take the run lock, record the base, create the run branch with hooks off",
+        description=(
+            "Refuses (exit 2) unless the work tree is clean, the branch is absent and no run "
+            "holds the lock (<git common dir>/document-repo.lock). Writes RUN_DIR/base.txt and "
+            f"creates the branch with no git hook run. Prints {_keys(BEGIN_KEYS)}."
+        ),
+    )
+    p.add_argument("--repo", type=_repo_arg, required=True, help="top level of the git work tree")
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help="this run's directory")
+    p.add_argument("--branch", required=True, help="the run branch to create")
+    p.add_argument(
+        "--take-over",
+        type=_run_dir_arg,
+        metavar="OLD_RUN_DIR",
+        help="replace the lock that run holds (only one created on this host)",
+    )
+    p.set_defaults(func=_cmd_begin)
+
+
+def _cmd_end(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
+    from .session import SessionError, end
+
+    try:
+        record = end(args.repo, args.run_dir, abort=args.abort)
+    except (SessionError, GitError, OSError) as exc:
+        sys.stderr.write(git_failure("end", exc) + "\n")
+        return 2
+    emit(record)
+    return 0
+
+
+def _register_end(sub: Any) -> None:
+    from .session import END_KEYS
+
+    p = sub.add_parser(
+        "end",
+        help="release the run lock; --abort also switches back and deletes an empty run branch",
+        description=(
+            "Refuses (exit 2) unless the lock belongs to RUN_DIR. --abort switches back to the "
+            "branch the run began on, with no git hook run, and deletes the run branch; it "
+            "refuses, keeping branch and lock, when the branch has commits beyond the base or "
+            f"the work tree is not clean. Prints {_keys(END_KEYS)}."
+        ),
+    )
+    p.add_argument("--repo", type=_repo_arg, required=True, help="top level of the git work tree")
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help="the run holding the lock")
+    p.add_argument(
+        "--abort", action="store_true", help="undo begin: switch back, delete the run branch"
+    )
+    p.set_defaults(func=_cmd_end)
+
+
 def version_info() -> dict[str, Any]:
     """What ``--version`` prints: the tool, the plugin build it ships in, and its contract."""
     return {"tool": "document_repo", "version": __version__, "contract": CONTRACT_VERSION}
@@ -681,6 +764,8 @@ def build_parser() -> argparse.ArgumentParser:
     _register_keep_local(sub)
     _register_traps(sub)
     _register_typescript_check(sub)
+    _register_begin(sub)
+    _register_end(sub)
     return parser
 
 
