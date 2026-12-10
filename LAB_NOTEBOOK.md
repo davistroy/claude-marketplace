@@ -99,6 +99,8 @@ Decisions are tracked here with their lifecycle. When a decision is revisited, u
 | D82 | **Lockfiles (`requirements*-lock.txt`) are exempt from the version-bump rule** -- they are CI-audit inputs, never what an installed plugin runs | 2026-12-09 | ACTIVE | E079 | Keep bump-worthy -- rejected: Dependabot PRs can never merge alone; exempt pyproject too -- rejected: ranges change installs |
 | D83 | **Plan v15 includes the document-repo Windows port and the patternlib Windows leg**, then promotes proven legs to required checks after a protection-JSON backup | 2026-12-09 | ACTIVE | E079 | Defer the port to its own plan -- rejected by owner |
 | D84 | **`examples/**` is no longer bump-exempt** (A25) -- bpmn skills read `../examples/` at run time | 2026-12-09 | ACTIVE | E079 | Document the cache consequence only -- rejected: leaves stale examples in installed caches |
+| D85 | **document-repo's analysis stays read-only and its context cost is accepted; a cheaper save path is a follow-up issue.** Owner chose A (2026-12-10). On a 416-file repo about 183K tokens of analyst and synthesizer JSON pass through the orchestrator. | 2026-12-10 | ACTIVE | E089 | Give the analysis agents Write back -- rejected: a target repo could steer an agent with Write into changing files before the owner gate, which is the property contract 3 exists to hold |
+| D86 | **Code-scanning alert #25 is dismissed as a false positive.** Owner chose A (2026-12-10). The real leak was fixed in PR #291; the remaining flag is CodeQL's name heuristic on `_scan_confidentiality()`, and the printed data is masked previews and redacted titles. | 2026-12-10 | ACTIVE | E089 (E086) | Leave it open -- rejected: a permanent high alert trains readers to ignore the list. Rename the function to dodge the heuristic -- rejected in E086 as gaming the scanner |
 
 Status values: ACTIVE · SUPERSEDED (by D#) · REVERSED (in E#) · OPEN (undecided, tracked)
 
@@ -113,6 +115,7 @@ Track follow-ups that emerge from experiments. Move to Completed when done.
 | A25 | **Decide whether the bump-exemption's distribution consequence needs stating.** `EXEMPT_EXACT`/`EXEMPT_GLOBS` in `check_version_bump.py` correctly exempt CHANGELOG/LICENSE/README/tests/examples from a version bump -- and because propagation is keyed on the version string, those paths therefore **never reach an installed cache**. Demonstrated live: bpmn-plugin 4.4.0 is installed with a 194-line CHANGELOG against the repo's 214 and `claude plugin update` says "already at the latest version". Harmless for four of the five classes; `examples/**` is user-facing. | 2026-07-30 | E064 |
 | A31 | ~~**sewing follow-ups:** Windows leg for `Sewing Patternlib Tests`, then promote it to required.~~ **DONE 2026-12-10 (E088):** Windows leg green (8.1), both legs required (8.3). Remaining owner step: after installing `sewing@troys-plugins`, remove the separately installed `make-pattern` plugin so one copy answers `/make-pattern`. | 2026-12-09 | E078 |
 | A27 | ~~**Run document-repo acceptance (plan Task 15) on open-brain and retire** in throwaway clones with push disabled; check criteria 1-6 incl. comprehension >= 9/10 and `--update`; confirm the `mcp__claude-in-chrome` allowed-tools grant works at run time. Also: prove Windows support of the tool on the Windows laptop and re-add windows-latest to the CI job.~~ **Acceptance half DONE 2026-11-25 (E070):** open-brain 10/10 incl. `--update`; retire 8/10, then 9/10 after the traps fix. **Remaining -- Windows only:** prove the tool on the Windows laptop (owner action O2). The CI half is DONE 2026-12-10 (E088): `Document Repo Tests (windows-latest)` is green and required. | 2026-11-23 | E070 |
+| A32 | **#299: cut document-repo's context cost for saving read-only analysis records** (D85). Target: under 100K tokens of analysis JSON in the main session on a large repo, with no write-capable tool on the reader. | 2026-12-10 | E089 |
 | — | The canonical backlog is the GitHub issues list (A2/A12), now **9 open**. **Traps that recur:** a comma-separated `Closes #A, #B, #C` in a PR body closes only its leading entries -- write the keyword before each number, or verify the close set after every merge (E064); `gh issue view <n>` silently resolves PR numbers; an artifact identified by a *label* rather than its *content* has now bitten four times (#226 version string, #232 cache path, #235 plan path, and bpmn-plugin's 4.4.0 cache in E064) -- verify content, never the identifier; `bws secret list` prints plaintext; any injection linter must **replay the pre-pass, not grep**; and a Definition-of-Done row must be **derived from the gate it mirrors**. | — | E043 |
 
 ### Completed
@@ -1119,3 +1122,26 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **Items 8.1–8.2 merged:** PR #295 → `7bea435` (2026-12-10T05:11:44Z), 29/29 checks green, including both new Windows legs; sewing 1.0.3, personal-plugin 12.0.1. `test.yml` has no `workflow_dispatch`, so the second `main` run that 8.3 needs comes from the next merge: this notebook line.
 
 **Item 8.3 (promote 17 → 22):** all five checks passed on two `main` runs: `7bea435` (PR #295) and `4e05e03` (PR #297). `Document Repo Tests (windows-latest)` on `7bea435` was first **cancelled** by `concurrency: cancel-in-progress` when PR #297 merged. That is a cancellation, not a failure. It was re-run on the same commit (`gh run rerun --job 148917127172`; note that `gh run rerun <run-id> --job <id>` is rejected, so give `--job` alone) and passed at 05:53:55Z. Names were taken from the `4e05e03` check-runs. Protection was backed up to `~/backups/claude-marketplace-protection-2026-12-10.json` (17 contexts, `strict=false`). `PATCH .../branches/main/protection/required_status_checks` with the 17 existing `checks` plus the five new ones (`app_id` 15368, GitHub Actions) returned 22, and a read-back lists 22 contexts, including the five. **Rollback:** the same PATCH with `checks` from the backup file. SECURITY.md and the Current Baseline now say 22; A31 is done apart from the owner's plugin uninstall; A27 is reduced to owner action O2; #245 is closed when this PR merges.
+
+### Entry 089 — Owner decisions: document-repo context cost and alert #25 [decision] [security] [ci]
+
+**Date:** 2026-12-10
+**Environment:** `main` at `48f424b`; personal-plugin 12.0.1; branch `docs/e089-owner-decisions`.
+
+**Objective:** carry out the two owner decisions left open by E086 and E087.
+
+1. **Context cost (E087, U8): owner chose A.** Keep the analysis read-only. File a GitHub issue for a cheaper way to save the analysis records.
+2. **Alert #25 (E086): owner chose A.** Dismiss it as "false positive" with a comment that points to E086.
+
+**Hypothesis:** the new issue is listed by `gh issue list`. After the dismissal, `gh api .../code-scanning/alerts/25` returns `state=dismissed` and `dismissed_reason="false positive"`. No code changes, so no version bump.
+
+**Rollback:** reopen the alert with `gh api -X PATCH repos/davistroy/claude-marketplace/code-scanning/alerts/25 -f state=open`. Close the issue with `gh issue close <n>`.
+
+**Also recorded here:** PR #298 (item 8.3) merged as `48f424b` at 2026-12-10T06:05:48Z, with 22/22 required checks green. It had no merged line in E088 because that needed its own PR.
+
+**Results (2026-12-10):**
+
+- `gh issue create` filed **#299** ("document-repo: cut the context cost of saving read-only analysis records"), labels `enhancement` and `priority/P2`. Tracked as A32.
+- `gh api -X PATCH .../code-scanning/alerts/25 -f state=dismissed -f dismissed_reason="false positive" -f dismissed_comment=...` returned `{"state":"dismissed","dismissed_reason":"false positive"}`. The comment names PR #291, E086 and D86.
+
+**What worked:** both owner decisions applied in one pass, with the hypothesis met as written. **Duration:** about 10 minutes.
