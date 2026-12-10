@@ -5,6 +5,13 @@ All notable changes to sewing will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-12-10
+
+### Changed
+
+- `patternlib` is now tested on `windows-latest` as well as Ubuntu, with poppler 26.9.0 from Chocolatey: 68 passed, coverage 97.11%. No render tolerance needed widening.
+- `make-pattern` known limits: on Windows, keep the PDF and the work directory on an ASCII-only path, because OpenCV cannot open other paths there.
+
 ## [1.0.2] - 2026-12-09
 
 ### Fixed

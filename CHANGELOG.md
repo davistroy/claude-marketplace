@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [sewing v1.0.3] - 2026-12-10
+
+### Changed
+
+- `patternlib` is now tested on `windows-latest` as well as Ubuntu, with poppler 26.9.0 from Chocolatey: 68 passed, coverage 97.11%. No render tolerance needed widening.
+- `make-pattern` known limits: on Windows, keep the PDF and the work directory on an ASCII-only path, because OpenCV cannot open other paths there.
+
 ## [personal-plugin v12.0.0] - 2026-12-10
 
 ### Breaking

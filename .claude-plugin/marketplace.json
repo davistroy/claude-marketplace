@@ -58,7 +58,7 @@
       "name": "sewing",
       "source": "./plugins/sewing",
       "description": "Sewing and craft pattern tools: turn tiled print-at-home pattern PDFs into full-size, assembled pattern pieces on large-format sheets (A0/A1/ARCH-E). Includes the bundled patternlib Python tool.",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "category": "productivity",
       "tags": [
         "sewing",
