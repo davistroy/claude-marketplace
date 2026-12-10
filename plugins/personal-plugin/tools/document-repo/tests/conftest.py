@@ -44,6 +44,21 @@ def _write(repo: Path, files: dict[str, str | bytes]) -> None:
             path.write_text(content, encoding="utf-8")
 
 
+def write_hook(path: Path, body: str) -> Path:
+    """Write an executable shell hook with LF line endings on every operating system.
+
+    ``Path.write_text`` turns each ``\\n`` into CRLF on Windows, so ``#!/bin/sh`` would gain a CR
+    and the ``sh`` that Git for Windows runs hooks with would read ``exit 1\\r`` (status 1 for the
+    wrong reason) or a command named ``echo\\r``. Bytes are written, never text, and checked.
+    """
+    data = body.encode("utf-8")
+    assert b"\r" not in data, "a hook body must use LF line endings"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    path.chmod(path.stat().st_mode | 0o111)
+    return path
+
+
 @pytest.fixture
 def make_repo(tmp_path: Path) -> Callable[[dict[str, str | bytes]], Path]:
     counter = itertools.count(1)

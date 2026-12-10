@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import write_hook
 
 from document_repo import commit as commit_mod
 from document_repo import gitrun
@@ -37,9 +38,7 @@ def repo(make_repo: Callable[[dict[str, str | bytes]], Path]) -> Path:
 
 
 def _hook(repo: Path, name: str, body: str) -> None:
-    path = repo / ".git" / "hooks" / name
-    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-    path.chmod(0o755)
+    write_hook(repo / ".git" / "hooks" / name, "#!/bin/sh\n" + body)
 
 
 def _child_hook(repo: Path, name: str, pidfile: Path) -> None:

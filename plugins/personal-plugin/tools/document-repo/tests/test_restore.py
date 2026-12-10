@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import GIT_ENV, RUN_BRANCH, run_dir_of
+from conftest import GIT_ENV, RUN_BRANCH, run_dir_of, write_hook
 from document_repo import session
 from document_repo.cli import main
 from document_repo.session import RESTORE_KEYS, SessionError
@@ -51,9 +51,7 @@ def _hostile_hooks(repo: Path, git: Callable[..., str], marks: Path) -> dict[str
     markers = {}
     for name in HOOKS:
         markers[name] = marks / f"ran-{name}"
-        path = hooks / name
-        path.write_text(f'#!/bin/sh\necho ran >> "{markers[name].as_posix()}"\n', encoding="utf-8")
-        path.chmod(0o755)
+        write_hook(hooks / name, f'#!/bin/sh\necho ran >> "{markers[name].as_posix()}"\n')
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "hooks")
     git(repo, "config", "core.hooksPath", ".githooks")

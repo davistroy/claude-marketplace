@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import write_hook
 
 from document_repo import changes
 from document_repo.changes import (
@@ -968,9 +969,8 @@ def test_a_working_tree_that_differs_from_head_is_refused_though_git_status_is_c
     # with no flag set on the file. Only the file's own hash tells the truth.
     repo, state, model = _setup(make_repo, git)
     commit_files(repo, {"web/w.py": "w = 2\n"})
-    hook = tmp_path / "fsmonitor-hook.sh"
-    hook.write_text('#!/bin/sh\nprintf "token\\0"\n')  # a token and no changed paths
-    hook.chmod(0o755)
+    # A token and no changed paths.
+    hook = write_hook(tmp_path / "fsmonitor-hook.sh", '#!/bin/sh\nprintf "token\\0"\n')
     git(repo, "config", "core.fsmonitor", str(hook))
     git(repo, "status", "--porcelain")  # records the token; from here on git believes the hook
     (repo / "web" / "w.py").write_text("w = 1\n")

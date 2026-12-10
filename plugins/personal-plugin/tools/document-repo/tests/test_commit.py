@@ -10,7 +10,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -20,7 +19,7 @@ from typing import Any
 import pytest
 
 import document_repo.commit as commit_mod
-from conftest import RUN_BRANCH, locked, run_dir_of, with_run_dir
+from conftest import RUN_BRANCH, locked, run_dir_of, with_run_dir, write_hook
 from document_repo import changes as changes_mod
 from document_repo import gitrun
 from document_repo import manifest as manifest_mod
@@ -78,9 +77,7 @@ def head(git: Callable[..., str], repo: Path) -> str:
 
 
 def hook(repo: Path, name: str, body: str) -> None:
-    path = repo / ".git" / "hooks" / name
-    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    write_hook(repo / ".git" / "hooks" / name, "#!/bin/sh\n" + body)
 
 
 def staged(git: Callable[..., str], repo: Path) -> str:
@@ -559,8 +556,7 @@ def test_commit_failure_with_absolute_hooks_path(make_repo, git, tmp_path) -> No
     repo = make_repo({"m.py": M})
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    (hooks / "commit-msg").write_text("#!/bin/sh\nexit 1\n")
-    (hooks / "commit-msg").chmod(0o755)
+    write_hook(hooks / "commit-msg", "#!/bin/sh\nexit 1\n")
     git(repo, "config", "core.hooksPath", str(hooks))
     assert "commit-msg" in commit_mod._commit_failure(repo, "x", skip_hooks=False)
 
