@@ -1664,7 +1664,7 @@ Item 8.1 can start any time after Phase 3, which moves every job to setup-python
 
 #### 8.2 document-repo on windows-latest
 
-**Status: PENDING**
+**Status: IN_PROGRESS**
 **Model Tier: opus**
 **Requirement Refs:** A27 (Windows half); D83
 **Depends On:** None
