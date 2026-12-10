@@ -272,9 +272,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          choco install poppler -y --no-progress
-          choco list poppler
-          find /c/ProgramData/chocolatey -iname 'pdftoppm*' | head
+          # The Chocolatey shim for pdftoppm.exe lands in C:\ProgramData\chocolatey\bin,
+          # which is already on PATH, so no GITHUB_PATH entry is needed.
+          choco install poppler --version 26.9.0 -y --no-progress
+          pdftoppm -v
 
       - name: Install package and test dependencies
         run: |
