@@ -1180,9 +1180,9 @@ The arch-review report that defined PERF-01..03 was never committed and is gone 
 
 ### Work Items
 
-#### 6.1 Measure first: a git-process budget test and a baseline
+#### 6.1 Measure first: a git-process budget test and a baseline ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 9
 **Depends On:** None
@@ -1198,21 +1198,21 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 **Tasks:**
 
-1. [ ] Build a synthetic repository fixture: N files at depths 0–4, a tracked root `.gitattributes` and two nested ones, a base commit, then a commit that adds one comment line to each file.
-2. [ ] `test_git_process_budget` (default suite, N=50): wrap `gitrun.run_git` and `stream_git` with a counter and assert the per-file count for `verify`, the commit precheck and `backstop`. Record today's counts as the budget, and write them in the docstring.
-3. [ ] `test_backstop_timing` (marker `perf`, N=1000): time `python3 -I -S run.py backstop --repo <R> --base <BASE>` and log the result. Exclude `perf` from the default run.
-4. [ ] Log the baseline counts and the timing in the Phase 6 notebook entry.
+1. [x] Build a synthetic repository fixture: N files at depths 0–4, a tracked root `.gitattributes` and two nested ones, a base commit, then a commit that adds one comment line to each file.
+2. [x] `test_git_process_budget` (default suite, N=50): wrap `gitrun.run_git` and `stream_git` with a counter and assert the per-file count for `verify`, the commit precheck and `backstop`. Record today's counts as the budget, and write them in the docstring.
+3. [x] `test_backstop_timing` (marker `perf`, N=1000): time `python3 -I -S run.py backstop --repo <R> --base <BASE>` and log the result. Exclude `perf` from the default run.
+4. [x] Log the baseline counts and the timing in the Phase 6 notebook entry.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the default suite runs THEN `test_git_process_budget` SHALL run and pass at today's counts.
-- [ ] WHEN the suite runs with `-m perf` THEN the timing test SHALL run and log seconds for 1,000 files.
+- [x] WHEN the default suite runs THEN `test_git_process_budget` SHALL run and pass at today's counts.
+- [x] WHEN the suite runs with `-m perf` THEN the timing test SHALL run and log seconds for 1,000 files.
 
 ---
 
-#### 6.2 Batch the attribute-source check
+#### 6.2 Batch the attribute-source check ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 9 (PERF-03)
 **Depends On:** 6.1
@@ -1228,30 +1228,31 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 **Tasks:**
 
-1. [ ] Make the check batch-capable: the 4 fixed calls once; one `ls-files -v -z` and two `diff --name-only -z [--cached] HEAD` (with `--literal-pathspecs`) over every candidate `.gitattributes` path of the batch.
-2. [ ] Give `verify_file`, `verify_blobs` and `verify_blob_ids` optional `top=` and `attrs_checked=` parameters that a caller fills from one batched check in the same step. Without them, each function still runs its own check, so a direct caller fails closed.
-3. [ ] In `commit_paths`, run the check again after `git commit`: hooks run between the precheck and the proof and can write `.git/info/attributes`.
-4. [ ] Keep the cache in memory and scoped to one call. No module-level `lru_cache`, and nothing written under the target, where a hostile repository could forge it.
-5. [ ] A failure of any batched call fails every file of the batch (D74).
+1. [x] Make the check batch-capable: the 4 fixed calls once; one `ls-files -v -z` and two `diff --name-only -z [--cached] HEAD` (with `--literal-pathspecs`) over every candidate `.gitattributes` path of the batch.
+2. [x] Give `verify_file`, `verify_blobs` and `verify_blob_ids` optional `top=` and `attrs_checked=` parameters that a caller fills from one batched check in the same step. Without them, each function still runs its own check, so a direct caller fails closed.
+3. [x] In `commit_paths`, run the check again after `git commit`: hooks run between the precheck and the proof and can write `.git/info/attributes`.
+4. [x] Keep the cache in memory and scoped to one call. No module-level `lru_cache`, and nothing written under the target, where a hostile repository could forge it.
+5. [x] A failure of any batched call fails every file of the batch (D74).
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a tracked `.gitattributes` in a judged directory is modified in the work tree or the index THEN every judged file under it SHALL fail, as before.
-- [ ] WHEN a commit hook writes `.git/info/attributes` THEN the post-commit proof SHALL fail.
-- [ ] WHEN `verify_file` is called without `attrs_checked` THEN it SHALL run its own attribute check.
-- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+- [x] WHEN a tracked `.gitattributes` in a judged directory is modified in the work tree or the index THEN every judged file under it SHALL fail, as before.
+- [x] WHEN a commit hook writes `.git/info/attributes` THEN the post-commit proof SHALL fail.
+- [x] WHEN `verify_file` is called without `attrs_checked` THEN it SHALL run its own attribute check.
+- [x] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
 
 ---
 
-#### 6.3 Batch the backstop reads
+#### 6.3 Batch the backstop reads ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 9 (PERF-01, PERF-03)
 **Depends On:** 6.2
 **Files Affected:**
 - `plugins/personal-plugin/tools/document-repo/src/document_repo/commit.py` (modify — `backstop` near lines 889–925)
 - `plugins/personal-plugin/tools/document-repo/src/document_repo/verify.py` (modify — blob helpers)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/changes.py` (modify — batched forms of the index-flag and work-tree-hash checks; added during implementation)
 - `plugins/personal-plugin/tools/document-repo/tests/test_commit.py` (modify)
 
 **Description:**
@@ -1260,20 +1261,20 @@ There is no performance test. Entry 074 projects about 0.43 s per file, roughly 
 
 **Tasks:**
 
-1. [ ] Read both trees once with `ls-tree -r -z <base>` and `ls-tree -r -z <tip>` (modes and blob ids), the index flags once with `ls-files -v -z`, and the blobs through one `git cat-file --batch`.
-2. [ ] Work-tree hashes: first write a test that shows whether `git hash-object --stdin-paths` applies the same per-path filters as `hash-object --path` (U2). Use it only if the test proves it; otherwise keep the per-file call.
-3. [ ] Keep the combined attribute check at the start and at the end, so two checks bracket the per-file proofs.
+1. [x] Read both trees once with `ls-tree -r -z <base>` and `ls-tree -r -z <tip>` (modes and blob ids), the index flags once with `ls-files -v -z`, and the blobs through one `git cat-file --batch`.
+2. [x] Work-tree hashes: first write a test that shows whether `git hash-object --stdin-paths` applies the same per-path filters as `hash-object --path` (U2). Use it only if the test proves it; otherwise keep the per-file call.
+3. [x] Keep the combined attribute check at the start and at the end, so two checks bracket the per-file proofs.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN any file's mode, blob or work-tree content differs from its proof THEN backstop SHALL fail that file, as before.
-- [ ] WHEN a batched git call fails or times out THEN backstop SHALL fail every file (D74).
+- [x] WHEN any file's mode, blob or work-tree content differs from its proof THEN backstop SHALL fail that file, as before.
+- [x] WHEN a batched git call fails or times out THEN backstop SHALL fail every file (D74).
 
 ---
 
-#### 6.4 Build the diff once and cap file sizes
+#### 6.4 Build the diff once and cap file sizes ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: opus**
 **Requirement Refs:** Prime 9 (PERF-02)
 **Depends On:** 6.1
@@ -1290,23 +1291,23 @@ A comment-lines judgment builds `difflib.SequenceMatcher(autojunk=False)` 5 time
 
 **Tasks:**
 
-1. [ ] Compute the opcodes once in `_judge` and pass them to the five consumers. `_split_ends` yields the same content lines as `splitlines()`, so the opcodes are identical.
-2. [ ] Add a test that runs the guard tables through the old and the new path and asserts identical verdicts.
-3. [ ] Move the caps and `_matching_pairs` into `limits.py`. `traps` imports `verify`, so `limits.py` must import neither.
-4. [ ] In the verifiers, check size before reading content (`git_size` for blobs, `lstat` for work-tree files) and refuse an over-cap file with "too large to verify". Add no fallback.
-5. [ ] Optional: inventory marks such files `too_large` so commenters never receive them; if added, document it in the skill.
+1. [x] Compute the opcodes once in `_judge` and pass them to the five consumers. `_split_ends` yields the same content lines as `splitlines()`, so the opcodes are identical.
+2. [x] Add a test that runs the guard tables through the old and the new path and asserts identical verdicts.
+3. [x] Move the caps and `_matching_pairs` into `limits.py`. `traps` imports `verify`, so `limits.py` must import neither.
+4. [x] In the verifiers, check size before reading content (`git_size` for blobs, `lstat` for work-tree files) and refuse an over-cap file with "too large to verify". Add no fallback.
+5. [ ] Optional (not done: the verifier refuses such files, and comment-standards.md now tells commenters to leave them out): inventory marks such files `too_large` so commenters never receive them; if added, document it in the skill.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN a file exceeds a cap THEN verification SHALL fail with "too large to verify" before the content is read.
-- [ ] WHEN a file is within the caps THEN its verdict SHALL equal the verdict before this item.
-- [ ] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
+- [x] WHEN a file exceeds a cap THEN verification SHALL fail with "too large to verify" before the content is read.
+- [x] WHEN a file is within the caps THEN its verdict SHALL equal the verdict before this item.
+- [x] WHEN `guard_mutants.py` runs THEN it SHALL report 0 result-changing survivors.
 
 ---
 
-#### 6.5 Measure again, set the budget, release
+#### 6.5 Measure again, set the budget, release ✅ Completed 2026-12-09
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-09**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 9 (PERF-01)
 **Depends On:** 6.2, 6.3, 6.4
@@ -1319,31 +1320,31 @@ A comment-lines judgment builds `difflib.SequenceMatcher(autojunk=False)` 5 time
 
 **Tasks:**
 
-1. [ ] Re-run the timing test on the same synthetic repository and log before and after.
-2. [ ] Tighten `test_git_process_budget` to the measured counts plus a small stated margin.
-3. [ ] Record the measured backstop time next to the 10-minute Bash timeout in `commit-protocol.md`.
-4. [ ] `/bump-version personal-plugin minor` (over-cap files now fail, which is new user-visible behaviour); fill the CHANGELOG entries.
+1. [x] Re-run the timing test on the same synthetic repository and log before and after.
+2. [x] Tighten `test_git_process_budget` to the measured counts plus a small stated margin.
+3. [x] Record the measured backstop time next to the 10-minute Bash timeout in `commit-protocol.md`.
+4. [x] `/bump-version personal-plugin minor` (over-cap files now fail, which is new user-visible behaviour); fill the CHANGELOG entries.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN backstop runs over the 1,000-file synthetic repository on the development VM THEN it SHALL finish in under 60 seconds, and the notebook SHALL hold both timings.
-- [ ] WHEN a change raises the per-file git-process count THEN `test_git_process_budget` SHALL fail.
+- [x] WHEN backstop runs over the 1,000-file synthetic repository on the development VM THEN it SHALL finish in under 60 seconds, and the notebook SHALL hold both timings.
+- [x] WHEN a change raises the per-file git-process count THEN `test_git_process_budget` SHALL fail.
 
 ---
 
 ### Phase 6 Testing Requirements
 
-- [ ] The budget test runs in the default suite; the timing test runs with `-m perf`.
-- [ ] Old-path and new-path verdicts match on every guard table.
-- [ ] `guard_mutants.py` reports 0 result-changing survivors.
+- [x] The budget test runs in the default suite; the timing test runs with `-m perf`.
+- [x] Old-path and new-path verdicts match on every guard table.
+- [x] `guard_mutants.py` reports 0 result-changing survivors.
 
 ### Phase 6 Completion Checklist
 
-- [ ] All work items complete
-- [ ] All tests passing
-- [ ] Measured numbers in the notebook and in `commit-protocol.md`
-- [ ] No regressions introduced
-- [ ] PR merged; merged line in the notebook
+- [x] All work items complete
+- [x] All tests passing
+- [x] Measured numbers in the notebook and in `commit-protocol.md`
+- [x] No regressions introduced
+- [x] PR merged; merged line in the notebook
 
 ### Definition of Done (Runnable)
 <!-- BEGIN DOD -->
@@ -1785,7 +1786,7 @@ Never give one file to two concurrent agents: two parallel agents once both repo
 | ID | Unknown | Severity | Affects | Resolution Strategy | Status |
 |----|---------|----------|---------|---------------------|--------|
 | U1 | Does Dependabot open npm version PRs for a manifest with no lockfile? | Low | Item 2.5 | Check after the first weekly run; if nothing appears, add a lockfile with `npm install --package-lock-only` | Open |
-| U2 | Does `git hash-object --stdin-paths` apply the same per-path filters as `--path`? | Medium | Item 6.3 | Write the test first; keep per-file hashing unless the test proves it | Open |
+| U2 | Does `git hash-object --stdin-paths` apply the same per-path filters as `--path`? | Medium | Item 6.3 | Write the test first; keep per-file hashing unless the test proves it | Resolved 2026-12-09: yes (`test_hash_object_stdin_paths_applies_the_filters_of_each_path_u2`, git 2.43: eol, clean filter, nested `.gitattributes`, C-quoted odd names); backstop batches it |
 | U3 | How large is the document-repo Windows port? | Medium | Item 8.2 | Do it last; stop and split at twice the estimate | Open |
 | U4 | Exact wording of PERF-01..03 and SEC-04/SR-02 (the report is lost) | Low | Phases 6, 7 | Entry 074 and D79 are binding; Entry 079 records the inference | Accepted |
 | U5 | Will Chocolatey's poppler render within the test tolerances? | Medium | Item 8.1 | Pin the version; widen a tolerance only with a written reason; conda-forge poppler as the fallback | Open |

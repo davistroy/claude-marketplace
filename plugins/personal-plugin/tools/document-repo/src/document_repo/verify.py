@@ -38,12 +38,22 @@ A git that outlives it raises ``GitTimeout`` (a ``GitError``) out of every helpe
 ``None`` or an empty result: a killed git proves nothing, so no file is judged from it (D74).
 The helpers that return ``None`` say in their docstrings what ``None`` means; where ``None``
 would let a check pass (``_base_mode``), a git failure raises ``GitError`` instead.
+
+Size caps (``limits``, plan v15 item 6.4). A file over its byte cap (``MAX_BYTES``,
+``MAX_PYTHON_BYTES`` for python-ast) fails with ``TOO_LARGE`` before its content is read: the
+size of each stored side comes from git (``ls-tree -l`` for a path at a ref, which the mode check
+runs anyway; ``cat-file --batch-check`` for a blob named by id) and the work-tree size from
+``os.lstat``, and the work-tree read itself stops one byte past the cap. A text that comes out of
+git longer than the cap anyway (a checkout filter grew it) fails too. Then, before difflib runs,
+a diff with more than ``MAX_DIFF_LINES`` lines or ``MAX_DIFF_PAIRS`` pairs of equal lines fails
+the same way. There is no fallback, as ``traps`` has: the proof is difflib's opcodes. Within the
+caps every verdict is the one the verifier gave before the caps existed. Each judgment builds its
+line diff once (``guards.LineDiff``) and hands it to every consumer.
 """
 
 from __future__ import annotations
 
 import ast
-import difflib
 import functools
 import json
 import os
@@ -52,15 +62,24 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from .gitrun import GitError, run_git
-from .guards import common_guards, context_guard
+from .gitrun import GitError, GitTimeout, run_git, stream_git
+from .guards import LineDiff, common_guards, context_guard
 from .inventory import OUTPUT_DIR, is_migration
 from .languages import Lang, detect
+from .limits import (
+    MAX_BYTES,
+    MAX_DIFF_LINES,
+    MAX_DIFF_PAIRS,
+    MAX_PYTHON_BYTES,
+    TOO_LARGE,
+    byte_limit,
+    matching_pairs,
+)
 
 
 @dataclass
@@ -132,6 +151,128 @@ def git_blob(repo: Path, ref: str, rel: str) -> str | None:
         return None
 
 
+#: Bytes read from a streamed git listing at a time.
+_READ_CHUNK = 1 << 16
+
+
+class TreeBlob(NamedTuple):
+    """One blob entry of a tree: its git mode, its object id and its size in bytes."""
+
+    mode: str
+    oid: str
+    size: int
+
+
+def tree_blobs(top: Path, ref: str, wanted: Collection[str]) -> dict[str, TreeBlob]:
+    """``{path: (mode, object id, size)}`` for each path of ``wanted`` that ``ref`` holds as a blob.
+
+    The batched form of ``git_blob``'s lookup and ``_base_entry``: one streamed
+    ``ls-tree -r -z --full-tree --long`` reads the whole tree, and only the wanted paths are kept,
+    so memory follows ``wanted``, not the tree. A path that is absent, a directory or a submodule
+    (a ``commit`` entry) is left out; ``git_blob`` reads none of those either. The size is what
+    lets ``verify_blob_batch`` refuse an over-cap blob without reading it.
+
+    ``GitError`` when git exits non-zero or prints a record this does not understand, a listing
+    cut off before its last NUL included: a partial listing would read as "absent". The caller
+    fails every path of the batch on it (D74). ``GitTimeout`` propagates.
+    """
+    found: dict[str, TreeBlob] = {}
+
+    def take(record: bytes) -> None:
+        head, tab, name = record.partition(b"\t")
+        fields = head.split()  # --long pads the size with spaces
+        if not tab or not name or len(fields) != 4:
+            raise GitError(f"unexpected git ls-tree output: {record[:200]!r}", "ls-tree")
+        path = name.decode("utf-8", "surrogateescape")
+        if fields[1] == b"blob" and path in wanted:
+            if not fields[3].isdigit():
+                raise GitError(f"unexpected git ls-tree output: {record[:200]!r}", "ls-tree")
+            mode, oid = fields[0].decode("ascii", "replace"), fields[2].decode("ascii")
+            found[path] = TreeBlob(mode, oid, int(fields[3]))
+
+    with stream_git(top, "ls-tree", "-r", "-z", "--full-tree", "--long", ref) as git:
+        tail = b""
+        while chunk := git.stdout.read(_READ_CHUNK):
+            *whole, tail = (tail + chunk).split(b"\0")
+            for record in whole:
+                take(record)
+        if tail:
+            raise GitError("unexpected git ls-tree output: cut off before its last NUL", "ls-tree")
+    if git.returncode != 0:
+        why = git.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"git ls-tree failed for {ref}: {why}", "ls-tree")
+    return found
+
+
+def read_blobs(top: Path, oids: Iterable[str]) -> dict[str, str | None]:
+    """The stored bytes of each blob in ``oids`` as UTF-8 text, through one ``cat-file --batch``.
+
+    The batched form of ``git_blob``: no filters, so each text is the blob exactly as git stores
+    it. None for an object git reports ``missing``, one that is not a blob, or bytes that are not
+    UTF-8: the cases where ``git_blob`` returns None, which the caller fails the file on.
+
+    ``GitError`` when git exits non-zero or its output is not one record per object asked for, in
+    order: the caller fails every path of the batch (D74). ``GitTimeout`` propagates.
+    """
+    asked = list(dict.fromkeys(oids))
+    if not asked:
+        return {}
+    proc = run_git(top, "cat-file", "--batch", input="".join(f"{o}\n" for o in asked).encode())
+    if proc.returncode != 0:
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise GitError(
+            f"git cat-file --batch failed with exit {proc.returncode}: {why}", "cat-file"
+        )
+    out, pos = proc.stdout, 0
+    texts: dict[str, str | None] = {}
+    for oid in asked:
+        end = out.find(b"\n", pos)
+        header = out[pos:end].decode("ascii", "replace").split(" ") if end >= 0 else []
+        if not header or header[0] != oid:
+            raise GitError(f"unexpected git cat-file --batch output for {oid}", "cat-file")
+        pos = end + 1
+        if header[1:] == ["missing"]:
+            texts[oid] = None
+            continue
+        if len(header) != 3 or not header[2].isdigit():
+            raise GitError(f"unexpected git cat-file --batch header for {oid}", "cat-file")
+        size = int(header[2])
+        data = out[pos : pos + size]
+        if len(data) != size or out[pos + size : pos + size + 1] != b"\n":
+            raise GitError(f"git cat-file --batch output for {oid} is cut off", "cat-file")
+        pos += size + 1
+        try:
+            texts[oid] = data.decode("utf-8") if header[1] == "blob" else None
+        except UnicodeDecodeError:
+            texts[oid] = None
+    if pos != len(out):
+        raise GitError("unexpected git cat-file --batch output after the last object", "cat-file")
+    return texts
+
+
+def blob_sizes(top: Path, oids: list[str]) -> list[int | None]:
+    """The size in bytes of each blob in ``oids``, in order, through one ``cat-file --batch-check``.
+
+    None for an object that is missing or not a blob, and for every object when git fails or
+    answers in a shape this does not understand. A None size never passes a file: the caller then
+    reads the blob as before, and a blob git cannot read fails, while one it can read is held to
+    the cap by its length (``_judge``). ``GitTimeout`` propagates.
+    """
+    if not oids:
+        return []
+    asked = "".join(f"{o}\n" for o in oids).encode()
+    proc = run_git(top, "cat-file", "--batch-check", input=asked)
+    lines = proc.stdout.decode("ascii", "replace").splitlines()
+    if proc.returncode != 0 or len(lines) != len(oids):
+        return [None] * len(oids)
+    sizes: list[int | None] = []
+    for line in lines:
+        fields = line.split(" ")
+        ok = len(fields) == 3 and fields[1] == "blob" and fields[2].isdigit()
+        sizes.append(int(fields[2]) if ok else None)
+    return sizes
+
+
 #: The name git reads per-directory attributes from. Compared case-insensitively: on a
 #: case-insensitive file system ``.GitAttributes`` is opened as ``.gitattributes``.
 GITATTRIBUTES = ".gitattributes"
@@ -192,27 +333,81 @@ def _outside_attr_files(top: Path) -> list[Path] | None:
     return files
 
 
-def _attr_file_problem(top: Path, rel: str) -> str | None:
-    """Why the ``.gitattributes`` at ``rel`` is not exactly HEAD's, or None when it is.
+#: The most bytes of pathspec one batched git call takes. Windows caps a whole command line at
+#: 32,767 characters, so the ``.gitattributes`` paths of a large batch go in several calls.
+_PATHSPEC_CHUNK = 8000
 
-    It must be tracked, carry no ``assume-unchanged`` / ``skip-worktree`` flag, and match HEAD
+
+def pathspec_chunks(names: list[str]) -> Iterator[list[str]]:
+    """``names`` in runs whose total length stays under ``_PATHSPEC_CHUNK`` (one name per run at
+    least, whatever its length)."""
+    run: list[str] = []
+    size = 0
+    for name in names:
+        if run and size + len(name) + 1 > _PATHSPEC_CHUNK:
+            yield run
+            run, size = [], 0
+        run.append(name)
+        size += len(name) + 1
+    if run:
+        yield run
+
+
+def _attr_files_problem(top: Path, names: Iterable[str]) -> str | None:
+    """Why some ``.gitattributes`` in ``names`` is not exactly HEAD's, or None when none is.
+
+    Each must be tracked, carry no ``assume-unchanged`` / ``skip-worktree`` flag, and match HEAD
     in both the index and the work tree. A file in neither the index nor the work tree is fine.
+    The first problem in sorted order is reported.
+
+    Batched: one ``ls-files -v -z`` over every name, then one ``diff --name-only -z HEAD`` and one
+    ``diff --name-only -z --cached HEAD`` over the tracked ones (per ``_PATHSPEC_CHUNK`` run of
+    paths), all with literal pathspecs. A git that fails fails the whole batch, never one name:
+    an empty listing from a failed git is not "untracked" and an empty diff is not "unchanged"
+    (D74). Only the index entry with exactly the name counts, as a literal pathspec would also
+    match the files under a directory of that name.
     """
-    listed = _git_plain(top, "--literal-pathspecs", "ls-files", "-v", "-z", "--", rel)
-    if listed.returncode != 0:
-        # An empty listing from a failed git is not "untracked": fail closed (D74).
-        return f"git ls-files failed for {rel}"
-    tag = listed.stdout[:1]
-    if not tag:
-        if os.path.lexists(top / rel):
-            return f"{rel} is not tracked"
-        return None
-    if tag != b"H":
-        return f"{rel} is flagged assume-unchanged or skip-worktree"
-    for extra in ((), ("--cached",)):
-        proc = _git_plain(top, "--literal-pathspecs", "diff", "--quiet", *extra, "HEAD", "--", rel)
-        if proc.returncode != 0:
-            return f"{rel} differs from HEAD"
+    ordered = sorted(set(names))
+    tags: dict[bytes, set[bytes]] = {}
+    for chunk in pathspec_chunks(ordered):
+        listed = _git_plain(top, "--literal-pathspecs", "ls-files", "-v", "-z", "--", *chunk)
+        if listed.returncode != 0:
+            return f"git ls-files failed for {', '.join(chunk)}"
+        for entry in listed.stdout.split(b"\0"):
+            if entry:
+                # ``<tag> <path>``: an unmerged path is listed once per stage.
+                tags.setdefault(entry[2:], set()).add(entry[:1])
+    tracked = sorted(os.fsdecode(p) for p in tags)
+    differs: set[bytes] = set()
+    for chunk in pathspec_chunks(tracked):
+        for extra in ((), ("--cached",)):
+            proc = _git_plain(
+                top,
+                "--literal-pathspecs",
+                "diff",
+                "--name-only",
+                "-z",
+                *extra,
+                "HEAD",
+                "--",
+                *chunk,
+            )
+            if proc.returncode != 0:
+                return f"git diff failed for {', '.join(chunk)}"
+            differs.update(p for p in proc.stdout.split(b"\0") if p)
+    for name in ordered:
+        key = os.fsencode(name)
+        found = tags.get(key)
+        if not found:
+            if os.path.lexists(top / name):
+                return f"{name} is not tracked"
+            continue
+        if b"M" in found:
+            return f"{name} is unmerged"
+        if found != {b"H"}:
+            return f"{name} is flagged assume-unchanged or skip-worktree"
+        if key in differs:
+            return f"{name} differs from HEAD"
     return None
 
 
@@ -229,6 +424,13 @@ def attribute_source_problem(top: Path, rel: str | Iterable[str] | None = None) 
     ``.gitattributes`` only for paths at or below its own directory, so one inside an ignored
     ``node_modules/pkg/`` cannot change how a judged file is read. Without ``rel``, the whole
     repository, ignored directories included.
+
+    One call checks a whole batch at a fixed cost: the four calls that find the attribute files
+    outside any commit, then the batched ``_attr_files_problem`` over every candidate
+    ``.gitattributes`` of every path. A problem anywhere in the batch is the answer for every
+    path in it; a caller that hands the result on (``attrs_checked`` of ``verify_file``,
+    ``verify_blobs`` and ``verify_blob_ids``) fails every path of the batch on a problem. Nothing
+    is cached between calls: the answer is good only for the step that asked.
     """
     outside = _outside_attr_files(top)
     if outside is None:
@@ -266,13 +468,12 @@ def attribute_source_problem(top: Path, rel: str | Iterable[str] | None = None) 
             names.update(
                 f"{here}/{e}" if here else e for e in entries if e.lower() == GITATTRIBUTES
             )
-    for name in sorted(names):
-        why = _attr_file_problem(top, name)
-        if why:
-            return (
-                f"attributes outside any commit: {why}, so line endings and filters would not "
-                "be the commit's. Commit, restore or remove it and run again"
-            )
+    why = _attr_files_problem(top, names)
+    if why:
+        return (
+            f"attributes outside any commit: {why}, so line endings and filters would not "
+            "be the commit's. Commit, restore or remove it and run again"
+        )
     return None
 
 
@@ -479,10 +680,12 @@ def comment_chunk_ok(lines: list[str], lang: Lang) -> tuple[bool, str]:
     return not why, why
 
 
-def _comment_lines(rel: str, before: str, after: str, lang: Lang) -> Result:
-    a, b = before.splitlines(), after.splitlines()
-    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+def _comment_lines(
+    rel: str, before: str, after: str, lang: Lang, diff: LineDiff | None = None
+) -> Result:
+    diff = diff or LineDiff.of(before, after)
+    b = diff.b
+    for tag, i1, i2, j1, j2 in diff.opcodes:
         if tag == "equal":
             continue
         if tag != "insert":
@@ -705,6 +908,34 @@ TS_MISSING = (
 _SYMLINK = "120000"
 
 
+class BaseEntry(NamedTuple):
+    """``rel``'s entry at a ref: its git mode, and its size when it is a blob (else None)."""
+
+    mode: str
+    size: int | None
+
+
+def _base_entry(top: Path, ref: str, rel: str) -> BaseEntry | None:
+    """The git mode of ``rel`` at ``ref`` and, for a blob, its size; None when it is absent.
+
+    One ``git ls-tree -l``: the mode check needs the mode, and the size cap reads the size from
+    the same answer, so the cap costs no git process. A git failure raises as ``_base_mode``
+    says.
+    """
+    proc = run_git(top, "ls-tree", "-z", "-l", ref, "--", rel)
+    if proc.returncode != 0:
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise GitError(
+            f"git ls-tree failed with exit {proc.returncode} for {rel} at {ref}: {why}", "ls-tree"
+        )
+    entry = proc.stdout.decode("utf-8", "surrogateescape").split("\0")[0]
+    if not entry:
+        return None
+    fields = entry.split("\t", 1)[0].split()
+    size = fields[3] if len(fields) == 4 and fields[1] == "blob" else ""
+    return BaseEntry(fields[0], int(size) if size.isdigit() else None)
+
+
 def _base_mode(top: Path, ref: str, rel: str) -> str | None:
     """The git mode of ``rel`` at ``ref`` (``100644``, ``100755``, ``120000``), or None.
 
@@ -715,14 +946,68 @@ def _base_mode(top: Path, ref: str, rel: str) -> str | None:
     the mode (a path absent from ``ref`` reads as mode 000000 there, so it fails);
     ``verify_blobs`` hands both modes to ``_judge_stored``, which fails a None.
     """
-    proc = run_git(top, "ls-tree", "-z", ref, "--", rel)
-    if proc.returncode != 0:
-        why = proc.stderr.decode("utf-8", "replace").strip()
-        raise GitError(
-            f"git ls-tree failed with exit {proc.returncode} for {rel} at {ref}: {why}", "ls-tree"
-        )
-    entry = proc.stdout.decode("utf-8", "surrogateescape").split("\0")[0]
-    return entry.split(" ", 1)[0] if entry else None
+    entry = _base_entry(top, ref, rel)
+    return entry.mode if entry else None
+
+
+def _entry_or_error(top: Path, ref: str, rel: str) -> BaseEntry | GitError | None:
+    """``_base_entry``, with a ``GitError`` returned rather than raised (``GitTimeout`` raises).
+
+    The size cap asks for the entry before the content is read, where the mode check used to
+    ask after it. A git failure is held and raised by ``_held`` at the mode check's old place,
+    so a file whose read fails first still fails with the same detail as before.
+    """
+    try:
+        return _base_entry(top, ref, rel)
+    except GitTimeout:
+        raise
+    except GitError as exc:
+        return exc
+
+
+def _held(entry: BaseEntry | GitError | None) -> str | None:
+    """The mode of an ``_entry_or_error`` answer, raising the ``GitError`` it held."""
+    if isinstance(entry, GitError):
+        raise entry
+    return entry.mode if entry else None
+
+
+def _byte_limit(lang: Lang) -> int:
+    return byte_limit(lang.verify_method, MAX_BYTES, MAX_PYTHON_BYTES)
+
+
+def _too_large(rel: str, where: str, size: int, limit: int) -> Result:
+    return Result(
+        rel, "none", False, f"{TOO_LARGE}: {where} is {size} bytes, over the {limit}-byte cap"
+    )
+
+
+def _entry_too_large(
+    rel: str, where: str, entry: BaseEntry | GitError | None, limit: int
+) -> Result | None:
+    """The ``TOO_LARGE`` failure when ``entry`` is a blob over ``limit``, else None."""
+    size = entry.size if isinstance(entry, BaseEntry) else None
+    return _too_large(rel, where, size, limit) if size is not None and size > limit else None
+
+
+def _read_capped(path: Path, rel: str, limit: int) -> str | Result:
+    """The work-tree file as text, or the failure: over ``limit``, unreadable or not UTF-8.
+
+    ``lstat`` decides "too large" before a byte is read; the read then stops one byte past the
+    cap, so a file that grows between the two is still refused, not read whole.
+    """
+    try:
+        st = os.lstat(path)
+        if stat.S_ISREG(st.st_mode) and st.st_size > limit:
+            return _too_large(rel, "the working-tree file", st.st_size, limit)
+        with open(path, "rb") as f:
+            data = f.read(limit + 1)
+        if len(data) > limit:
+            return _too_large(rel, "the working-tree file", len(data), limit)
+        # Bytes, then decode: keeps every "\r" so the line-ending guard can see it.
+        return data.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return Result(rel, "none", False, f"cannot read edited file: {exc}")
 
 
 #: The ``:<old mode> <new mode> `` head of each ``git diff --raw`` record. Any other shape (such
@@ -749,7 +1034,7 @@ def _git_mode_change(top: Path, ref: str, rel: str, staged: bool) -> str | None:
     return None
 
 
-def _mode_guard(top: Path, ref: str, rel: str) -> str | None:
+def _mode_guard(top: Path, ref: str, rel: str, base: BaseEntry | GitError | None) -> str | None:
     """Fail a symlink on either side, or any mode change that git reports against ``ref``.
 
     A symlink is found from the base mode and ``lstat``. Every other mode change is git's call,
@@ -757,16 +1042,17 @@ def _mode_guard(top: Path, ref: str, rel: str) -> str | None:
     (index vs ``ref``) both run, so git applies its own ``core.fileMode`` rule. A plain
     ``chmod`` that git does not record passes; an executable bit staged with
     ``update-index --chmod`` or ``add --chmod`` fails, as does one in the work tree by default.
+    ``base`` is ``rel``'s ``_entry_or_error`` answer at ``ref``, read once for the size cap too.
     """
-    base = _base_mode(top, ref, rel)
+    mode = _held(base)
     try:
         st = os.lstat(top / rel)
     except OSError:
         return None  # a missing file is reported by the read below
     linked = stat.S_ISLNK(st.st_mode)
-    if base == _SYMLINK or linked:
+    if mode == _SYMLINK or linked:
         now = "a symlink" if linked else "not a symlink"
-        return f"symlink: file mode {base} in base, the working-tree path is {now}"
+        return f"symlink: file mode {mode} in base, the working-tree path is {now}"
     return _git_mode_change(top, ref, rel, staged=False) or _git_mode_change(
         top, ref, rel, staged=True
     )
@@ -790,37 +1076,107 @@ def _judgeable(rel: str) -> Lang | Result:
     return lang
 
 
-def verify_file(repo: Path, rel: str, before_ref: str = "HEAD") -> Result:
+def _checked_top(
+    repo: Path, rel: str, top: Path | None, attrs_checked: Collection[str] | None
+) -> Path | Result:
+    """The work-tree root to judge ``rel`` in, or the failure that ends its judgment.
+
+    ``top`` is the root a caller already resolved (``toplevel`` is not asked again).
+    ``attrs_checked`` is the set of paths one ``attribute_source_problem`` call passed in the
+    caller's current step: ``rel`` in it skips this file's own check. Anything else (no set, or a
+    set without ``rel``) runs the check here, so a direct caller, or one whose batch did not
+    cover ``rel``, is never passed unchecked. A caller whose batched check found a problem must
+    fail every path itself and not call this (D74); an empty set does that safely too.
+    """
+    if top is None:
+        top = toplevel(repo)
+        if top is None:
+            return Result(rel, "none", False, f"not inside a git work tree: {repo}")
+    if attrs_checked is None or rel not in attrs_checked:
+        why = attribute_source_problem(top, rel)
+        if why:
+            return Result(rel, "none", False, why)
+    return top
+
+
+def verify_file(
+    repo: Path,
+    rel: str,
+    before_ref: str = "HEAD",
+    *,
+    top: Path | None = None,
+    attrs_checked: Collection[str] | None = None,
+) -> Result:
     """Compare the working-tree ``rel`` with ``before_ref``. See module docstring.
 
     ``rel`` is relative to the top level of the work tree that contains ``repo``. A SQL
     migration (``inventory.is_migration``) always fails: the inventory never offers one, and a
-    comment in it breaks the tools that checksum it.
+    comment in it breaks the tools that checksum it. ``top`` and ``attrs_checked`` let a caller
+    that judges many files run ``toplevel`` and the attribute check once (``_checked_top``).
     """
     lang = _judgeable(rel)
     if isinstance(lang, Result):
         return lang
-    top = toplevel(repo)
-    if top is None:
-        return Result(rel, "none", False, f"not inside a git work tree: {repo}")
-    why = attribute_source_problem(top, rel)
-    if why:
-        return Result(rel, "none", False, why)
+    found = _checked_top(repo, rel, top, attrs_checked)
+    if isinstance(found, Result):
+        return found
+    top = found
+    limit = _byte_limit(lang)
+    entry = _entry_or_error(top, before_ref, rel)
+    big = _entry_too_large(rel, f"the file in {before_ref}", entry, limit)
+    if big:
+        return big
     before = git_show(top, before_ref, rel)
     if before is None:
         return Result(rel, "none", False, f"file is not in {before_ref} (or is not UTF-8)")
-    why = _mode_guard(top, before_ref, rel)
+    why = _mode_guard(top, before_ref, rel, entry)
     if why:
         return Result(rel, "none", False, why)
-    try:
-        # Bytes, then decode: keeps every "\r" so the line-ending guard can see it.
-        after = (top / rel).read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        return Result(rel, "none", False, f"cannot read edited file: {exc}")
+    after = _read_capped(top / rel, rel, limit)
+    if isinstance(after, Result):
+        return after
     return _judge(top, rel, before, after, lang)
 
 
-def verify_blobs(repo: Path, base: str, head: str, rel: str) -> Result:
+def verify_files(repo: Path, rels: list[str], before_ref: str = "HEAD") -> list[Result]:
+    """``verify_file`` for each of ``rels``, with one attribute check for all of them.
+
+    A problem the batched check finds (or a git it runs that fails) fails every path of the
+    batch with that reason, never only the paths under the offending file (D74).
+    """
+    top = toplevel(repo)
+    if top is None or not rels:
+        return [verify_file(repo, rel, before_ref) for rel in rels]
+    why = attribute_source_problem(top, rels)
+    if why:
+        return attribute_failures(rels, why)
+    checked = frozenset(rels)
+    return [verify_file(top, rel, before_ref, top=top, attrs_checked=checked) for rel in rels]
+
+
+def attribute_failures(rels: Iterable[str], why: str) -> list[Result]:
+    """Every path of a batch failed by the batch's attribute problem ``why`` (D74)."""
+    return [_judgeable_or(rel, why) for rel in rels]
+
+
+def _judgeable_or(rel: str, why: str) -> Result:
+    """The failure no method may judge ``rel`` past (``_judgeable``), else ``why``.
+
+    Kept first so a file reports the same reason whether it was judged alone or in a batch.
+    """
+    lang = _judgeable(rel)
+    return lang if isinstance(lang, Result) else Result(rel, "none", False, why)
+
+
+def verify_blobs(
+    repo: Path,
+    base: str,
+    head: str,
+    rel: str,
+    *,
+    top: Path | None = None,
+    attrs_checked: Collection[str] | None = None,
+) -> Result:
     """Compare ``rel`` as committed at ``head`` with ``base``, reading both from git objects.
 
     The work tree, the index and ``git status`` play no part, so an ``assume-unchanged`` or
@@ -829,27 +1185,132 @@ def verify_blobs(repo: Path, base: str, head: str, rel: str) -> Result:
     git stores them (``git_blob``, no filters): the change a commit makes is the change between
     stored bytes, and attributes the work tree holds today cannot convert it away, so a committed
     LF -> CRLF change fails the line-ending guard (review fix 1). The attribute sources are
-    checked as ``verify_file`` checks them, so the two judges refuse the same repositories. The
-    mode check is the committed one: a symlink on either side, or any mode that differs between
-    the two commits, fails.
+    checked as ``verify_file`` checks them (``top`` and ``attrs_checked`` too), so the two judges
+    refuse the same repositories. The mode check is the committed one: a symlink on either side,
+    or any mode that differs between the two commits, fails.
     """
     lang = _judgeable(rel)
     if isinstance(lang, Result):
         return lang
-    top = toplevel(repo)
-    if top is None:
-        return Result(rel, "none", False, f"not inside a git work tree: {repo}")
-    why = attribute_source_problem(top, rel)
-    if why:
-        return Result(rel, "none", False, why)
-    before = git_blob(top, base, rel)
-    if before is None:
-        return Result(rel, "none", False, f"file is not in {base} (or is not UTF-8)")
-    after = git_blob(top, head, rel)
-    if after is None:
-        return Result(rel, "none", False, f"file is not in {head} (or is not UTF-8)")
-    old, new = _base_mode(top, base, rel), _base_mode(top, head, rel)
-    return _judge_stored(top, rel, before, after, (old, new), head, lang)
+    found = _checked_top(repo, rel, top, attrs_checked)
+    if isinstance(found, Result):
+        return found
+    top = found
+    limit = _byte_limit(lang)
+    entries = (_entry_or_error(top, base, rel), _entry_or_error(top, head, rel))
+    texts: list[str] = []
+    for ref, entry in zip((base, head), entries):
+        big = _entry_too_large(rel, f"the file in {ref}", entry, limit)
+        if big:
+            return big
+        text = git_blob(top, ref, rel)
+        if text is None:
+            return Result(rel, "none", False, f"file is not in {ref} (or is not UTF-8)")
+        texts.append(text)
+    old, new = _held(entries[0]), _held(entries[1])
+    return _judge_stored(top, rel, texts[0], texts[1], (old, new), head, lang)
+
+
+def verify_blob_batch(
+    top: Path,
+    base: str,
+    head: str,
+    rels: list[str],
+    trees: tuple[Mapping[str, TreeBlob], Mapping[str, TreeBlob]],
+    *,
+    attrs_checked: Collection[str] | None = None,
+) -> list[Result]:
+    """``verify_blobs`` for each of ``rels`` in the work-tree root ``top``, from batched reads.
+
+    ``trees`` is ``tree_blobs`` of ``base`` and of ``head`` over (at least) ``rels``. The blobs
+    are read through ``read_blobs``, as few calls as ``_READ_BUDGET`` allows (one for files of
+    ordinary size). The checks, their order and their details are ``verify_blobs``'s: no known
+    comment syntax or a migration, the attribute check for a path not in ``attrs_checked``, then
+    per side (base, then head) absent, over the byte cap (from the tree's size, so the blob is
+    never read) or not UTF-8, then the committed mode check and the language's proof
+    (``_judge_stored``). A path absent from a tree has no mode there, which ``verify_blobs``
+    never reaches either: its blob read fails first.
+
+    ``GitError`` from ``read_blobs`` propagates; the caller fails every path of ``rels`` on it
+    (D74). Results come back in the order of ``rels``.
+    """
+    results: dict[str, Result] = {}
+    langs: dict[str, Lang] = {}
+    for rel in rels:
+        lang = _judgeable(rel)
+        if isinstance(lang, Result):
+            results[rel] = lang
+            continue
+        found = _checked_top(top, rel, top, attrs_checked)
+        if isinstance(found, Result):
+            results[rel] = found
+            continue
+        langs[rel] = lang
+    group: dict[str, Lang] = {}
+    held = 0
+    for rel, lang in langs.items():
+        size = sum(entry.size for entry in _sides_to_read(rel, lang, trees))
+        if group and held + size > _READ_BUDGET:
+            results.update(_judge_group(top, base, head, group, trees))
+            group, held = {}, 0
+        group[rel] = lang
+        held += size
+    results.update(_judge_group(top, base, head, group, trees))
+    return [results[rel] for rel in rels]
+
+
+#: Blob bytes one ``read_blobs`` call of ``verify_blob_batch`` may return. The stdout of
+#: ``cat-file --batch`` and the decoded texts are both held while a group is judged, so a round of
+#: 128 files at the 16 MiB cap would otherwise hold 4 GiB. One file always fits, whatever its size.
+_READ_BUDGET = 64 * 1024 * 1024
+
+
+def _sides_to_read(
+    rel: str, lang: Lang, trees: tuple[Mapping[str, TreeBlob], Mapping[str, TreeBlob]]
+) -> list[TreeBlob]:
+    """The blobs of ``rel`` that ``verify_blobs`` would read: base, then head, stopping at the
+    first side that is absent or over the byte cap, whose failure needs no content."""
+    found: list[TreeBlob] = []
+    for side in trees:
+        entry = side.get(rel)
+        if entry is None or entry.size > _byte_limit(lang):
+            break
+        found.append(entry)
+    return found
+
+
+def _judge_group(
+    top: Path,
+    base: str,
+    head: str,
+    group: Mapping[str, Lang],
+    trees: tuple[Mapping[str, TreeBlob], Mapping[str, TreeBlob]],
+) -> dict[str, Result]:
+    """One ``read_blobs`` call for ``group``, then each file's checks in ``verify_blobs``' order."""
+    wanted = [
+        entry.oid for rel, lang in group.items() for entry in _sides_to_read(rel, lang, trees)
+    ]
+    texts = read_blobs(top, wanted)
+    results: dict[str, Result] = {}
+    for rel, lang in group.items():
+        limit = _byte_limit(lang)
+        sides: list[str] = []
+        for ref, tree in zip((base, head), trees):
+            entry = tree.get(rel)
+            text = None
+            if entry is not None and entry.size > limit:
+                results[rel] = _too_large(rel, f"the file in {ref}", entry.size, limit)
+                break
+            if entry is not None:
+                text = texts.get(entry.oid)
+            if text is None:
+                results[rel] = Result(rel, "none", False, f"file is not in {ref} (or is not UTF-8)")
+                break
+            sides.append(text)
+        else:
+            modes = (trees[0][rel].mode, trees[1][rel].mode)
+            results[rel] = _judge_stored(top, rel, sides[0], sides[1], modes, head, lang)
+    return results
 
 
 def _judge_stored(
@@ -877,29 +1338,39 @@ def _judge_stored(
 
 
 def verify_blob_ids(
-    repo: Path, rel: str, before: tuple[str, str], after: tuple[str, str]
+    repo: Path,
+    rel: str,
+    before: tuple[str, str],
+    after: tuple[str, str],
+    *,
+    top: Path | None = None,
+    attrs_checked: Collection[str] | None = None,
 ) -> Result:
     """Compare two stored blobs of ``rel``, each named by ``(mode, object id)``.
 
     ``verify_blobs`` for a base that is no longer a commit in this repository: after a squash or
     rebase merge, the docs commit is gone but its blobs are in the merged tree, and
     ``manifest.json`` records their ids. Both sides are read as git stores them, the mode check
-    is the committed one, and the attribute sources are checked as ``verify_blobs`` checks them.
-    A blob missing from the object store fails: what cannot be read cannot be proven.
+    is the committed one, and the attribute sources are checked as ``verify_blobs`` checks them
+    (``top`` and ``attrs_checked`` too). A blob missing from the object store fails: what cannot
+    be read cannot be proven. A blob over the byte cap fails before it is read: one
+    ``cat-file --batch-check`` (``blob_sizes``) gives both sizes.
     """
     from .manifest import blob_text
 
     lang = _judgeable(rel)
     if isinstance(lang, Result):
         return lang
-    top = toplevel(repo)
-    if top is None:
-        return Result(rel, "none", False, f"not inside a git work tree: {repo}")
-    why = attribute_source_problem(top, rel)
-    if why:
-        return Result(rel, "none", False, why)
+    found = _checked_top(repo, rel, top, attrs_checked)
+    if isinstance(found, Result):
+        return found
+    top = found
+    limit = _byte_limit(lang)
+    sizes = blob_sizes(top, [before[1], after[1]])
     texts = []
-    for label, (_mode, oid) in (("recorded", before), ("current", after)):
+    for label, (_mode, oid), size in zip(("recorded", "current"), (before, after), sizes):
+        if size is not None and size > limit:
+            return _too_large(rel, f"the {label} blob {oid}", size, limit)
         text = blob_text(top, oid)
         if text is None:
             return Result(
@@ -912,24 +1383,69 @@ def verify_blob_ids(
     return _judge_stored(top, rel, texts[0], texts[1], (before[0], after[0]), after[1], lang)
 
 
+def _diff_too_large(rel: str, before: str, after: str, diff: LineDiff, lang: Lang) -> Result | None:
+    """The ``TOO_LARGE`` failure for texts or a diff the verifier will not judge, else None.
+
+    The byte caps were checked before the read from the sizes git and ``lstat`` gave; a text can
+    still come out longer than the cap (a checkout filter, or a blob whose size git did not
+    report), and a character is at least one byte, so a text longer than the cap in characters
+    is over it in bytes. Then the line and pair caps, which need the lines and are checked before
+    difflib runs: difflib's cost is the pairs of equal lines (``limits.matching_pairs``), and the
+    count is taken only when the product of the line counts could exceed the cap.
+    """
+    limit = _byte_limit(lang)
+    for where, text in (("the base version", before), ("the edited version", after)):
+        if len(text) > limit:
+            return Result(rel, "none", False, f"{TOO_LARGE}: {where} is over the {limit}-byte cap")
+    a, b = len(diff.a), len(diff.b)
+    if a + b > MAX_DIFF_LINES:
+        return Result(
+            rel,
+            "none",
+            False,
+            f"{TOO_LARGE}: {a + b} lines on the two sides, over the {MAX_DIFF_LINES}-line cap",
+        )
+    if a * b > MAX_DIFF_PAIRS:
+        pairs = matching_pairs(diff.a, diff.b)
+        if pairs > MAX_DIFF_PAIRS:
+            return Result(
+                rel,
+                "none",
+                False,
+                f"{TOO_LARGE}: {pairs} pairs of equal lines, over the {MAX_DIFF_PAIRS} cap",
+            )
+    return None
+
+
 def _judge(top: Path, rel: str, before: str, after: str, lang: Lang) -> Result:
-    """The language's proof, then the guards every method shares (and comment-lines' own)."""
-    result = _method_result(top, rel, before, after, lang)
+    """The language's proof, then the guards every method shares (and comment-lines' own).
+
+    The size caps first (``_diff_too_large``). Then one ``LineDiff`` for the whole judgment: its
+    opcodes are built at most once, by the first consumer that reads them, and every other
+    consumer reads the same ones.
+    """
+    diff = LineDiff.of(before, after)
+    big = _diff_too_large(rel, before, after, diff, lang)
+    if big:
+        return big
+    result = _method_result(top, rel, before, after, lang, diff)
     if not result.ok:
         return result
-    why = common_guards(rel, before, after, lang)
+    why = common_guards(rel, before, after, lang, diff)
     if why is None and result.method == "comment-lines":
-        why = context_guard(before, after, lang)
+        why = context_guard(before, after, lang, diff)
     return Result(rel, result.method, False, why) if why else result
 
 
-def _method_result(repo: Path, rel: str, before: str, after: str, lang: Lang) -> Result:
+def _method_result(
+    repo: Path, rel: str, before: str, after: str, lang: Lang, diff: LineDiff | None = None
+) -> Result:
     """Run the language's own proof: python-ast, ts-printer (no fallback) or comment-lines."""
     if lang.verify_method == "python-ast":
         return _python(rel, before, after)
     if lang.verify_method == "ts-printer":
         return _ts_verify(repo, rel, before, after) or Result(rel, "none", False, TS_MISSING)
-    return _comment_lines(rel, before, after, lang)
+    return _comment_lines(rel, before, after, lang, diff)
 
 
 #: Documentation the skill writes, which is never verified. Markdown only: ``.txt`` is also

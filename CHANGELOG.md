@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v11.14.0] - 2026-12-09
+
+### Changed
+
+- `document-repo` is faster. The batched checks give the same verdicts as before. Over 1,000 files, `backstop` took 47.0 s and now takes 0.6–0.7 s. For 50 files, git processes fell from 954 to 28 (backstop), 916 to 321 (commit precheck) and 780 to 600 (verify). The attribute-source check runs once per call: one `ls-files` and two `diff --name-only` calls for every `.gitattributes`. `backstop` reads trees with one `ls-tree` and index flags with one `ls-files`. It reads blobs through `cat-file --batch`, split at 64 MiB, and hashes work-tree files through `hash-object --stdin-paths`. Each judgment builds its line diff once, shared by all five guards. A new default-suite test, `test_git_process_budget`, fails if any change raises the git-process count.
+- A batched git call that fails or times out fails every file in the batch (D74). A hook that writes `.git/info/attributes` during a commit now makes the commit `undone`. `verify` checks attribute sources once for all files given, so an attribute problem fails every file in the call.
+
+### Added
+
+- Size caps (new user-visible behaviour): a file over 16 MiB (4 MiB for Python), over 200,000 diff lines, or over 25 million equal-line pairs fails with "too large to verify". The byte caps are checked before the content is read. The 0.6–0.7 s timing is recorded next to the 10-minute Bash timeout in `references/commit-protocol.md`.
+
 ## [personal-plugin v11.13.6] - 2026-12-09
 
 ### Security

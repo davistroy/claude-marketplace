@@ -1929,7 +1929,7 @@ def _timeout(*_args, **_kwargs):
     raise GitTimeout("cat-file", 1)
 
 
-@pytest.mark.parametrize("helper", ["toplevel", "git_show", "_base_mode"])
+@pytest.mark.parametrize("helper", ["toplevel", "git_show", "_base_entry"])
 def test_verify_file_never_passes_when_a_helper_times_out(make_repo, monkeypatch, helper) -> None:
     from document_repo import verify as verify_mod
     from document_repo.gitrun import GitTimeout
@@ -1942,7 +1942,7 @@ def test_verify_file_never_passes_when_a_helper_times_out(make_repo, monkeypatch
         verify_file(repo, "m.py")
 
 
-@pytest.mark.parametrize("helper", ["toplevel", "git_blob", "_base_mode"])
+@pytest.mark.parametrize("helper", ["toplevel", "git_blob", "_base_entry"])
 def test_verify_blobs_never_passes_when_a_helper_times_out(
     make_repo, commit_files, monkeypatch, helper
 ) -> None:
@@ -1956,7 +1956,7 @@ def test_verify_blobs_never_passes_when_a_helper_times_out(
         verify_blobs(repo, base, head, "m.py")
 
 
-@pytest.mark.parametrize("helper", ["toplevel", "git_show", "_base_mode"])
+@pytest.mark.parametrize("helper", ["toplevel", "git_show", "_base_entry"])
 def test_cli_verify_exits_2_and_reports_nothing_when_a_helper_times_out(
     make_repo, monkeypatch, capsys, helper
 ) -> None:
@@ -2007,7 +2007,7 @@ def test_verify_file_fails_closed_when_the_runner_times_out(make_repo, hang_git)
 
     repo = make_repo({"m.py": BASE_PY})
     (repo / "m.py").write_text("# c\n" + BASE_PY)
-    hang_git("ls-tree")  # the mode read, after the base text was read
+    hang_git("ls-tree")  # the mode and size read, before the base text is read
     with pytest.raises(GitTimeout):
         verify_file(repo, "m.py")
 
@@ -2043,7 +2043,7 @@ def test_verify_blobs_fails_when_git_cannot_read_a_mode(
     from document_repo import verify as verify_mod
 
     repo, base, head = _two_commits(make_repo, commit_files, "m.py", BASE_PY, "# c\n" + BASE_PY)
-    monkeypatch.setattr(verify_mod, "_base_mode", lambda *a: None)
+    monkeypatch.setattr(verify_mod, "_base_entry", lambda *a: None)
     r = verify_blobs(repo, base, head, "m.py")
     assert not r.ok and "file mode unknown" in r.detail, r.detail
 
@@ -2078,3 +2078,665 @@ def test_git_plain_strips_the_pathspec_environment(make_repo, monkeypatch) -> No
     monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
     out = _git_plain(repo, "ls-files", "-z", "--", ":(glob)*.py").stdout
     assert sorted(p for p in out.split(b"\0") if p) == [b"a.py", b"b.py"]
+
+
+# --- 6.2: the attribute check runs once per batch -------------------------------------------------
+
+
+def _count_attr_checks(monkeypatch) -> list[object]:
+    import document_repo.verify as verify_mod
+
+    calls: list[object] = []
+    real = verify_mod.attribute_source_problem
+
+    def counted(top: Path, rel: object = None) -> str | None:
+        calls.append(rel)
+        return real(top, rel)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(verify_mod, "attribute_source_problem", counted)
+    return calls
+
+
+def test_verify_file_without_attrs_checked_runs_its_own_check(make_repo, monkeypatch) -> None:
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / ".git" / "info" / "attributes").write_text("*.md text\n")
+    calls = _count_attr_checks(monkeypatch)
+    for kwargs in ({}, {"attrs_checked": frozenset({"other.py"})}, {"top": repo}):
+        r = verify_file(repo, "m.py", **kwargs)
+        assert not r.ok and "info/attributes sets rules" in r.detail, (kwargs, r.detail)
+    assert calls == ["m.py", "m.py", "m.py"]
+    # A caller's batch that passed m.py is trusted for this step: no second check.
+    assert verify_file(repo, "m.py", top=repo, attrs_checked=frozenset({"m.py"})).ok
+    assert len(calls) == 3
+
+
+def test_verify_file_with_top_does_not_ask_git_for_it(make_repo, monkeypatch) -> None:
+    import document_repo.verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+
+    def refuse(repo: Path) -> Path | None:
+        raise AssertionError("toplevel asked again")
+
+    monkeypatch.setattr(verify_mod, "toplevel", refuse)
+    assert verify_file(repo, "m.py", top=repo).ok
+
+
+def test_verify_files_checks_attributes_once(make_repo, monkeypatch) -> None:
+    from document_repo.verify import verify_files
+
+    repo = make_repo({"a/m.py": BASE_PY, "b/n.py": BASE_PY, "a/.gitattributes": "# none\n"})
+    for rel in ("a/m.py", "b/n.py"):
+        (repo / rel).write_text("# c\n" + BASE_PY)
+    calls = _count_attr_checks(monkeypatch)
+    assert all(r.ok for r in verify_files(repo, ["a/m.py", "b/n.py"]))
+    assert calls == [["a/m.py", "b/n.py"]]
+    assert verify_files(repo, []) == []
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_verify_files_fails_every_file_on_a_modified_gitattributes(make_repo, git, staged) -> None:
+    from document_repo.verify import verify_files
+
+    repo = make_repo({"a/m.py": BASE_PY, "b/n.py": BASE_PY, "a/.gitattributes": "# none\n"})
+    for rel in ("a/m.py", "b/n.py"):
+        (repo / rel).write_text("# c\n" + BASE_PY)
+    (repo / "a" / ".gitattributes").write_text("* text eol=crlf\n")
+    if staged:
+        git(repo, "add", "a/.gitattributes")
+        (repo / "a" / ".gitattributes").write_text("# none\n")
+    results = verify_files(repo, ["a/m.py", "b/n.py", "c.bin"])
+    assert [r.ok for r in results] == [False, False, False]
+    assert all("a/.gitattributes differs from HEAD" in r.detail for r in results[:2])
+    # A path no method judges keeps its own reason, as it would alone.
+    assert "no known comment syntax" in results[2].detail
+
+
+def test_verify_files_outside_a_work_tree(tmp_path) -> None:
+    from document_repo.verify import verify_files
+
+    results = verify_files(tmp_path, ["m.py"])
+    assert not results[0].ok and "not inside a git work tree" in results[0].detail
+
+
+def test_attribute_check_batches_in_chunks(make_repo, monkeypatch) -> None:
+    # Many candidate .gitattributes paths go in several calls, each bounded, same verdicts.
+    import document_repo.verify as verify_mod
+
+    files: dict[str, str | bytes] = {f"d{i}/m.py": BASE_PY for i in range(6)}
+    files.update({f"d{i}/.gitattributes": "# none\n" for i in range(6)})
+    repo = make_repo(files)
+    rels = [f"d{i}/m.py" for i in range(6)]
+    seen: list[tuple[str, ...]] = []
+    real = verify_mod._git_plain
+
+    def spy(top: Path, *args: str):
+        if "--literal-pathspecs" in args:
+            seen.append(args)
+        return real(top, *args)
+
+    monkeypatch.setattr(verify_mod, "_git_plain", spy)
+    monkeypatch.setattr(verify_mod, "_PATHSPEC_CHUNK", 40)
+    assert verify_mod.attribute_source_problem(repo, rels) is None
+    assert len(seen) > 3, seen  # more than one ls-files and the two diffs
+    for args in seen:
+        spec = args[args.index("--") + 1 :]
+        assert spec and (len(spec) == 1 or sum(len(p) + 1 for p in spec) <= 40), args
+    (repo / "d5" / ".gitattributes").write_text("* text eol=crlf\n")
+    why = verify_mod.attribute_source_problem(repo, rels)
+    assert why and "d5/.gitattributes differs from HEAD" in why, why
+
+
+def test_attribute_file_check_fails_closed_when_diff_fails(make_repo, monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY, ".gitattributes": "# none\n"})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    real = verify_mod._git_plain
+
+    def broken(top, *args):
+        if "diff" in args and "--cached" in args and "--literal-pathspecs" in args:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: boom")
+        return real(top, *args)
+
+    monkeypatch.setattr(verify_mod, "_git_plain", broken)
+    r = verify_file(repo, "m.py")
+    assert not r.ok and "git diff failed for .gitattributes" in r.detail, r.detail
+
+
+def test_attribute_file_check_refuses_an_unmerged_gitattributes(make_repo, git) -> None:
+    # An unmerged path is listed once per stage; no stage may carry a tag other than "H".
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY, ".gitattributes": "# base\n"})
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / ".gitattributes").write_text("# side\n")
+    git(repo, "commit", "-q", "-am", "side")
+    git(repo, "checkout", "-q", "main")
+    (repo / ".gitattributes").write_text("# main\n")
+    git(repo, "commit", "-q", "-am", "main")
+    # Merge through the fixture, which carries a committer identity: git 2.56 refuses a merge
+    # with no identity before touching the index, which left nothing unmerged and the check
+    # nothing to catch. The merge must stop on the conflict, and the index must hold all three
+    # stages, before the check under test is asked anything.
+    with pytest.raises(subprocess.CalledProcessError) as merge:
+        git(repo, "merge", "-q", "side")
+    assert merge.value.returncode == 1, merge.value.stderr
+    stages = git(repo, "ls-files", "-u", "-z", "--", ".gitattributes").split("\0")
+    assert sorted(s.split()[2] for s in stages if s) == ["1", "2", "3"], stages
+    why = verify_mod.attribute_source_problem(repo, "m.py")
+    assert why and ".gitattributes is unmerged" in why, why
+
+
+# --- plan v15 item 6.4: one line diff per judgment, and size caps ---------------------------------
+
+
+def _rels() -> dict[str, str]:
+    """A file name for each language of the table."""
+    from document_repo.languages import EXT, NAMES
+
+    rels: dict[str, str] = {}
+    for ext, lg in EXT.items():
+        rels.setdefault(lg.name, f"f{ext}")
+    for name, lg in NAMES.items():
+        rels.setdefault(lg.name, name)
+    return rels
+
+
+def _comment(lang, text: str) -> str:
+    if lang.line:
+        return f"{lang.line[0]} {text}"
+    start, end = lang.block[0]
+    return f"{start} {text} {end}"
+
+
+#: A base that is no language in particular: the comment-lines guards read lines, not code.
+_GENERIC = "first\n\nx = 1 \\\n  + 2\nlast\n"
+_PY_BASES = (
+    BASE_PY,
+    "#!/usr/bin/env python\n# -*- coding: utf-8 -*-\nx = 1\n",
+    '"""Doc."""\n\n\ndef f():\n    """Inner."""\n    return 1\n',
+)
+
+
+def _bases() -> dict[str, list[str]]:
+    from test_guard_tables import SCANNER_CASES, SYNTAX_CASES
+
+    plain = [_GENERIC, "only\n", "a\r\nb\r\n", "\ufefffirst\nlast\n", "no newline"]
+    bases: dict[str, list[str]] = {name: list(plain) for name in _rels()}
+    bases["python"] = [*_PY_BASES, "\ufeffx = 1\n"]
+    for (lang, _feature), (text, _ends) in SYNTAX_CASES.items():
+        bases[lang].append(text)
+    for lang, (_rel, text, _inside) in SCANNER_CASES.items():
+        bases[lang].append(text)
+    bases["dockerfile"].append("# syntax=docker/dockerfile:1\nFROM x\n")
+    bases["go"].append("func ExampleX() {\n\tf()\n\t// Output: 1\n}\n")
+    return bases
+
+
+def _edits(base: str, lang) -> list[str]:
+    """Edited versions of ``base``: inserts at every position, and each kind of change a guard
+    exists for (a removed or changed line, a directive, line endings, a BOM, odd breaks)."""
+    from test_guard_tables import DIRECTIVE_EXAMPLES
+
+    lines = base.splitlines(keepends=True)
+    nl = "\r\n" if "\r\n" in base else "\n"
+    note = _comment(lang, "note") + nl
+    out = ["".join(lines[:i] + [note] + lines[i:]) for i in range(len(lines) + 1)]
+    out += ["".join(lines[:i] + [nl] + lines[i:]) for i in range(len(lines) + 1)]
+    out += [d + nl + base for d in DIRECTIVE_EXAMPLES]
+    out += ["".join(lines[:1] + [d + nl] + lines[1:]) for d in DIRECTIVE_EXAMPLES[::3]]
+    out += [
+        base,
+        "".join(lines[1:]),  # a line removed
+        "".join(["changed" + nl] + lines[1:]),  # a line changed
+        base.replace("\r\n", "\n") if "\r\n" in base else base.replace("\n", "\r\n"),
+        "﻿" + base,
+        base + _comment(lang, "no final newline"),
+        base.rstrip("\n") + nl + note if not base.endswith("\n") else base + note,
+        note.replace(nl, "\x0c" + nl) + base,
+        note.replace(nl, "\x0b") + base,
+        note.replace(nl, " ") + base,
+        _comment(lang, "ends \\") + nl + base,
+        "\t" + note + base,
+        _comment(lang, "{{ x }}") + nl + base,
+        _comment(lang, "--x") + nl + base,
+        note * 3 + base + note * 2,
+    ]
+    return out
+
+
+def _cases() -> list[tuple[str, str, str]]:
+    rels = _rels()
+    return [
+        (rels[name], base, after)
+        for name, bs in _bases().items()
+        for base in bs
+        for after in _edits(base, detect(rels[name]))
+    ]
+
+
+def _old_judge(rel: str, before: str, after: str, lang):
+    """``_judge`` as it was before item 6.4: every consumer builds its own line diff."""
+    from document_repo import verify as verify_mod
+    from document_repo.guards import common_guards, context_guard
+
+    result = verify_mod._method_result(Path("."), rel, before, after, lang)
+    if not result.ok:
+        return result
+    why = common_guards(rel, before, after, lang)
+    if why is None and result.method == "comment-lines":
+        why = context_guard(before, after, lang)
+    return verify_mod.Result(rel, result.method, False, why) if why else result
+
+
+def test_one_shared_line_diff_gives_every_verdict_the_old_path_gave(monkeypatch) -> None:
+    """Item 6.4: the guard tables through the old path (a matcher per consumer) and the new one
+    (one ``LineDiff`` per judgment) give identical results, ``ok`` and ``detail`` alike."""
+    import difflib
+
+    from document_repo import verify as verify_mod
+    from document_repo.guards import LineDiff, _split_ends, common_guards
+
+    built: list[int] = []
+    real = difflib.SequenceMatcher
+
+    class Counting(real):  # type: ignore[valid-type,misc]
+        def __init__(self, *args, **kwargs) -> None:
+            built.append(1)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(difflib, "SequenceMatcher", Counting)
+    cases = _cases()
+    verdicts: set[tuple[bool, str]] = set()
+    old_builds = new_builds = 0
+    for rel, before, after in cases:
+        lang = detect(rel)
+        assert lang is not None
+        for text in (before, after):
+            assert _split_ends(text)[0] == text.splitlines(), repr(text)
+        # Every language, JS/TS included, through the guards every method shares.
+        shared = common_guards(rel, before, after, lang, LineDiff.of(before, after))
+        assert shared == common_guards(rel, before, after, lang), (rel, before, after)
+        if lang.verify_method == "ts-printer":
+            continue  # its proof needs node; the shared guards are compared above
+        built.clear()
+        old = _old_judge(rel, before, after, lang)
+        old_builds += len(built)
+        built.clear()
+        new = verify_mod._judge(Path("."), rel, before, after, lang)
+        assert len(built) <= 1, (rel, before, after, len(built))
+        new_builds += len(built)
+        assert new == old, (rel, before, after)
+        verdicts.add((new.ok, new.detail.split(":")[0]))
+    # Not vacuous: many cases, passes and many kinds of failure, and the old path built more.
+    assert len(cases) > 1500, len(cases)
+    assert sum(ok for ok, _ in verdicts) == 1 and len(verdicts) > 20, verdicts
+    assert old_builds > 2 * new_builds > 0, (old_builds, new_builds)
+
+
+def test_a_judgment_builds_its_line_diff_once(monkeypatch) -> None:
+    import difflib
+
+    from document_repo import verify as verify_mod
+
+    built: list[int] = []
+    real = difflib.SequenceMatcher
+
+    class Counting(real):  # type: ignore[valid-type,misc]
+        def __init__(self, *args, **kwargs) -> None:
+            built.append(1)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(difflib, "SequenceMatcher", Counting)
+    for rel, before in (("a.sh", "echo 1\necho 2\n"), ("m.py", BASE_PY)):
+        lang = detect(rel)
+        built.clear()
+        assert verify_mod._judge(Path("."), rel, before, "# c\n" + before, lang).ok
+        assert len(built) == 1, rel
+
+
+def _big(lines: int) -> str:
+    return "".join(f"echo {i}\n" for i in range(lines))
+
+
+def _no_difflib(monkeypatch) -> None:
+    import difflib
+
+    def boom(*args, **kwargs):
+        raise AssertionError("difflib ran on a file over a cap")
+
+    monkeypatch.setattr(difflib, "SequenceMatcher", boom)
+
+
+def test_the_line_cap_is_checked_before_difflib(monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    lang = detect("a.sh")
+    before, after = _big(5), "# c\n" + _big(5)
+    monkeypatch.setattr(verify_mod, "MAX_DIFF_LINES", 11)  # exactly the two sides: judged
+    assert verify_mod._judge(Path("."), "a.sh", before, after, lang).ok
+    monkeypatch.setattr(verify_mod, "MAX_DIFF_LINES", 10)  # one over
+    _no_difflib(monkeypatch)
+    r = verify_mod._judge(Path("."), "a.sh", before, after, lang)
+    assert not r.ok and r.detail.startswith("too large to verify: 11 lines"), r.detail
+
+
+def test_the_pair_cap_is_checked_before_difflib(monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    lang = detect("a.sh")
+    before, after = "x\n" * 4, "# c\n" + "x\n" * 4  # 16 pairs of equal lines
+    monkeypatch.setattr(verify_mod, "MAX_DIFF_PAIRS", 16)
+    assert verify_mod._judge(Path("."), "a.sh", before, after, lang).ok
+    monkeypatch.setattr(verify_mod, "MAX_DIFF_PAIRS", 15)
+    _no_difflib(monkeypatch)
+    r = verify_mod._judge(Path("."), "a.sh", before, after, lang)
+    assert not r.ok and r.detail.startswith("too large to verify: 16 pairs"), r.detail
+
+
+def test_the_pairs_are_counted_only_when_the_product_could_exceed_the_cap(monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    def no_count(*args, **kwargs):
+        raise AssertionError("counted the pairs of a small file")
+
+    monkeypatch.setattr(verify_mod, "matching_pairs", no_count)
+    monkeypatch.setattr(verify_mod, "MAX_DIFF_PAIRS", 20)  # 4 x 5 lines = 20: cannot exceed
+    assert verify_mod._judge(Path("."), "a.sh", "x\n" * 4, "# c\n" + "x\n" * 4, detect("a.sh")).ok
+
+
+@pytest.mark.parametrize("side", ["base", "edited"])
+def test_a_text_longer_than_the_cap_fails_whatever_its_reported_size(monkeypatch, side) -> None:
+    """A checkout filter can make the base longer than its stored size: the text is held to the
+    cap too."""
+    from document_repo import verify as verify_mod
+
+    before, after = "echo 1\necho 2\n", "# c\necho 1\necho 2\n"  # 14 and 18 characters
+    cap = len(before) - 1 if side == "base" else len(after) - 1
+    monkeypatch.setattr(verify_mod, "MAX_BYTES", cap)
+    _no_difflib(monkeypatch)
+    r = verify_mod._judge(Path("."), "a.sh", before, after, detect("a.sh"))
+    assert not r.ok and r.detail.startswith(f"too large to verify: the {side}"), r.detail
+
+
+def _cap(monkeypatch, size: int) -> None:
+    from document_repo import verify as verify_mod
+
+    monkeypatch.setattr(verify_mod, "MAX_BYTES", size)
+    monkeypatch.setattr(verify_mod, "MAX_PYTHON_BYTES", size)
+
+
+def _never(name: str):
+    def boom(*args, **kwargs):
+        raise AssertionError(f"{name} read the content of a file over the cap")
+
+    return boom
+
+
+def test_verify_file_refuses_an_over_cap_work_tree_file_before_reading_it(
+    make_repo, monkeypatch
+) -> None:
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"a.sh": "echo 1\n"})
+    (repo / "a.sh").write_text("# c\necho 1\n")  # 11 bytes
+    _cap(monkeypatch, 11)
+    assert verify_file(repo, "a.sh").ok  # at the cap: judged
+    _cap(monkeypatch, 10)
+    real = open
+
+    def guarded(path, *args, **kwargs):
+        assert Path(path).name != "a.sh", "read the content of a file over the cap"
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(verify_mod, "open", guarded, raising=False)
+    r = verify_file(repo, "a.sh")
+    assert not r.ok and r.detail.startswith("too large to verify: the working-tree file is 11"), r
+
+
+def test_verify_file_refuses_a_work_tree_file_that_grows_past_the_cap(
+    make_repo, monkeypatch
+) -> None:
+    """``lstat`` saw a small file; the read stops one byte past the cap anyway."""
+    import os as os_mod
+
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"a.sh": "echo 1\n"})
+    (repo / "a.sh").write_text("# c\necho 1\n")
+    _cap(monkeypatch, 10)
+    real = os_mod.lstat
+
+    class Small:
+        def __init__(self, st) -> None:
+            self.st_mode, self.st_size = st.st_mode, 1
+
+    monkeypatch.setattr(verify_mod.os, "lstat", lambda p: Small(real(p)))
+    r = verify_file(repo, "a.sh")
+    assert not r.ok and r.detail.startswith("too large to verify: the working-tree file is 11"), r
+
+
+def test_verify_file_refuses_an_over_cap_base_before_reading_it(make_repo, monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    _cap(monkeypatch, len(BASE_PY) + 4)
+    assert verify_file(repo, "m.py").ok
+    _cap(monkeypatch, len(BASE_PY) - 1)
+    monkeypatch.setattr(verify_mod, "git_show", _never("git_show"))
+    r = verify_file(repo, "m.py")
+    assert not r.ok and r.detail.startswith("too large to verify: the file in HEAD"), r.detail
+
+
+def test_python_has_the_lower_cap(make_repo, monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY, "a.sh": "echo 1\n"})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "a.sh").write_text("# c\necho 1\n")
+    monkeypatch.setattr(verify_mod, "MAX_BYTES", 1000)
+    monkeypatch.setattr(verify_mod, "MAX_PYTHON_BYTES", 5)
+    assert verify_file(repo, "a.sh").ok
+    assert "too large to verify" in verify_file(repo, "m.py").detail
+    monkeypatch.setattr(verify_mod, "MAX_BYTES", 5)
+    monkeypatch.setattr(verify_mod, "MAX_PYTHON_BYTES", 1000)
+    assert verify_file(repo, "m.py").ok
+    assert "too large to verify" in verify_file(repo, "a.sh").detail
+
+
+def test_verify_file_reports_a_missing_base_before_its_size(make_repo, monkeypatch) -> None:
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "new.py").write_text("# c\n" * 100)
+    _cap(monkeypatch, 5)
+    r = verify_file(repo, "new.py")
+    assert not r.ok and r.detail == "file is not in HEAD (or is not UTF-8)", r.detail
+
+
+def test_verify_file_holds_a_failed_size_read_until_the_mode_check(make_repo, monkeypatch) -> None:
+    """``ls-tree`` now runs before the base is read. When it fails, the base read still decides
+    first, and the failure is raised where the mode check raised it before."""
+    from document_repo import verify as verify_mod
+    from document_repo.gitrun import GitError
+
+    repo = make_repo({"m.py": BASE_PY})
+    (repo / "m.py").write_text("# c\n" + BASE_PY)
+
+    def broken(*args, **kwargs):
+        raise GitError("git ls-tree failed: boom", "ls-tree")
+
+    monkeypatch.setattr(verify_mod, "_base_entry", broken)
+    with pytest.raises(GitError, match="boom"):
+        verify_file(repo, "m.py")
+    monkeypatch.setattr(verify_mod, "git_show", lambda *a: None)
+    assert verify_file(repo, "m.py").detail == "file is not in HEAD (or is not UTF-8)"
+
+
+@pytest.mark.parametrize("side", ["base", "head"])
+def test_verify_blobs_refuses_an_over_cap_side_before_reading_it(
+    make_repo, commit_files, monkeypatch, side
+) -> None:
+    from document_repo import verify as verify_mod
+
+    before = "echo 1\n" * 4
+    after = "# c\n" + before
+    repo, base, head = _two_commits(make_repo, commit_files, "a.sh", before, after)
+    _cap(monkeypatch, len(after))
+    assert verify_blobs(repo, base, head, "a.sh").ok
+    _cap(monkeypatch, len(before) - (side == "base"))  # the base fits only for "head"
+    read: list[str] = []
+    real = verify_mod.git_blob
+
+    def git_blob(top, ref, rel):
+        read.append(ref)
+        return real(top, ref, rel)
+
+    monkeypatch.setattr(verify_mod, "git_blob", git_blob)
+    r = verify_blobs(repo, base, head, "a.sh")
+    where = base if side == "base" else head
+    assert not r.ok and r.detail.startswith(f"too large to verify: the file in {where}"), r.detail
+    assert read == ([] if side == "base" else [base]), read
+
+
+def test_verify_blob_batch_refuses_over_cap_blobs_without_reading_them(
+    make_repo, commit_files, git, monkeypatch
+) -> None:
+    from document_repo import commit as commit_mod
+    from document_repo import verify as verify_mod
+
+    small, large = "echo 1\n", "echo 1\n" * 4
+    repo = make_repo({"s.sh": small, "big_base.sh": large, "big_head.sh": small})
+    base = git(repo, "rev-parse", "HEAD").strip()
+    edits = {
+        "s.sh": "# c\n" + small,
+        "big_base.sh": "# c\n" + large,
+        "big_head.sh": "# c\n" + large,
+    }
+    tip = commit_files(repo, edits, "docs")
+    rels = sorted(edits)
+    checked = frozenset(rels)
+    _cap(monkeypatch, len(large) - 1)
+    asked: list[str] = []
+    real = verify_mod.read_blobs
+
+    def read_blobs(top, oids):
+        oids = list(oids)
+        asked.extend(oids)
+        return real(top, oids)
+
+    monkeypatch.setattr(verify_mod, "read_blobs", read_blobs)
+    one_by_one = {rel: commit_mod.committed_proof(repo, base, tip, rel, checked) for rel in rels}
+    asked.clear()
+    batched = commit_mod._committed_proofs(repo, base, tip, rels, checked)
+    assert batched == one_by_one
+    assert batched["s.sh"]["ok"]
+    assert batched["big_base.sh"]["detail"].startswith(f"too large to verify: the file in {base}")
+    assert batched["big_head.sh"]["detail"].startswith(f"too large to verify: the file in {tip}")
+    large_head = git(repo, "rev-parse", f"{tip}:big_base.sh").strip()
+    small_base = git(repo, "rev-parse", f"{base}:big_head.sh").strip()
+    assert large_head not in asked and small_base in asked, asked  # base read, then head refused
+
+
+def test_verify_blob_batch_splits_its_reads_by_the_read_budget(
+    make_repo, commit_files, git, monkeypatch
+) -> None:
+    from document_repo import commit as commit_mod
+    from document_repo import gitrun
+    from document_repo import verify as verify_mod
+
+    files = {f"f{i}.sh": f"echo {i}\n" for i in range(5)}
+    repo = make_repo(files)
+    base = git(repo, "rev-parse", "HEAD").strip()
+    tip = commit_files(repo, {k: "# c\n" + v for k, v in files.items()}, "docs")
+    rels = sorted(files)
+    checked = frozenset(rels)
+    whole = commit_mod._committed_proofs(repo, base, tip, rels, checked)
+    seen: list[list[str]] = []
+    real = gitrun._popen
+
+    def popen(argv, **kwargs):
+        seen.append(argv)
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(gitrun, "_popen", popen)
+    monkeypatch.setattr(verify_mod, "_READ_BUDGET", 2 * len("# c\necho 0\n") + len("echo 0\n"))
+    assert commit_mod._committed_proofs(repo, base, tip, rels, checked) == whole
+    assert all(r["ok"] for r in whole.values())
+    assert sum("--batch" in a for a in seen) == 5, seen  # one file (two blobs) per read
+
+
+def test_verify_blob_ids_refuses_an_over_cap_blob_before_reading_it(
+    make_repo, git, commit_files, monkeypatch
+) -> None:
+    from document_repo import manifest as manifest_mod
+    from document_repo.verify import verify_blob_ids
+
+    repo = make_repo({"a.sh": "echo 1\n"})
+    old = git(repo, "rev-parse", "HEAD:a.sh").strip()
+    commit_files(repo, {"a.sh": "# c\necho 1\n"}, "docs")
+    new = git(repo, "rev-parse", "HEAD:a.sh").strip()
+    _cap(monkeypatch, 11)
+    assert verify_blob_ids(repo, "a.sh", ("100644", old), ("100644", new)).ok
+    _cap(monkeypatch, 10)
+    read: list[str] = []
+    real = manifest_mod.blob_text
+
+    def blob_text(top, oid, path=None):
+        read.append(oid)
+        return real(top, oid, path)
+
+    monkeypatch.setattr(manifest_mod, "blob_text", blob_text)
+    r = verify_blob_ids(repo, "a.sh", ("100644", old), ("100644", new))
+    assert not r.ok and r.detail.startswith(f"too large to verify: the current blob {new}"), r
+    assert read == [old], read
+    _cap(monkeypatch, 6)
+    read.clear()
+    r = verify_blob_ids(repo, "a.sh", ("100644", old), ("100644", new))
+    assert r.detail.startswith(f"too large to verify: the recorded blob {old}") and not read
+
+
+def test_blob_sizes_maps_each_answer_and_fails_soft(make_repo, git, monkeypatch) -> None:
+    from document_repo import verify as verify_mod
+
+    repo = make_repo({"m.py": BASE_PY})
+    blob = git(repo, "rev-parse", "HEAD:m.py").strip()
+    tree = git(repo, "rev-parse", "HEAD^{tree}").strip()
+    assert verify_mod.blob_sizes(repo, []) == []
+    sizes = verify_mod.blob_sizes(repo, [blob, tree, "0" * 39 + "1", blob])
+    assert sizes == [len(BASE_PY), None, None, len(BASE_PY)]
+    for code, out in ((128, f"{blob} blob 5\n"), (0, ""), (0, f"{blob} blob x\n")):
+        canned = subprocess.CompletedProcess([], code, out.encode(), b"")
+        monkeypatch.setattr(verify_mod, "run_git", lambda *a, _c=canned, **k: _c)
+        assert verify_mod.blob_sizes(repo, [blob]) == [None], (code, out)
+
+
+def test_base_entry_reads_mode_and_size(make_repo) -> None:
+    from document_repo.verify import BaseEntry, _base_entry
+
+    repo = make_repo({"m.py": BASE_PY, "d/x.py": BASE_PY})
+    assert _base_entry(repo, "HEAD", "m.py") == BaseEntry("100644", len(BASE_PY))
+    assert _base_entry(repo, "HEAD", "d") == BaseEntry("040000", None)
+    assert _base_entry(repo, "HEAD", "absent.py") is None
+
+
+def test_limits_imports_neither_verify_nor_traps() -> None:
+    import ast as ast_mod
+
+    import document_repo.limits as limits_mod
+
+    tree = ast_mod.parse(Path(limits_mod.__file__).read_text())
+    imported = {
+        node.module or ""
+        for node in ast_mod.walk(tree)
+        if isinstance(node, ast_mod.ImportFrom) and node.level
+    } | {
+        alias.name
+        for node in ast_mod.walk(tree)
+        if isinstance(node, ast_mod.Import)
+        for alias in node.names
+    }
+    assert not imported & {"verify", "traps", "document_repo.verify", "document_repo.traps"}
+    assert not any(isinstance(n, ast_mod.ImportFrom) and n.level for n in ast_mod.walk(tree))

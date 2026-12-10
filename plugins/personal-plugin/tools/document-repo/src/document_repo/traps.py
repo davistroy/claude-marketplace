@@ -69,7 +69,6 @@ import stat
 import subprocess
 import tokenize
 from bisect import bisect_right
-from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -79,6 +78,11 @@ from .commit import GitError, _resolve_commit, _top
 from .gitrun import stream_git
 from .jscomments import comment_lines
 from .languages import Lang, detect
+
+# The size caps live in ``limits`` (shared with the verifier, which ``traps`` imports and so
+# cannot be imported by). They are bound here by name so a test can lower one for traps alone.
+from .limits import MAX_BYTES, MAX_DIFF_LINES, MAX_DIFF_PAIRS, MAX_PYTHON_BYTES
+from .limits import matching_pairs as _matching_pairs
 from .remap import split_lines
 from .verify import (
     LINE_COMMENT,
@@ -96,28 +100,9 @@ HEADER_LABELS = ("Role", "Used by", "Inputs", "Outputs", "Side effects", "Invari
 TRAPS_LABEL = "Traps:"
 _ANY_LABEL = re.compile("(?:" + "|".join(re.escape(name) for name in HEADER_LABELS) + "):")
 
-#: A file larger than this (or whose base version is) is not read. Peak RSS of the real CLI on this
-#: machine for a file of that size (a header and then nothing but comment lines, the worst case
-#: for a scanner), alone: 16 MiB of JavaScript 105 MB with ``--before`` and 59 MB without; 16 MiB of
-#: shell 317 MB, mostly its list of lines. All three probes below in one run took 570 MB, so the
-#: files do not add up: each file's memory is freed before the next is read.
-MAX_BYTES = 16 * 1024 * 1024
-#: The same limit for Python, whose syntax tree costs about 110 times the file. A 4 MiB Python file
-#: of code peaked at 486 MB (a 9.4 MB one at 1.1 GB, and 1.6 GB while the tokens were kept in a
-#: list), which is why Python has the lower limit. Together with the 16 MiB JavaScript and shell
-#: files the whole run peaked at 570 MB, inside the 1.5 GB ceiling.
-MAX_PYTHON_BYTES = 4 * 1024 * 1024
 #: A trap's text is cut here and ends in " ...". A trap is one or two sentences; a header that
 #: runs on for thousands of comment lines is not one, and its text would be the file.
 MAX_TRAP_CHARS = 2000
-
-#: Above this many lines, both sides together, git finds the added lines, not difflib.
-MAX_DIFF_LINES = 200_000
-#: difflib (as the verifier calls it, without its popular-line shortcut) does work in proportion to
-#: the pairs of equal lines between the two sides: about 50 ns each on this machine, so 25 million
-#: pairs is 1.3 s and 400 million is 25 s. A file of identical comment lines against its base has
-#: that many pairs and ran over 150 s. Above this many pairs git finds the added lines instead.
-MAX_DIFF_PAIRS = 25_000_000
 
 BOM = "\ufeff"
 
@@ -293,12 +278,6 @@ def _git_added_ranges(top: Path, sha: str, rel: str) -> list[tuple[int, int]]:
         why = git.stderr.decode("utf-8", "replace").strip()
         raise GitError(f"git diff failed with exit {git.returncode} for {rel}: {why}", "diff")
     return found
-
-
-def _matching_pairs(before: list[str], after: list[str]) -> int:
-    """How many pairs of equal lines there are between the two sides: difflib's cost."""
-    counts = Counter(after)
-    return sum(n * counts[line] for line, n in Counter(before).items() if line in counts)
 
 
 def _added_ranges(
