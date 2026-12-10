@@ -282,6 +282,29 @@ def test_run_lock_keys(make_repo, git, capsys) -> None:
     assert aborted["aborted"] is True
 
 
+def test_restore_keys(make_repo, capsys) -> None:
+    """``restore`` prints exactly the key set SKILL.md names, for both forms the skill uses."""
+    repo = make_repo({"a.py": "x = 1\n"})
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    anchor = "**Restores go through the tool.**"
+    out = _run(capsys, ["restore", "--repo", str(repo), "--staged", "--", "."])
+    assert set(out) == documented("SKILL.md", anchor) and out["staged_only"] is True
+    out = _run(capsys, ["restore", "--repo", str(repo), "--", "a.py"])
+    assert set(out) == documented("SKILL.md", anchor) and out["staged_only"] is False
+
+
+def test_skill_restores_only_through_the_tool() -> None:
+    """No restore in the skill text uses git checkout or git restore, which run the target's
+    post-checkout and post-index-change hooks; and every git status skips the index refresh
+    that runs post-index-change."""
+    texts = [SKILL_DIR / "SKILL.md", *(SKILL_DIR / "references").glob("*.md")]
+    for path in texts:
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"git -C \S+ (?:checkout|restore|switch)\b", text), path.name
+        for found in re.finditer(r"git -C \S+ ([^`\n]*?)\bstatus\b", text):
+            assert "--no-optional-locks" in found.group(1), (path.name, found.group(0))
+
+
 def test_skill_documents_every_writer_with_run_dir() -> None:
     """Every writer invocation in the skill text passes ``--run-dir`` (derived from WRITERS)."""
     pattern = re.compile(

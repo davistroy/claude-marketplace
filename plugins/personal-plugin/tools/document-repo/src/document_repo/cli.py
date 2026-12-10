@@ -814,6 +814,47 @@ def _register_end(sub: Any) -> None:
     p.set_defaults(func=_cmd_end)
 
 
+def _cmd_restore(args: argparse.Namespace) -> int:
+    from .gitrun import GitError
+    from .session import SessionError, restore
+
+    if not _run_checked("restore", args.repo, args.run_dir):
+        return 2
+    try:
+        record = restore(args.repo, args.paths, args.source, args.staged)
+    except (SessionError, GitError, OSError) as exc:
+        sys.stderr.write(git_failure("restore", exc) + "\n")
+        return 2
+    emit(record)
+    return 0
+
+
+def _register_restore(sub: Any) -> None:
+    from .session import RESTORE_KEYS
+
+    p = sub.add_parser(
+        "restore",
+        help="reset paths to a commit (index and work tree, or the index only) with hooks off",
+        description=(
+            "git restore --source=REF --staged [--worktree] with no git hook run, so a "
+            "post-checkout or post-index-change hook the target commits cannot run. REF must be "
+            "HEAD or an ancestor of it. Paths are literal; '.' is the whole tree. Refuses (exit "
+            "2) unless RUN_DIR holds the lock and HEAD is on its branch. "
+            f"Prints {_keys(RESTORE_KEYS)}."
+        ),
+    )
+    p.add_argument("--repo", type=_repo_arg, required=True, help="top level of the git work tree")
+    p.add_argument("--run-dir", type=_run_dir_arg, required=True, help=_RUN_DIR_HELP)
+    p.add_argument(
+        "--source", default="HEAD", metavar="REF", help="HEAD (the default) or an ancestor of it"
+    )
+    p.add_argument(
+        "--staged", action="store_true", help="reset the index only; the work tree keeps its bytes"
+    )
+    p.add_argument("paths", nargs="+", metavar="PATH", help="paths relative to --repo")
+    p.set_defaults(func=_cmd_restore)
+
+
 def version_info() -> dict[str, Any]:
     """What ``--version`` prints: the tool, the plugin build it ships in, and its contract."""
     return {"tool": "document_repo", "version": __version__, "contract": CONTRACT_VERSION}
@@ -852,6 +893,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_typescript_check(sub)
     _register_begin(sub)
     _register_end(sub)
+    _register_restore(sub)
     return parser
 
 

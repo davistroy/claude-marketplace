@@ -138,15 +138,16 @@ existing line. Keep the file's line endings.
 After each file, run:
 python3 -I -S "{TOOL}" verify --repo "{TARGET}" --before HEAD <path>
 Read "detail" in the JSON result. If "ok" is false, restore the file with
-git -C "{TARGET}" checkout HEAD -- <path> and try once more with fewer, simpler
-insertions that avoid the rule "detail" names. If it fails again, restore it
+python3 -I -S "{TOOL}" restore --repo "{TARGET}" --run-dir "{RUN_DIR}" -- <path>
+(never git checkout or git restore: they run the target's hooks) and try once
+more with fewer, simpler insertions that avoid the rule "detail" names. If it fails again, restore it
 and move on. If "detail" says the TypeScript compiler is not available,
 restore the file, do not retry, and report every JS/TS file the same way. If it
 says the file does not parse cleanly, or its base version does not parse, restore
 it and move on.
 
 Other agents are editing other files in the same working tree. Touch only your
-files. Run git checkout only on your own files, and never git add, commit,
+files. Run restore only on your own files, and never git add, commit,
 stash or reset.
 
 Write {RUN_DIR}/comments/{id}.json:

@@ -277,6 +277,10 @@ def _writer_argv(writer: str, repo: Path, git) -> list[str]:
     if writer == "backstop":
         base = (run_dir_of(repo) / "base.txt").read_text().strip()
         return ["backstop", "--repo", str(repo), "--base", base]
+    if writer == "restore":
+        (repo / "a.py").write_text("x = 2\n")
+        git(repo, "add", "a.py")  # staged already: a refusal must leave the index as it is
+        return ["restore", "--repo", str(repo), "--", "a.py"]
     assert writer == "keep-local"
     build.install_template(build.TEMPLATE_DIR, repo / "explorer")
     build.write_explorer_data(json.loads(FIXTURE_MODEL.read_text()), repo / "explorer" / "data")

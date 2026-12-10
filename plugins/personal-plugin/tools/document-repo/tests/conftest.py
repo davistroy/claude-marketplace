@@ -69,7 +69,7 @@ def git() -> Callable[..., str]:
 #: The branch :func:`begin_run` creates. Every writer refuses when HEAD is on any other (D79).
 RUN_BRANCH = "docs/document-repo-test"
 #: The subcommands that take ``--run-dir`` and refuse without the run lock.
-WRITERS = frozenset({"build", "upsert-section", "commit", "backstop", "keep-local"})
+WRITERS = frozenset({"build", "upsert-section", "commit", "backstop", "keep-local", "restore"})
 
 
 def run_dir_of(repo: Path) -> Path:

@@ -1516,9 +1516,9 @@ Every agent is dispatched as `general-purpose` (SKILL.md near lines 105–106), 
 
 ---
 
-#### 7.5 Owner-approved commands and begin/end in the skill flow
+#### 7.5 Owner-approved commands and begin/end in the skill flow ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: opus**
 **Requirement Refs:** Prime 10 (SEC-04, SR-02)
 **Depends On:** 7.4
@@ -1526,6 +1526,9 @@ Every agent is dispatched as `general-purpose` (SKILL.md near lines 105–106), 
 - `plugins/personal-plugin/skills/document-repo/SKILL.md` (modify — near lines 129–130, 138–139, 160, 166 and 208)
 - `plugins/personal-plugin/skills/document-repo/references/update-mode.md` (modify — near line 21)
 - `plugins/personal-plugin/skills/document-repo/references/commit-protocol.md` (modify)
+- `plugins/personal-plugin/skills/document-repo/references/agent-prompts.md` (modify — Commenter restore)
+- `plugins/personal-plugin/tools/document-repo/src/document_repo/session.py`, `cli.py` (modify — `restore` subcommand)
+- `plugins/personal-plugin/tools/document-repo/tests/test_restore.py` (create); `conftest.py`, `test_cli.py`, `test_contract.py` (modify)
 
 **Description:**
 
@@ -1533,18 +1536,20 @@ Command discovery reads prose and CI workflow files (SKILL.md near line 138), an
 
 **Tasks:**
 
-1. [ ] Drop CI workflow files as a command source.
-2. [ ] At the gate, list each proposed command verbatim with its source `file:line`, and ask the owner which to run with a multi-select AskUserQuestion. The gate line "Baseline failures" becomes "Proposed commands".
-3. [ ] Run the baseline after approval and before Phase 2 step 4 (near line 208), and only the approved commands.
-4. [ ] Replace `git switch -c` with `begin`, and the Stop path's `git switch -` with `end --abort`. Route any `git checkout HEAD -- <path>` restore through the tool with hooks off, or delete it if the flow no longer needs it.
-5. [ ] Add "do not edit files or switch branches in the target during the run" at Setup and at the gate.
-6. [ ] Remove `allowed-tools` grants the skill no longer uses. Narrowing `allowed-tools` is a MAJOR change (D44).
+1. [x] Drop CI workflow files as a command source.
+2. [x] At the gate, list each proposed command verbatim with its source `file:line`, and ask the owner which to run with a multi-select AskUserQuestion. The gate line "Baseline failures" becomes "Proposed commands".
+3. [x] Run the baseline after approval and before Phase 2 step 4 (near line 208), and only the approved commands.
+4. [x] Replace `git switch -c` with `begin`, and the Stop path's `git switch -` with `end --abort`. Route any `git checkout HEAD -- <path>` restore through the tool with hooks off, or delete it if the flow no longer needs it.
+5. [x] Add "do not edit files or switch branches in the target during the run" at Setup and at the gate.
+6. [x] Remove `allowed-tools` grants the skill no longer uses. Narrowing `allowed-tools` is a MAJOR change (D44).
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the gate is shown THEN it SHALL list every proposed command verbatim with its source, and no proposed command SHALL have run.
-- [ ] WHEN the owner approves a subset THEN only that subset SHALL run, after the gate.
-- [ ] WHEN the owner stops at the gate THEN the skill SHALL run `end --abort` and leave the original branch checked out with no lock.
+- [x] WHEN the gate is shown THEN it SHALL list every proposed command verbatim with its source, and no proposed command SHALL have run.
+- [x] WHEN the owner approves a subset THEN only that subset SHALL run, after the gate.
+- [x] WHEN the owner stops at the gate THEN the skill SHALL run `end --abort` and leave the original branch checked out with no lock.
+
+**Notes (implementation decisions):** Pre-gate execution sites found and closed: Phase 0 `git switch -c` (post-checkout) → `begin`; the Phase 0 baseline that ran repo-derived commands → a read-only proposal (`proposed-commands.json`, each with `command`, `source` `file:line` and `runs` verbatim, CI workflows dropped, npm `pre`/`post` scripts named) that the gate lists, a multi-select pick after **Approve and write**, and a new "Baseline — approved commands only" section after the gate that runs `commands.json` (approved entries only); the gate's Stop path `git switch -` + `branch -D` → `end --abort`; and the skill's own pre-gate `git status` calls, which rewrite the index and so run a committed `post-index-change` hook (measured, git 2.43) → `--no-optional-locks` on every `git status` in the skill. The tool's own pre-gate calls (`explorer-status`, `begin`, `inventory`, `typescript-check`, `changes`, `end --abort`) were run on a hostile-hook repository and fired no hook. The TypeScript install runs from `~` so a target `.npmrc` cannot configure npm. **Tool change (contract 3, unreleased):** new writer `restore --repo R --run-dir D [--source REF] [--staged] -- PATH...` runs `git restore` with hooks off (both `git checkout <ref> -- <path>` and `git restore --staged` fire `post-checkout` flag 0 and `post-index-change`); REF must be HEAD or an ancestor; prints `{"source", "paths", "staged_only"}`. Every restore in SKILL.md, commit-protocol.md and the Commenter prompt goes through it; a contract test fails on any `git -C … checkout|restore|switch` or a `git status` without `--no-optional-locks` in the skill text (negative-tested). Stops: before `begin` nothing; after it and before a commit `end --abort`; after a commit `end`; Finish runs `end` (or `--abort` when nothing was committed). **allowed-tools unchanged:** every grant is still used (Edit for `model.json`, SendMessage for the Grader, claude-in-chrome for the browser check, Bash for git, the tool and the approved commands), so no narrowing. **Left for 7.6:** eval S1/S2 text still names `git switch -`/"baseline failures"; post-gate `commit` still runs the owner's hooks by design, and with `--skip-hooks` git's `post-index-change`/`reference-transaction` still fire (only `pre-commit`/`commit-msg` are skipped), a post-gate residual alongside #293.
 
 ---
 

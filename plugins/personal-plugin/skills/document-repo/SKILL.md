@@ -61,6 +61,10 @@ Shell state does not persist between Bash calls, and the timestamp in
 as literal paths in every later command and every agent prompt. This file
 writes `$TARGET` and the like for brevity only.
 
+Tell the owner once, now: **do not edit files or switch branches in the
+target during the run.** Every writer refuses once HEAD leaves the run
+branch, and the stray rules treat any change the run did not make as its own.
+
 If the skill directory cannot be found, stop: never fall back to searching
 the home directory, which can pick a dev checkout or an older copy of the
 tool. The version command prints `{"tool", "version", "contract"}`. It exits
@@ -87,7 +91,7 @@ any other way.
 **Tool output keys.** Every JSON object the tool prints has the key set this
 text or a reference states for it: `--version`, `explorer-status`, `verify`,
 `commit`, `backstop`, `changes`, `remap`, `build`, `keep-local`, `traps`,
-`typescript-check`, `begin` and `end`.
+`typescript-check`, `begin`, `end` and `restore`.
 Before acting on one, list the keys it actually has. If it has a key this
 text does not name, stop and tell the owner that the tool and the skill text
 disagree, and to run `/reload-plugins`. Never read around an unknown key. (A
@@ -117,6 +121,35 @@ in `$RUN_DIR/base.txt`: no ref, no abbreviation. `build` checks the tree that
 holds `--explorer-dir`; `upsert-section` without `--repo` checks the tree that
 holds `--file`. `build --validate-only` writes nothing and needs no
 `--run-dir`.
+
+**Restores go through the tool.** `git checkout <ref> -- <path>` and
+`git restore` run the `post-checkout` and `post-index-change` hooks, and a
+target can commit its own hooks and point `core.hooksPath` at them. So every
+restore this text asks for is
+`python3 -I -S "$TOOL" restore --repo "$TARGET" --run-dir "$RUN_DIR" [--source <ref>] [--staged] -- <path> ...`,
+which runs `git restore --source=<ref> --staged --worktree` (only `--staged`
+with `--staged`) with hooks off. `--source` defaults to HEAD and must be HEAD
+or an ancestor (the base). Paths are literal, and `.` is the whole tree. A path
+git does not know there is exit 2. It prints `{"source", "paths", "staged_only"}`.
+For the same reason, every `git status` this text runs carries
+`--no-optional-locks`: a plain status may rewrite the index, which runs
+`post-index-change`.
+
+**Nothing from the target runs before the gate.** Until the owner approves,
+the skill runs only this tool, `git` commands that run no hook, and plain
+shell utilities, plus the TypeScript install of Phase 0 step 5, from the home
+directory, if the owner picks it. No build, test, lint or install command and
+no script the target holds runs. Commands found in the target are proposals:
+the gate lists them, and only those the owner picks run, after it.
+
+**Stopping.** A stop before `begin` (Phase 0 steps 1 to 3) has nothing to undo.
+After it, and up to the first commit, run
+`python3 -I -S "$TOOL" end --repo "$TARGET" --run-dir "$RUN_DIR" --abort`: the
+original branch is checked out again, the run branch is gone and so is the
+lock. After a commit, run `end` without `--abort`: the lock goes and the
+branch keeps its commits for the owner. On exit 2, show stderr and the exact
+`end` command, and tell the owner the lock and branch stay until they run it
+(a dirty tree, as at Phase 1 step 6, refuses `--abort`).
 
 With `--update`, `$SKILL_DIR/references/update-mode.md` drives the run. Setup
 above is its step 1. Follow its steps where they differ from the phases below.
@@ -151,7 +184,7 @@ Fill the placeholders as follows:
 | Placeholder | Fill with |
 |-------------|-----------|
 | `{TARGET}`, `{RUN_DIR}`, `{TOOL}`, `{SKILL_DIR}` | The literal paths Setup printed |
-| `{id}`, `{path}`, `{files}` | One entry of `$RUN_DIR/modules.final.json`. For a Commenter, `{files}` drops skipped JS/TS files (Phase 0 step 6) and, in an update run, files that update-mode.md step 10 leaves out. |
+| `{id}`, `{path}`, `{files}` | One entry of `$RUN_DIR/modules.final.json`. For a Commenter, `{files}` drops skipped JS/TS files (Phase 0 step 5) and, in an update run, files that update-mode.md step 10 leaves out. |
 | `{all_module_ids}` | Every `id` in `modules.final.json` |
 | `{entry_candidates_in_module}` | The `entry_candidates` in `$RUN_DIR/inventory.json` whose `path` is in `{files}`, as `path (why)`. A manifest hint (`package.json`, `pyproject.toml`) belongs to no module, so also give a module each hint whose target, the path after `->` in `why` resolved from the manifest's directory, is in `{files}`. Give a hint whose target is no file (an npm script command) to the module with path `.`, if there is one. "none" when nothing matches. |
 | `{ids}` | One batch of module ids (Phase 3) |
@@ -166,20 +199,18 @@ except the JSON shapes the prompt itself shows.
 
 ## Phase 0 — Preflight
 
-1. `git -C "$TARGET" status --porcelain` must print nothing. Otherwise stop and tell the user to commit or stash.
+1. `git -C "$TARGET" --no-optional-locks status --porcelain` must print nothing. Otherwise stop and tell the user to commit or stash.
 2. The skill writes its explorer to `explorer/` and never judges its own files there, so check who owns that directory: `python3 -I -S "$TOOL" explorer-status --repo "$TARGET"`. It prints `{"explorer", "foreign_files", "ignored", "ignored_by", "tracked", "incomplete", "kept_local"}`. `absent` (no `explorer/`, or one `build` may write into: empty, or only unchanged template files) and `ours` (a build made it, judged by the content of `data/state.json`, not its name) go on. On `foreign`, or any exit other than 0, stop. Ask with AskUserQuestion: **Stop** (recommended: move the listed files, or the whole `explorer/`, aside, then run again) or **Check again** (rerun this step after the user moved them). Never go on while it says `foreign`. `build` refuses that directory too. `ignored` lists the explorer files a `.gitignore` rule would keep out of a commit (the app, and `explorer/data/model.json`, `model.js`, `manifest.json`, `state.json` and `run-report.md`), whether or not they exist yet, and `ignored_by` names each rule as `file:line:pattern`. Both are empty when no rule matches. Git skips an ignored file without a word, so `document_repo commit` refuses (exit 2) to commit `explorer/` while one would be left out. `tracked` lists the build's files HEAD already holds. `incomplete` lists the ones it lacks when it holds some, except the run report and the manifest (an explorer built before manifests has none): an explorer committed without its data opens empty on a fresh clone, and `--update` cannot run. Read `tracked` and `incomplete` only for `ours` and `absent`: for `foreign` they go by file name. `kept_local` is null, or `{"rules", "gone"}` when an earlier run kept the explorer local (Phase 4 step 7): `rules` are the owner's rules that run recorded, `gone` the ones no longer found in their files. If `ignored` is not empty and `kept_local` is null, carry `ignored` and `ignored_by` to the Gate. If `kept_local` is not null, carry its `rules` as the owner's choice and do not ask again. If every rule is in `gone`, say that `explorer/.gitignore` is now the only thing keeping the explorer local. Carry `tracked` and `incomplete` to the Gate and to Phase 4.
 3. If step 2 printed `ours` and neither `--update` nor `--phase` was given, ask with AskUserQuestion: **Update** (recommended, only changed modules) or **Full rebuild**. Update switches to update mode.
-4. Record the base: `git -C "$TARGET" rev-parse HEAD > "$RUN_DIR/base.txt"`.
-5. Branch: `git -C "$TARGET" switch -c docs/document-repo`. In update mode use `docs/document-repo-update-$(date +%Y%m%d)`. If the branch exists, stop and ask. In update mode, run update-mode.md step 3 (`changes`) now, before the baseline: it refuses a dirty tree, and a test run can leave artifacts.
-6. Inventory, used by every later phase (Phase 3 reads its `entry_candidates`):
+4. Take the lock and create the branch, with hooks off: `python3 -I -S "$TOOL" begin --repo "$TARGET" --run-dir "$RUN_DIR" --branch docs/document-repo`. In update mode use `docs/document-repo-update-$(date +%Y%m%d)`. It writes `$RUN_DIR/base.txt` (never `git switch -c`, which runs a `post-checkout` hook). On exit 2, show stderr and stop: an existing branch means ask the owner. When stderr names another run's lock, ask with AskUserQuestion: **Stop** (recommended) or **Take it over**, offered only when stderr names this host; take-over runs `begin` again with `--take-over <the run directory stderr names>`. In update mode, run update-mode.md step 3 (`changes`) now.
+5. Inventory, used by every later phase (Phase 3 reads its `entry_candidates`):
 
    ```bash
    python3 -I -S "$TOOL" inventory "$TARGET" --out "$RUN_DIR/inventory.json"
    ```
 
-   If `summary.by_lang` has `javascript` or `typescript` and Phase 2 will run, check the TypeScript printer: `python3 -I -S "$TOOL" typescript-check --repo "$TARGET"`. It prints `{"typescript_available"}` as true or false. Only that printer can verify JS/TS edits. On `false`, ask with AskUserQuestion: **Install TypeScript** (recommended: `npm install -g typescript@5.6.3`, the only version the verifier trusts, then check again) or **Skip JS/TS files** (they get no comments and are listed in the report).
-7. Find the verification commands. Skip steps 7 and 8 with `--phase docs` or `--phase explorer`: no source file changes. Look in package.json `scripts` (test, lint, typecheck or type-check), pyproject.toml, pytest.ini and tox.ini (pytest), Makefile targets (test, lint), and CI workflow files. Leave out any command that writes files: `--fix`, `--write`, `format` or `fmt`, `-u`, `--update-snapshot`, `--snapshot-update`. Use the check-only form when there is one (`ruff check` without `--fix`, `prettier --check`). Write `$RUN_DIR/commands.json` as `{"test": [...], "lint": [...], "typecheck": [...]}`.
-8. Baseline: run each command with a 10-minute timeout, with the command fingerprint in `$SKILL_DIR/references/commit-protocol.md` taken before and after. Record its exit code, duration and last 40 lines in `$RUN_DIR/baseline.json`. Never install dependencies without asking. A command that cannot run is recorded as `not_runnable`. Failing or not-runnable commands do not block the run. They go in the gate summary and the report. After each command, `git -C "$TARGET" status --porcelain -uall` must print nothing. If it lists files, follow the fingerprint rules: delete new artifacts, and drop a command that changed a tracked file.
+   If `summary.by_lang` has `javascript` or `typescript` and Phase 2 will run, check the TypeScript printer: `python3 -I -S "$TOOL" typescript-check --repo "$TARGET"`. It prints `{"typescript_available"}` as true or false. Only that printer can verify JS/TS edits. On `false`, ask with AskUserQuestion: **Install TypeScript** (recommended: `(cd ~ && npm install -g typescript@5.6.3)`, the only version the verifier trusts, then check again; from the home directory, so no `.npmrc` in the target configures npm) or **Skip JS/TS files** (they get no comments and are listed in the report).
+6. Propose the verification commands. **Read only: run none of them.** Skip this step with `--phase docs` or `--phase explorer`: no source file changes. Look in package.json `scripts` (test, lint, typecheck or type-check), pyproject.toml, pytest.ini and tox.ini (pytest), and Makefile targets (test, lint). Never take a command from CI workflow files: they run in a sandbox the owner chose, and anyone who can open a pull request can write one. Leave out any command that writes files or installs: `--fix`, `--write`, `format` or `fmt`, `-u`, `--update-snapshot`, `--snapshot-update`, `install`. Use the check-only form when there is one (`ruff check` without `--fix`, `prettier --check`). Write `$RUN_DIR/proposed-commands.json` as `[{"id", "kind", "command", "source", "runs"}]`: `id` is `c1`, `c2` and so on, `kind` is `test`, `lint` or `typecheck`, `command` the exact text to run in `$TARGET`, `source` the `file:line` it came from, and `runs` what that line runs, verbatim (`npm test` runs the script body, and also the `pretest` and `posttest` scripts when they exist: add their lines to `source`; `make test` runs the recipe below the target line).
 
 ## Phase 1 — Analyze
 
@@ -193,7 +224,7 @@ runs this phase in full, because commenters need fresh module records.
 3. Dispatch one **Module analyst** per module (prompt 1, as a reader: "Agent dispatch"), up to 6 at a time. Save each reply as `$RUN_DIR/modules/<id>.json` as soon as it arrives. If an analyst fails or returns something other than one JSON object, retry it once. After a second failure, leave its record absent. `assemble` then makes a `not_analyzed` stub.
 4. Dispatch one **Synthesizer** (prompt 2, as a reader) and save its reply as `$RUN_DIR/system.json`.
 5. Assemble and validate: `python3 -I -S "$TOOL" assemble --run-dir "$RUN_DIR" --repo "$TARGET"`. On exit 1, fix the listed errors in the module records or `system.json`, then run it again. Exit 2 means a record is not valid JSON, has the wrong shape or names an unknown module id, and stderr says which: fix that record, or delete it so it becomes a `not_analyzed` stub, then run it again. Repeat until it exits 0. Never build from a model that failed.
-6. **Nothing touched the target.** Run `git -C "$TARGET" status --porcelain -uall`. It must print nothing: the readers cannot write and the orchestrator wrote only under the ignored run directory. Any output means something outside this run changed the work tree during analysis. Stop before the gate: show the owner the listed paths, leave them as they are (no stray rules: this run did not make them), and do not ask for approval. This step runs in update mode too, before its gate.
+6. **Nothing touched the target.** Run `git -C "$TARGET" --no-optional-locks status --porcelain -uall`. It must print nothing: the readers cannot write and the orchestrator wrote only under the ignored run directory. Any output means something outside this run changed the work tree during analysis. Stop before the gate: show the owner the listed paths, leave them as they are (no stray rules: this run did not make them), and do not ask for approval. Then stop as "Stopping" says: `end --abort` refuses the dirty tree, so give the owner the command to run once they have dealt with the paths. This step runs in update mode too, before its gate.
 
 ## Gate — owner approval
 
@@ -201,15 +232,32 @@ Show a short summary:
 
 - The purpose (2 sentences), the module list (id, path, file count, status), and the flow titles.
 - **Write plan:** the files that will get comments (count, plus the header-only count), the READMEs to create or update, the root doc files, whether `CLAUDE.md` gets a pointer, and the explorer views.
-- Baseline failures, `not_analyzed` modules, skipped JS/TS files, and skipped files by reason (counts).
+- **Proposed commands:** every entry of `proposed-commands.json`, one line each: its `id`, the `command` verbatim in a code span, its `source` (`file:line`) and what it `runs`, verbatim. Say that none of them has run, and that only the ones the owner picks will, after this gate, from the target. Give "none proposed" when the list is empty.
+- `not_analyzed` modules, skipped JS/TS files, and skipped files by reason (counts).
+- One line: do not edit files or switch branches in the target until the run ends.
 - When `ignored` is not empty, one line: the rule (`file:line:pattern` from `ignored_by`) and what it keeps out of git, for example "`.gitignore:30:data/` keeps `explorer/data/` out of git, so the explorer cannot be committed whole".
 - When `incomplete` is not empty, one line: "the committed explorer is incomplete", naming what HEAD lacks (its data files, or only files the template gained since) and the rule behind it, if any. If `ignored` is empty, say that this run's commit adds the missing files.
 
 Then ask with AskUserQuestion. The options are **Approve and write**
 (recommended), **Change the plan** (take notes, adjust, and ask again), and
-**Stop**. On Stop, run `git -C "$TARGET" switch -` and
-`git -C "$TARGET" branch -D <branch>`. Nothing was written. Do not write to
-the target before approval.
+**Stop**. On Stop, run `end --abort` ("Stopping"), and check that it printed
+`"aborted": true` and `"branch_deleted": true`: the original branch is checked
+out and no lock is left. Nothing was written. Do not write to the target, and
+run no proposed command, before approval.
+
+**Pick the commands.** After **Approve and write**, when commands were proposed
+and Phase 2 will run, ask which to run, in one more AskUserQuestion call with
+`multiSelect` questions of up to 4 commands each (more calls when there are
+more than 16). Each option's label is the command's `id`, its description the
+`command` verbatim and its `source`. A question with one command gets a second
+option, **Run none of these**. Nothing is preselected and nothing is
+recommended. An answer typed in place of the options approves nothing: if it
+names a command, treat it as **Change the plan**, list it like the others, and
+ask again. Write the picked entries to `$RUN_DIR/commands.json` as
+`{"test": [...], "lint": [...], "typecheck": [...]}`, each command exactly as
+listed. Every other command is "not approved" in the report. With none picked,
+`commands.json` holds three empty lists: the verifier still proves every edit,
+and no test guards the batches.
 
 When `ignored` is not empty and Phase 4 will run (not with `--phase comments` or
 `--phase docs`), put a second question in the same call, with two options.
@@ -221,6 +269,21 @@ so never force-add the files and never edit the owner's `.gitignore`:
 
 **Stop** on the first question overrides this one.
 
+## Baseline — approved commands only
+
+Run this after the gate and before Phase 2, and only when Phase 2 will run.
+Run each command in `commands.json` exactly as written there, in `$TARGET`,
+with a 10-minute timeout and with the command fingerprint in
+`$SKILL_DIR/references/commit-protocol.md` taken before and after. Never run a
+command that is not in that file, and never change one (no added flag, no
+install step). Record its exit code, duration and last 40 lines in
+`$RUN_DIR/baseline.json`. Never install dependencies without asking. A command
+that cannot run is recorded as `not_runnable`. Failing or not-runnable
+commands do not block the run: they go in the report. After each command,
+`git -C "$TARGET" --no-optional-locks status --porcelain -uall` must print
+nothing. If it lists files, follow the fingerprint rules: delete new
+artifacts, and drop a command that changed a tracked file.
+
 ## Phase 2 — Comments
 
 Skip this phase when `--phase` is `docs` or `explorer`.
@@ -229,9 +292,9 @@ Read `$SKILL_DIR/references/commit-protocol.md` first. Every commit in this
 phase, and in Phases 3 and 4, goes through `document_repo commit` as it
 describes, and its result table says what to do with each outcome.
 
-**Stray rules.** A stray is a path in `git -C "$TARGET" status --porcelain -uall`
+**Stray rules.** A stray is a path in `git -C "$TARGET" --no-optional-locks status --porcelain -uall`
 that the current step does not own. For a tracked stray, run
-`git -C "$TARGET" checkout HEAD -- <path>`. Delete an untracked stray. Record
+`python3 -I -S "$TOOL" restore --repo "$TARGET" --run-dir "$RUN_DIR" -- <path>`. Delete an untracked stray. Record
 each one with its cause: an agent, a command (the fingerprint names it), or a
 commit hook. The tree was clean at preflight, so the run made every stray.
 
@@ -240,14 +303,14 @@ disjoint files, so parallel Commenters (prompt 3) never touch the same file.
 Skip a module whose `{files}` list is empty. Dispatch the whole batch, wait
 for every agent, then:
 
-1. **Clean up.** Empty the index with `git -C "$TARGET" restore --staged -- .`, because agents must not stage. Apply the stray rules to every listed path that is not in the `{files}` of a batch module.
+1. **Clean up.** Empty the index with `python3 -I -S "$TOOL" restore --repo "$TARGET" --run-dir "$RUN_DIR" --staged -- .`, because agents must not stage. Apply the stray rules to every listed path that is not in the `{files}` of a batch module.
 2. **Verify each module.** A module's list is the files in its `{files}` that differ from HEAD: `git -C "$TARGET" diff --name-only HEAD -- <its files>`. Do not use `--changed` here, because the other modules' edits are in the tree too.
 
    ```bash
    python3 -I -S "$TOOL" verify --repo "$TARGET" --before HEAD <file> <file> ...
    ```
 
-   It prints a list of `{"path", "method", "ok", "detail"}`. For every result with `"ok": false`, restore the file with `git -C "$TARGET" checkout HEAD -- <path>`, take it out of the list, and record it with its `detail`. A module with an empty list has nothing to commit.
+   It prints a list of `{"path", "method", "ok", "detail"}`. For every result with `"ok": false`, restore the file with `python3 -I -S "$TOOL" restore --repo "$TARGET" --run-dir "$RUN_DIR" -- <path>`, take it out of the list, and record it with its `detail`. A module with an empty list has nothing to commit.
 3. **Snapshot the batch** as "Batch snapshot" in commit-protocol.md describes: one patch for the batch and one per module in `$RUN_DIR/hold/`.
 4. **Test the batch.** Run each command in `commands.json` that passed at baseline in under 5 minutes, with the fingerprint before and after. If the command wrote to the tree, follow the fingerprint rules. A regression is a command that passed at baseline and fails now. On a regression:
    1. Run the command once more. If it passes, it is flaky: record it and go on.
@@ -260,21 +323,21 @@ for every agent, then:
    ```
 
    Act on the `status` it prints as the commit-protocol table says. Exit 2 is a fill error: fix the command line, never drop the check.
-6. **Check that the batch is done.** `git -C "$TARGET" status --porcelain -uall` must print nothing. Apply the stray rules to anything it lists.
+6. **Check that the batch is done.** `git -C "$TARGET" --no-optional-locks status --porcelain -uall` must print nothing. Apply the stray rules to anything it lists.
 
 Never `git add -A` in the target, and never make a commit outside `document_repo commit`.
 
 A command that passed at baseline in 5 minutes or more runs once, after the
 last batch, with the fingerprint. On a regression, run it once more, as in
 step 4. Then find the cause in the work tree, as in step 4: take a module out
-with `git -C "$TARGET" checkout <base sha> -- <its files>`, and put it back
-with `git -C "$TARGET" checkout HEAD -- <its files>`. For each module that
-caused it, check its files out of the base and commit them with
+with `python3 -I -S "$TOOL" restore --repo "$TARGET" --run-dir "$RUN_DIR" --source <base sha> -- <its files>`, and put it back
+with `python3 -I -S "$TOOL" restore --repo "$TARGET" --run-dir "$RUN_DIR" -- <its files>`. For each module that
+caused it, restore its files from the base the same way and commit them with
 `--verify-against <base sha>` (the literal sha from `$RUN_DIR/base.txt`) and
 `-m 'revert(<module id>): remove comments that broke <command>'`. If the
 failure remains with every module out, record the command as unstable and put
 every module back. If this command writes to the tree, the fingerprint rules
-for a run after the last batch apply: check out HEAD and clean, because no
+for a run after the last batch apply: restore from HEAD and clean, because no
 batch snapshot is left to restore.
 
 **Branch backstop.** Run "Branch backstop" in commit-protocol.md
@@ -315,14 +378,14 @@ Skip this phase when `--phase` is `comments` or `explorer`. Follow
 3. **Module READMEs.** Dispatch **Module docs writers** (prompt 4) in batches of up to 6 module ids.
 4. **CLAUDE.md.** Only if it already exists and does not resolve to the same file as `AGENTS.md`, upsert section `agents-pointer`. Never create `CLAUDE.md`.
 5. Confirm that no source file changed: `python3 -I -S "$TOOL" verify --repo "$TARGET" --before HEAD --changed` must print `[]`. Apply the stray rules to every path it lists, then run it again until it prints `[]`.
-6. Commit the doc files: `python3 -I -S "$TOOL" commit --repo "$TARGET" --run-dir "$RUN_DIR" --no-content-check -m "docs: add READMEs, AGENTS.md, architecture and glossary" -- README.md AGENTS.md docs/ARCHITECTURE.md docs/GLOSSARY.md <module READMEs>`. List each module README that was written and `CLAUDE.md` only if it was written: a path that does not exist exits 2. Then `git -C "$TARGET" status --porcelain -uall` must print nothing. A path it lists is a stray, for example a Markdown file an agent made.
+6. Commit the doc files: `python3 -I -S "$TOOL" commit --repo "$TARGET" --run-dir "$RUN_DIR" --no-content-check -m "docs: add READMEs, AGENTS.md, architecture and glossary" -- README.md AGENTS.md docs/ARCHITECTURE.md docs/GLOSSARY.md <module READMEs>`. List each module README that was written and `CLAUDE.md` only if it was written: a path that does not exist exits 2. Then `git -C "$TARGET" --no-optional-locks status --porcelain -uall` must print nothing. A path it lists is a stray, for example a Markdown file an agent made.
 
 ## Phase 4 — Explorer
 
 Skip this phase when `--phase` is `comments` or `docs`.
 
 1. Remap to HEAD again: `python3 -I -S "$TOOL" remap --model "$RUN_DIR/model.json" --repo "$TARGET" --to HEAD`. After Phase 2 only Markdown changed, so no line moves. It matters with `--phase explorer`: the copied model points at an older commit, and comment-only edits since then move lines exactly. With `--phase explorer`, and only then, add `--manifest "$TARGET/explorer/data/manifest.json"` when that file exists: `remap` then reads the old files by the blob ids it records, so a `source_commit` that a squash or rebase merge removed still maps. A warning there means code changed in other ways, or a recorded blob is gone. Report it and suggest `--update`. Exit 2 means the model is invalid, its `source_commit` is not in history (and no manifest was given), or the manifest is invalid, is not the one the `state.json` beside it vouches for, disagrees with a `source_commit` that is still here, or was built with another model: stop and offer a full run.
-2. Build: `python3 -I -S "$TOOL" build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET" --run-dir "$RUN_DIR"`. Never leave out `--repo`: it writes `explorer/data/manifest.json`, the blob id of every file at the model's `source_commit`, which lets `--update` run after a squash or rebase merge. It prints the new `state.json`, `{"source_commit", "schema_version", "model_hash", "generated_at", "manifest_hash"}`. Exit 1 lists validation errors. With `--phase explorer`, the committed model fails today's schema, so offer a full run. Otherwise it is a bug: stop and report. Exit 2 means the model or template could not be read or written, or `explorer/` holds what a build does not write: report stderr and stop. If stderr says the explorer "looks like a build that stopped partway" (an earlier `build` in this run exited 2 or was interrupted), run the `git clean` the message gives with `git -C "$TARGET"` (`-fdqx` when `explorer/` is kept local: its files are ignored, and a plain clean skips them), then `git -C "$TARGET" checkout HEAD -- explorer` if HEAD has an `explorer/` (a first run's does not), and build once more. Any other refusal names files that are not the build's: stop and report.
+2. Build: `python3 -I -S "$TOOL" build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET" --run-dir "$RUN_DIR"`. Never leave out `--repo`: it writes `explorer/data/manifest.json`, the blob id of every file at the model's `source_commit`, which lets `--update` run after a squash or rebase merge. It prints the new `state.json`, `{"source_commit", "schema_version", "model_hash", "generated_at", "manifest_hash"}`. Exit 1 lists validation errors. With `--phase explorer`, the committed model fails today's schema, so offer a full run. Otherwise it is a bug: stop and report. Exit 2 means the model or template could not be read or written, or `explorer/` holds what a build does not write: report stderr and stop. If stderr says the explorer "looks like a build that stopped partway" (an earlier `build` in this run exited 2 or was interrupted), run the `git clean` the message gives with `git -C "$TARGET"` (`-fdqx` when `explorer/` is kept local: its files are ignored, and a plain clean skips them), then `python3 -I -S "$TOOL" restore --repo "$TARGET" --run-dir "$RUN_DIR" -- explorer` if HEAD has an `explorer/` (a first run's does not), and build once more. Any other refusal names files that are not the build's: stop and report.
 3. No-network check: `grep -rIlE "https?://" "$TARGET/explorer" --exclude-dir=vendor --exclude=model.json --exclude=model.js` must print nothing. The model files are left out because they hold text from the repo. The page's Content-Security-Policy blocks every request they could name.
 4. **Browser check.** The Chrome extension refuses `file://` pages, so serve the explorer on the loopback address only. Start this with Bash `run_in_background: true`. It prints the port and stops by itself after 10 minutes:
 
@@ -332,11 +395,11 @@ Skip this phase when `--phase` is `comments` or `docs`.
 
    Read the port from the task's output file. Load the claude-in-chrome tools with one ToolSearch call. Open `http://127.0.0.1:<port>/index.html` in a new tab and run the acceptance list in `$SKILL_DIR/references/explorer-contract.md`. Close the tab. If the tools are missing or fail twice, tell the user to open `explorer/index.html` and record "browser check not run" with the reason.
 5. **Comprehension check.** Dispatch the **Examiner** (prompt 5). Write `$RUN_DIR/quiz-questions.json` from `quiz.json` as `[{"q": str}]`, the same questions in the same order. Dispatch a fresh **Student** (prompt 6). Then send the **Grader** prompt (7) to the Examiner with SendMessage, or to a fresh agent if that fails. The score is the count of correct answers, 0 to 10. The target is 9. If it is lower, list the missed topics in the report as doc gaps. Do not loop.
-6. Write `$TARGET/explorer/data/run-report.md`: counts (files commented, reverted, READMEs), reverted files with reasons, modules kept out for test regressions, suspect existing comments (from `$RUN_DIR/comments/*.json`), skipped JS/TS files, files `traps` named as over the size limit, `not_analyzed` modules, baseline versus after-run results, commands dropped because they write files or marked unstable, strays and their causes, commits the commit protocol undid and the hook choice, the Phase 2 backstop result, remap warnings, the browser check result (passed, failed with what, or not run and why), and the quiz score with missed topics. When the explorer is kept local, add the line `explorer kept local: <file:line:pattern>` with each rule from `ignored_by` (from `kept_local.rules` in a later run), and, when `incomplete` is not empty, the line `committed explorer incomplete: HEAD holds <tracked> but not <incomplete>, so a fresh clone opens it empty`.
+6. Write `$TARGET/explorer/data/run-report.md`: counts (files commented, reverted, READMEs), reverted files with reasons, modules kept out for test regressions, suspect existing comments (from `$RUN_DIR/comments/*.json`), skipped JS/TS files, files `traps` named as over the size limit, `not_analyzed` modules, the proposed commands the owner did not approve (with their source), baseline versus after-run results, commands dropped because they write files or marked unstable, strays and their causes, commits the commit protocol undid and the hook choice, the Phase 2 backstop result, remap warnings, the browser check result (passed, failed with what, or not run and why), and the quiz score with missed topics. When the explorer is kept local, add the line `explorer kept local: <file:line:pattern>` with each rule from `ignored_by` (from `kept_local.rules` in a later run), and, when `incomplete` is not empty, the line `committed explorer incomplete: HEAD holds <tracked> but not <incomplete>, so a fresh clone opens it empty`.
 7. Commit the explorer: `python3 -I -S "$TOOL" commit --repo "$TARGET" --run-dir "$RUN_DIR" --no-content-check -m "docs: add interactive project explorer" -- explorer`. Skip that command when the explorer is kept local (the owner chose it at the gate, or `kept_local` is not null) and do this instead:
    1. When `tracked` is not empty, HEAD already holds some explorer files, and the build rewrote them. Commit them so the tree stays clean: the same command with `-m "docs: update the committed explorer app"` and `--` followed by every path in `tracked`, not `explorer`. A directory holding ignored files exits 2, and the command skips the paths that did not change (`skip` is fine). Act on the status as the commit protocol says.
    2. `python3 -I -S "$TOOL" keep-local --repo "$TARGET" --run-dir "$RUN_DIR"`. It writes `$TARGET/explorer/.gitignore`, a self-ignoring file like the one Setup writes in `.document-repo/`, and records the owner's rules in it. It prints `{"written", "rules"}`; `written` false means an earlier run did it. Without that file the app's files sit untracked, the final backstop exits 1 on them, and the stray rules would delete the explorer. It is not the owner's `.gitignore` and overrides no rule of theirs: it keeps what is not tracked out of git on this machine only. Exit 2 names the reason (a different `explorer/.gitignore` is in the way, or no rule ignores the explorer): stop and show the user.
-   3. `git -C "$TARGET" status --porcelain -uall` must print nothing.
+   3. `git -C "$TARGET" --no-optional-locks status --porcelain -uall` must print nothing.
 
 When Phase 4 is skipped, write the same report to `$RUN_DIR/run-report.md`
 and leave it uncommitted.
@@ -344,11 +407,16 @@ and leave it uncommitted.
 ## Finish
 
 Run "Branch backstop" in commit-protocol.md one last time. It must exit 0
-before you tell the user anything else.
+before you tell the user anything else. Then release the lock:
+`python3 -I -S "$TOOL" end --repo "$TARGET" --run-dir "$RUN_DIR"` (no
+`--abort`: the branch and its commits stay, checked out). When the run made no
+commit (every module was skipped or reverted, and Phases 3 and 4 did not
+commit), run it with `--abort` instead, which deletes the empty branch and
+checks the original branch out again.
 
 Tell the user:
 
-- The branch name and the commit list: `git -C "$TARGET" log --oneline "$(cat "$RUN_DIR/base.txt")"..HEAD`.
+- The branch name and the commit list, and that the run lock is released: `git -C "$TARGET" log --oneline "$(cat "$RUN_DIR/base.txt")"..HEAD`.
 - The report path and its headline numbers, and that the final backstop passed.
 - How to view the result: open `explorer/index.html`.
 - After `--phase comments`, the committed explorer still holds the previous analysis and its old line numbers. The fresh analysis from this run is in `$RUN_DIR/model.json` and nothing uses it. Suggest `--phase explorer`, which moves the committed model's line numbers to the new code exactly because the new commits are comment-only, or a full run to publish the fresh analysis.

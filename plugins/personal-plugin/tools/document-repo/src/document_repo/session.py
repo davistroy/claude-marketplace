@@ -18,9 +18,9 @@ It is a directory and not ``/dev/null`` because the tool also runs on Windows.
 
 ``begin`` and ``end`` refuse with :class:`SessionError` (exit 2) before they change anything.
 Every subcommand that writes into the target (``build``, ``upsert-section``, ``commit``,
-``keep-local``) and ``backstop`` take a ``--run-dir`` and call :func:`check_run` before anything
-else touches the target, so a write happens only for the run that holds the lock and only on its
-branch.
+``keep-local``, ``restore``) and ``backstop`` take a ``--run-dir`` and call :func:`check_run`
+before anything else touches the target, so a write happens only for the run that holds the lock
+and only on its branch.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ import shutil
 import socket
 import tempfile
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,8 @@ LOCK_KEYS = ("run_dir", "branch", "from", "base", "host", "created")
 BEGIN_KEYS = ("lock", *LOCK_KEYS, "took_over")
 #: The keys ``end`` prints.
 END_KEYS = ("lock", "run_dir", "branch", "base", "aborted", "switched_to", "branch_deleted")
+#: The keys ``restore`` prints.
+RESTORE_KEYS = ("source", "paths", "staged_only")
 #: A lock file is a few hundred bytes; anything larger is not one this tool wrote.
 _LOCK_MAX = 1 << 16
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -426,3 +428,51 @@ def end(repo: Path, run_dir: Path, abort: bool = False) -> dict[str, Any]:
         "switched_to": switched_to,
         "branch_deleted": deleted,
     }
+
+
+def restore(
+    repo: Path, paths: Sequence[str], source: str = "HEAD", staged_only: bool = False
+) -> dict[str, Any]:
+    """Reset ``paths`` in the index, and unless ``staged_only`` in the work tree, to ``source``.
+
+    The skill's own restores (a stray, a file the verifier failed, a module taken out of a batch,
+    a batch snapshot) used ``git checkout <ref> -- <path>`` and ``git restore --staged``. Both run
+    ``post-checkout`` (with flag 0, a file checkout) and ``post-index-change``, so a hook reached
+    through a ``core.hooksPath`` that points into the tracked tree ran on every restore. Here the
+    same ``git restore`` runs with hooks off, as every writing git call in ``begin`` and ``end``
+    does. Paths are literal (no glob or pathspec magic); ``.`` is the whole tree.
+
+    ``source`` must name HEAD or an ancestor of it (the run's base, in practice): a restore puts
+    back what the branch already holds or started from, never a commit from elsewhere. Refuses
+    (``SessionError``) a source that is empty, starts with ``-`` or names no commit, and an empty
+    path list or path. A path git does not know at ``source`` or in the index is a ``GitError``
+    from ``git restore`` itself. The CLI checks the run lock first (:func:`check_run`).
+
+    Returns the :data:`RESTORE_KEYS` record, ``source`` as the full commit id.
+    """
+    top, _ = _locate(repo)
+    if not paths or any(not path for path in paths):
+        raise SessionError("restore needs at least one path, and no path may be empty")
+    if not source.strip() or source.startswith("-"):
+        raise SessionError(f"--source {source!r} is not a commit")
+    proc = run_git(top, "rev-parse", "--verify", "--quiet", f"{source}^{{commit}}")
+    if proc.returncode != 0:
+        raise SessionError(f"--source {source!r} does not name a commit; nothing was changed")
+    sha = proc.stdout.decode("utf-8", "surrogateescape").strip()
+    proc = run_git(top, "merge-base", "--is-ancestor", sha, "HEAD")
+    if proc.returncode == 1:
+        raise SessionError(
+            f"--source {source!r} is neither HEAD nor an ancestor of it; nothing was changed"
+        )
+    if proc.returncode != 0:
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"git merge-base failed: {why}", "merge-base")
+    args = ["restore", f"--source={sha}", "--staged"]
+    if not staged_only:
+        args.append("--worktree")
+    with _hooks_off() as config:
+        proc = run_git(top, *args, "--", *paths, config=config, literal_pathspecs=True)
+    if proc.returncode != 0:
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"git restore failed: {why}", "restore")
+    return {"source": sha, "paths": list(paths), "staged_only": staged_only}
