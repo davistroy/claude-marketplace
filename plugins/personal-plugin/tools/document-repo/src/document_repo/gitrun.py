@@ -2,8 +2,9 @@
 
 Commit hooks, GPG pinentry, LFS smudge filters and fsmonitor can each stall git with no end, and
 a hook can start children that outlive git itself. Every git process therefore runs in its own
-process group (POSIX: a new session; Windows: a new process group), and when the timeout passes,
-or the caller is interrupted, the whole group is killed and ``GitTimeout`` is raised. A timed-out
+process group (POSIX: a new session; Windows: a new process group inside a job object of its
+own), and when the timeout passes, or the caller is interrupted, the whole group is killed and
+``GitTimeout`` is raised. A timed-out
 process never yields a result: an empty ``ls-files`` from a killed git must not read as "no
 files".
 
@@ -38,11 +39,13 @@ can patch that one function to see every git process this module starts.
 
 from __future__ import annotations
 
+import functools
 import os
 import signal
 import subprocess
 import tempfile
 import threading
+import weakref
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -63,6 +66,72 @@ _PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_GLOB_PATH
 
 #: ``subprocess.CREATE_NEW_PROCESS_GROUP`` exists only on Windows; this is its value there.
 _CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+#: Windows ``CREATE_SUSPENDED``: git starts with its main thread stopped, so it is in its job
+#: before it can start any process of its own.
+_CREATE_SUSPENDED = 0x00000004
+#: The attribute of a ``Popen`` that holds its job handle (Windows, when the job could be made).
+_JOB_ATTR = "_document_repo_job"
+
+
+class _WindowsJobs:
+    """Windows job objects, through ``ctypes``. Built only on Windows (``_windows_jobs``).
+
+    A job holds every process started inside it, whatever became of that process's parent, so
+    ``TerminateJobObject`` reaches what ``taskkill /T`` cannot. Git for Windows runs hooks under
+    MSYS ``sh``, whose fork and exec leave each program's Windows parent an exited stub: a hook's
+    ``sleep`` is outside the parent-pid tree ``taskkill /T`` walks, survives it, and holds git's
+    pipes open until it ends on its own (plan v15 8.2, seen on windows-latest).
+    """
+
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
+        kernel32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        kernel32.TerminateJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        # Popen keeps only the process handle, not its main thread's, so the suspended process is
+        # resumed as a whole. NtResumeProcess has been in ntdll since Windows XP.
+        ntdll = ctypes.WinDLL("ntdll")  # type: ignore[attr-defined,unused-ignore]
+        ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+        ntdll.NtResumeProcess.restype = ctypes.c_long
+        self._kernel32 = kernel32
+        self._ntdll = ntdll
+
+    def create(self) -> int | None:
+        return self._kernel32.CreateJobObjectW(None, None) or None  # type: ignore[no-any-return,unused-ignore]
+
+    def assign(self, job: int, process: int) -> bool:
+        return bool(self._kernel32.AssignProcessToJobObject(job, process))
+
+    def resume(self, process: int) -> bool:
+        return bool(self._ntdll.NtResumeProcess(process) == 0)
+
+    def terminate(self, job: int) -> bool:
+        return bool(self._kernel32.TerminateJobObject(job, 1))
+
+    def close(self, job: int) -> None:
+        self._kernel32.CloseHandle(job)
+
+
+@functools.lru_cache(maxsize=1)
+def _windows_jobs() -> _WindowsJobs | None:
+    """The job-object API, or None where there is none (any OS but Windows, or no ``ctypes``).
+
+    None on Windows means git starts as before, not suspended, and only ``taskkill /T`` kills.
+    """
+    if not _is_windows():
+        return None
+    try:
+        return _WindowsJobs()
+    except (ImportError, OSError, AttributeError):
+        return None
 
 
 class GitError(RuntimeError):
@@ -136,12 +205,43 @@ def _command(
 
 
 def _popen(argv: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
-    """Start ``argv`` in a process group of its own. Every git process goes through here."""
-    if _is_windows():
-        kwargs["creationflags"] = kwargs.get("creationflags", 0) | _CREATE_NEW_PROCESS_GROUP
-    else:
+    """Start ``argv`` in a process group of its own. Every git process goes through here.
+
+    On Windows the process also gets a job object of its own: it starts suspended, joins the job,
+    then runs, so nothing it starts can be outside the job. When no job can be made or joined it
+    runs anyway, and ``_kill_tree`` falls back to ``taskkill /T``.
+    """
+    if not _is_windows():
         kwargs["start_new_session"] = True
-    return subprocess.Popen(argv, **kwargs)
+        return subprocess.Popen(argv, **kwargs)
+    jobs = _windows_jobs()
+    flags = kwargs.get("creationflags", 0) | _CREATE_NEW_PROCESS_GROUP
+    kwargs["creationflags"] = flags | (_CREATE_SUSPENDED if jobs is not None else 0)
+    proc = subprocess.Popen(argv, **kwargs)
+    if jobs is not None:
+        _contain(jobs, proc)
+    return proc
+
+
+def _contain(jobs: _WindowsJobs, proc: subprocess.Popen[bytes]) -> None:
+    """Put the suspended ``proc`` in a new job, then resume it. Never leaves it suspended."""
+    handle = int(proc._handle)  # type: ignore[attr-defined,unused-ignore]
+    job = jobs.create()
+    if job is not None and not jobs.assign(job, handle):
+        jobs.close(job)
+        job = None
+    if not jobs.resume(handle):
+        try:
+            proc.kill()
+        finally:
+            if job is not None:
+                jobs.close(job)
+        raise OSError(f"could not resume {proc.args!r} after starting it suspended")
+    if job is not None:
+        setattr(proc, _JOB_ATTR, job)
+        # Closing the handle does not end the job's processes (no kill-on-close limit is set),
+        # so a background ``git gc --auto`` a commit leaves behind keeps running.
+        weakref.finalize(proc, jobs.close, job)
 
 
 def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
@@ -150,6 +250,10 @@ def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
     Safe to call more than once and after the process has exited.
     """
     if _is_windows():
+        job = getattr(proc, _JOB_ATTR, None)
+        jobs = _windows_jobs() if job is not None else None
+        if jobs is not None and job is not None and jobs.terminate(job):
+            return  # every process in the job, whatever its parent
         try:
             done = subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],

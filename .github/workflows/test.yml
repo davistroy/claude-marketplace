@@ -346,11 +346,6 @@ jobs:
       - name: Install Chromium for the explorer browser tests
         run: python -m playwright install --with-deps chromium
 
-      - name: TEMPORARY kill probe
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        run: python ../../../../.github/tmp-debug/kill_probe.py
-
       - name: Run tests with coverage
         env:
           CI: 'true'

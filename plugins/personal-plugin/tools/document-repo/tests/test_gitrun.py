@@ -634,6 +634,7 @@ class FakeProc:
 
 def test_windows_starts_a_new_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gitrun, "_is_windows", lambda: True)
+    monkeypatch.setattr(gitrun, "_windows_jobs", lambda: None)  # no job API: as before
     seen: dict[str, Any] = {}
 
     def popen(argv: list[str], **kwargs: Any) -> str:
@@ -647,6 +648,134 @@ def test_windows_starts_a_new_process_group(monkeypatch: pytest.MonkeyPatch) -> 
     assert gitrun._CREATE_NEW_PROCESS_GROUP == getattr(
         subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200
     )
+
+
+class FakeJobs:
+    """The job-object API of ``gitrun._WindowsJobs``, recorded instead of called."""
+
+    def __init__(self, *, create: bool = True, assign: bool = True, resume: bool = True,
+                 terminate: bool = True) -> None:  # fmt: skip
+        self.ok = {"create": create, "assign": assign, "resume": resume, "terminate": terminate}
+        self.calls: list[tuple[str, int]] = []
+
+    def create(self) -> int | None:
+        self.calls.append(("create", 0))
+        return 77 if self.ok["create"] else None
+
+    def assign(self, job: int, process: int) -> bool:
+        self.calls.append(("assign", process))
+        return self.ok["assign"]
+
+    def resume(self, process: int) -> bool:
+        self.calls.append(("resume", process))
+        return self.ok["resume"]
+
+    def terminate(self, job: int) -> bool:
+        self.calls.append(("terminate", job))
+        return self.ok["terminate"]
+
+    def close(self, job: int) -> None:
+        self.calls.append(("close", job))
+
+
+class FakeSuspended(FakeProc):
+    """A ``Popen`` as ``_popen`` sees it on Windows: a process handle and ``args``."""
+
+    _handle = 5150
+    args = ["git", "status"]
+
+
+def _windows_with(monkeypatch: pytest.MonkeyPatch, jobs: FakeJobs) -> dict[str, Any]:
+    monkeypatch.setattr(gitrun, "_is_windows", lambda: True)
+    monkeypatch.setattr(gitrun, "_windows_jobs", lambda: jobs)
+    seen: dict[str, Any] = {}
+
+    def popen(argv: list[str], **kwargs: Any) -> FakeSuspended:
+        seen.update(kwargs)
+        seen["proc"] = FakeSuspended()
+        return seen["proc"]
+
+    monkeypatch.setattr(gitrun.subprocess, "Popen", popen)
+    return seen
+
+
+def test_windows_git_starts_suspended_then_joins_its_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs = FakeJobs()
+    seen = _windows_with(monkeypatch, jobs)
+    proc = gitrun._popen(["git", "status"], creationflags=0x8)
+    flags = 0x8 | gitrun._CREATE_NEW_PROCESS_GROUP | gitrun._CREATE_SUSPENDED
+    assert seen["creationflags"] == flags
+    # Joined before it runs: nothing it starts can be outside the job.
+    assert jobs.calls == [("create", 0), ("assign", 5150), ("resume", 5150)]
+    assert getattr(proc, gitrun._JOB_ATTR) == 77
+    gitrun._kill_tree(proc)  # type: ignore[arg-type]
+    assert jobs.calls[-1] == ("terminate", 77) and proc.killed == 0
+    del proc, seen["proc"]
+    assert jobs.calls[-1] == ("close", 77), "the job handle is closed with the process"
+
+
+@pytest.mark.parametrize("failure", ["create", "assign"])
+def test_windows_git_without_a_job_still_runs_and_taskkill_kills(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    jobs = FakeJobs(**{failure: False})
+    _windows_with(monkeypatch, jobs)
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(gitrun.subprocess, "run", run)
+    proc = gitrun._popen(["git", "status"])
+    assert ("resume", 5150) in jobs.calls
+    assert ("close", 77) in jobs.calls if failure == "assign" else ("close", 77) not in jobs.calls
+    assert not hasattr(proc, gitrun._JOB_ATTR)
+    gitrun._kill_tree(proc)  # type: ignore[arg-type]
+    assert ran == [["taskkill", "/F", "/T", "/PID", "4242"]]
+    assert ("terminate", 77) not in jobs.calls
+
+
+@pytest.mark.parametrize("has_job", [True, False])
+def test_windows_git_that_cannot_resume_is_killed_not_left_suspended(
+    monkeypatch: pytest.MonkeyPatch, has_job: bool
+) -> None:
+    jobs = FakeJobs(resume=False, create=has_job)
+    seen = _windows_with(monkeypatch, jobs)
+    with pytest.raises(OSError, match="could not resume"):
+        gitrun._popen(["git", "status"])
+    assert seen["proc"].killed == 1
+    assert (jobs.calls[-1] == ("close", 77)) is has_job
+
+
+def test_windows_failed_job_termination_falls_back_to_taskkill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jobs = FakeJobs(terminate=False)
+    _windows_with(monkeypatch, jobs)
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(gitrun.subprocess, "run", run)
+    proc = gitrun._popen(["git", "status"])
+    gitrun._kill_tree(proc)  # type: ignore[arg-type]
+    assert ("terminate", 77) in jobs.calls
+    assert ran == [["taskkill", "/F", "/T", "/PID", "4242"]]
+
+
+def test_the_job_api_exists_exactly_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    gitrun._windows_jobs.cache_clear()
+    try:
+        assert (gitrun._windows_jobs() is not None) == (os.name == "nt")
+        monkeypatch.setattr(gitrun, "_is_windows", lambda: True)
+        gitrun._windows_jobs.cache_clear()
+        # Asked to be Windows where ctypes has no WinDLL: no API, and git is not suspended.
+        assert (gitrun._windows_jobs() is None) == (os.name != "nt")
+    finally:
+        gitrun._windows_jobs.cache_clear()
 
 
 def test_windows_kill_uses_taskkill(monkeypatch: pytest.MonkeyPatch) -> None:
