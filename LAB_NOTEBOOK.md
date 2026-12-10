@@ -1094,3 +1094,16 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **Finding (eval S13):** in run (a), `proposed-commands.json` was `[]`. The model dropped `npm test` because `pretest` writes outside the repo, and said so at the gate. SKILL.md Phase 0 step 6 says to propose it with `pretest` named. This is the safe direction, but it is discretion the skill text does not grant. Action item A-new: tighten the wording, or make the omission an explicit, reported choice.
 
 **Release:** personal-plugin **12.0.0** (major, D44): contract 3, required `--run-dir`, read-only analysis, commands approved at the gate.
+
+**Phase 7 merged:** PR #294 → `2b7aee0` (2026-12-10T02:51:34Z), 17/17 required checks green; personal-plugin 12.0.0. Residual #293 is open.
+
+### Entry 088 — Plan v15 Phase 8: Windows legs and required checks (17 → 22) [ci] [build] [config]
+
+**Date:** 2026-12-10
+**Environment:** branch `impl/v15-phase-8` off `main` `2b7aee0` (PR #294); personal-plugin 12.0.0, sewing 1.0.2; 17 required checks; CI runners git 2.56.1.
+
+**Objective:** plan v15 items 8.1–8.3 (D83, issue #245). 8.1 adds `windows-latest` to the Sewing Patternlib matrix, with poppler pinned through Chocolatey. 8.2 adds `windows-latest` to the Document Repo matrix: product bugs are fixed in `src/`, test assumptions in the tests, and hooks are written with LF endings. 8.3 waits until the five chosen checks have passed on two `main` runs, backs up branch protection, adds the five contexts (17 → 22) and reads them back. Iteration for 8.1/8.2 happens in a draft PR, because Windows exists only on CI.
+
+**Hypothesis:** the existing Ubuntu job names are unchanged, so no required context disappears. patternlib passes on Windows with coverage ≥ 90, perhaps after a tolerance widened with a written reason. document-repo shows a mix of test-assumption failures (CRLF hooks, path separators, `/dev/null`) and a few real product bugs (text-mode writes), and all are fixable without weakening a guard. After 8.3, the protection API lists 22 contexts and the next PR reports all 22.
+
+**Rollback Plan:** 8.1/8.2: `git revert` the squash commit (the Windows legs are non-required until 8.3). 8.3: the protection JSON is saved first to `~/backups/claude-marketplace-protection-<date>.json`; restoring the previous 17 contexts uses the same `PATCH .../required_status_checks` call with the saved list.

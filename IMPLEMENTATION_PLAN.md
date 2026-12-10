@@ -1631,7 +1631,7 @@ Command discovery reads prose and CI workflow files (SKILL.md near line 138), an
 
 #### 8.1 patternlib on windows-latest
 
-**Status: PENDING**
+**Status: IN_PROGRESS**
 **Model Tier: sonnet**
 **Requirement Refs:** A31; D83
 **Depends On:** None
