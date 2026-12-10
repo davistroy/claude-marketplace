@@ -164,9 +164,10 @@ def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
     else:
         # start_new_session made the process a session and group leader: its pgid is its pid.
         # The group outlives its leader while any member lives, so this also reaches a hook's
-        # children after git itself has exited.
+        # children after git itself has exited. Windows' os and signal have neither name, and
+        # mypy checks this branch on Windows too, though _is_windows() never reaches it there.
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            os.killpg(proc.pid, signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
             return
         except ProcessLookupError:
             return  # the whole group is gone

@@ -27,7 +27,10 @@ EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 ODD = "[a].py"
 ODD_B = ODD.encode()
 
-posix_only = pytest.mark.skipif(os.name == "nt", reason="the hook fixtures are POSIX shell")
+#: The shell word a hook script uses for the pid of the child it just started in the background.
+#: Git for Windows runs hooks under its MSYS ``sh``, whose ``$!`` is an MSYS pid; the Windows pid,
+#: the one ``taskkill`` and :func:`_alive` know, is in ``/proc/<pid>/winpid``.
+CHILD_PID = "$(cat /proc/$!/winpid)" if os.name == "nt" else "$!"
 
 
 @pytest.fixture(autouse=True)
@@ -49,10 +52,12 @@ def _hook(repo: Path, name: str, body: str) -> None:
 
 def _child_hook(repo: Path, name: str, pidfile: Path) -> None:
     """A hook that starts a long-lived child, records its pid, then sleeps itself."""
-    _hook(repo, name, f"sleep 60 &\necho $! > '{pidfile}'\nsleep 60\n")
+    _hook(repo, name, f"sleep 60 &\necho {CHILD_PID} > '{pidfile.as_posix()}'\nsleep 60\n")
 
 
 def _alive(pid: int) -> bool:
+    if os.name == "nt":
+        return _alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -64,6 +69,22 @@ def _alive(pid: int) -> bool:
         return stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):  # pragma: no cover - no procfs, or it just went away
         return True
+
+
+def _alive_windows(pid: int) -> bool:  # pragma: no cover - Windows only
+    """Ask Windows without touching the process: ``os.kill(pid, 0)`` there would terminate it."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    synchronize, query_limited = 0x00100000, 0x1000
+    handle = kernel32.OpenProcess(synchronize | query_limited, False, pid)
+    if not handle:
+        return False  # no such process (a pid that is gone, or never was)
+    try:
+        return bool(kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0x102)  # timeout
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
 
 
 def _dies(pid: int, within: float = 5.0) -> bool:
@@ -166,7 +187,6 @@ def test_subcommand(args: tuple[str, ...], expected: str) -> None:
 # --- run_git: timeouts and the tree kill ---------------------------------------------------
 
 
-@posix_only
 def test_hook_past_timeout_raises_and_kills_its_child(repo: Path, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     _child_hook(repo, "pre-commit", pidfile)
@@ -179,7 +199,6 @@ def test_hook_past_timeout_raises_and_kills_its_child(repo: Path, tmp_path: Path
     assert run_git(repo, "rev-parse", "HEAD").stdout == head
 
 
-@posix_only
 def test_patched_commit_timeout_applies(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -197,17 +216,15 @@ def test_patched_commit_timeout_applies(
         )
 
 
-@posix_only
 def test_grandchild_holding_stdout_cannot_stall_the_runner(repo: Path, tmp_path: Path) -> None:
     """git exits at once, but a hook's background child keeps stdout open: still a timeout."""
     pidfile = tmp_path / "child.pid"
-    _hook(repo, "pre-commit", f"sleep 60 &\necho $! > '{pidfile}'\n")
+    _hook(repo, "pre-commit", f"sleep 60 &\necho {CHILD_PID} > '{pidfile.as_posix()}'\n")
     with pytest.raises(GitTimeout):
         run_git(repo, "commit", "--allow-empty", "-m", "x", config=IDENTITY, timeout=1)
     assert _dies(_pid(pidfile))
 
 
-@posix_only
 def test_keyboard_interrupt_kills_the_tree(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -316,10 +333,13 @@ def test_config_pairs(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert proc.stdout.decode().strip() == str(hooks)
 
 
-@posix_only
 def test_config_hooks_path_turns_hooks_off(repo: Path, tmp_path: Path) -> None:
     marker = tmp_path / "ran"
-    _hook(repo, "pre-commit", f"touch '{marker}'\n")
+    _hook(repo, "pre-commit", f"touch '{marker.as_posix()}'\n")
+    # Precondition: without the setting the hook runs, so its absence below means something.
+    run_git(repo, "commit", "--allow-empty", "-m", "x", config=IDENTITY, check=True)
+    assert marker.exists(), "the hook never ran"
+    marker.unlink()
     empty = tmp_path / "empty-hooks"
     empty.mkdir()
     run_git(
@@ -439,7 +459,6 @@ def test_stream_left_unread_still_ends(repo: Path) -> None:
     assert git.returncode is not None
 
 
-@posix_only
 def test_stream_timeout_raises_and_kills_the_tree(repo: Path, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     _child_hook(repo, "pre-commit", pidfile)
@@ -451,7 +470,6 @@ def test_stream_timeout_raises_and_kills_the_tree(repo: Path, tmp_path: Path) ->
     assert _dies(_pid(pidfile))
 
 
-@posix_only
 def test_stream_timeout_during_wait(repo: Path, tmp_path: Path) -> None:
     """The body leaves at once; git is still in the hook, so the wait meets the deadline."""
     _hook(repo, "pre-commit", "sleep 60\n")
@@ -460,7 +478,6 @@ def test_stream_timeout_during_wait(repo: Path, tmp_path: Path) -> None:
             pass
 
 
-@posix_only
 def test_stream_timeout_wins_over_the_body_error(repo: Path) -> None:
     _hook(repo, "pre-commit", "sleep 60\n")
     with pytest.raises(GitTimeout) as info:
@@ -479,7 +496,6 @@ def test_stream_body_error_propagates(repo: Path) -> None:
     assert git.returncode is None
 
 
-@posix_only
 def test_stream_keyboard_interrupt_kills_the_tree(repo: Path, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     _child_hook(repo, "pre-commit", pidfile)
@@ -490,7 +506,6 @@ def test_stream_keyboard_interrupt_kills_the_tree(repo: Path, tmp_path: Path) ->
     assert _dies(_pid(pidfile))
 
 
-@posix_only
 def test_stream_generator_closed_early_kills_the_tree(repo: Path, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     _child_hook(repo, "pre-commit", pidfile)
@@ -576,7 +591,6 @@ def test_stream_finished_before_deadline_is_not_a_timeout(
     assert git.returncode == 0
 
 
-@posix_only
 def test_stream_watchdog_on_running_git_sets_timeout(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
