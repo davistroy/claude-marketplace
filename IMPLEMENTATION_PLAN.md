@@ -1479,9 +1479,9 @@ Four subcommands write into the target: `commit` (index, HEAD, work tree), `upse
 
 ---
 
-#### 7.4 Read-only analysis before the gate
+#### 7.4 Read-only analysis before the gate ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: opus**
 **Requirement Refs:** Prime 10 (SEC-04)
 **Depends On:** 7.3
@@ -1498,19 +1498,21 @@ Every agent is dispatched as `general-purpose` (SKILL.md near lines 105–106), 
 
 **Tasks:**
 
-1. [ ] Create the agent with `tools: Read, Glob, Grep` and `model: inherit` (ADR-0005; `check_agent_models.py` enforces tier aliases).
-2. [ ] Dispatch `personal-plugin:document-repo-reader` for the module analysts (prompt 1), the synthesizer (prompt 2) and update-mode steps 6–7. If the agent is unavailable, stop; never fall back to `general-purpose`.
-3. [ ] Delete the `python3 -c` self-checks from both prompts; `assemble` already validates the JSON.
-4. [ ] After analysis, run `git -C <target> status --porcelain -uall`; any output stops the run before the gate.
-5. [ ] Measure the size of the returned JSON on a real or synthetic repository before relying on this design (U8). If the analyses would push the orchestrator past roughly 100K tokens, switch to a tool-mediated write: a `put` subcommand that reads stdin and writes only inside the locked run directory, granted to the reader as a scoped Bash pattern, if the agent `tools` field accepts one.
-6. [ ] Update CLAUDE.md's agent-surface sentence (nine arch-review agents plus `sre-operator`, now plus `document-repo-reader`) and run `python3 scripts/update-readme.py`.
-7. [ ] Record the accepted residual in SKILL.md and as a new GitHub issue: commenters after the gate still run as `general-purpose` with Bash.
+1. [x] Create the agent with `tools: Read, Glob, Grep` and `model: inherit` (ADR-0005; `check_agent_models.py` enforces tier aliases).
+2. [x] Dispatch `personal-plugin:document-repo-reader` for the module analysts (prompt 1), the synthesizer (prompt 2) and update-mode steps 6–7. If the agent is unavailable, stop; never fall back to `general-purpose`.
+3. [x] Delete the `python3 -c` self-checks from both prompts; `assemble` already validates the JSON.
+4. [x] After analysis, run `git -C <target> status --porcelain -uall`; any output stops the run before the gate.
+5. [x] Measure the size of the returned JSON on a real or synthetic repository before relying on this design (U8). If the analyses would push the orchestrator past roughly 100K tokens, switch to a tool-mediated write: a `put` subcommand that reads stdin and writes only inside the locked run directory, granted to the reader as a scoped Bash pattern, if the agent `tools` field accepts one.
+6. [x] Update CLAUDE.md's agent-surface sentence (nine arch-review agents plus `sre-operator`, now plus `document-repo-reader`) and run `python3 scripts/update-readme.py`.
+7. [x] Record the accepted residual in SKILL.md and as a new GitHub issue: commenters after the gate still run as `general-purpose` with Bash. (SKILL.md half done: "Agent dispatch"; issue filed by orchestrator as #293.)
 
 **Acceptance Criteria:**
 
-- [ ] WHEN analysis agents run before the gate THEN they SHALL have no Bash, Write, Edit or web tool.
-- [ ] WHEN the target's work tree changes during analysis THEN the skill SHALL stop before the gate.
-- [ ] WHEN `python3 scripts/check_agent_models.py` runs THEN it SHALL exit 0.
+- [x] WHEN analysis agents run before the gate THEN they SHALL have no Bash, Write, Edit or web tool.
+- [x] WHEN the target's work tree changes during analysis THEN the skill SHALL stop before the gate.
+- [x] WHEN `python3 scripts/check_agent_models.py` runs THEN it SHALL exit 0.
+
+**Notes (implementation decisions):** The reader returns its JSON as its final message; the orchestrator saves it unchanged with the Write tool to the path it chose (a path the reply names is ignored), and `assemble` (exit 2 on unparseable JSON, naming the record) replaces the deleted self-checks. The status check is Phase 1 step 6, and update-mode step 9 runs it before its gate; on output the skill stops and leaves the paths alone (no stray rules: the run did not make them). **U8:** measured on a real run (26 modules, 416 source files, Python and TypeScript): analyst records 726,841 characters, `system.json` 123,321, about 183K tokens compact at 4 characters per token, entering the orchestrator once and leaving it again as Write calls, so about 1.8 times the 100K line on input alone and about 3.7 times counting both. The `put` fallback was **not** built, because its precondition fails: the documentation lists `tools` entries as tool names and says a specifier in `disallowedTools` acts on the whole tool, with nothing that scopes Bash inside an agent's `tools`; and a plugin agent's frontmatter cannot name the installed tool's absolute path, so any wildcard pattern would also match a `run.py` planted in the target. The read-only design ships because SEC-04 is a hard property and the context cost is a cost: each record is on disk once saved, so compaction loses nothing the run needs. The overrun stays open in the Risk Mitigation table.
 
 ---
 
@@ -1779,7 +1781,7 @@ Never give one file to two concurrent agents: two parallel agents once both repo
 | Branch-protection change blocks merges | Low | High | Promote only checks green on `main`; never in the PR that creates a job; backup JSON first; restore the saved context list | Open |
 | A deleted branch held unmerged work | Low | Med | Per-path content check before deletion; tip SHAs in the notebook; `refs/pull/N/head` keeps the commits | Open |
 | The lockfile exemption ships a lockfile change unseen by users | Low | Low | By design: no skill installs from a lockfile (checked 2026-12-09); CI still audits every lockfile | Open |
-| Read-only analysis moves large JSON through the orchestrator's context | Med | Med | Measure first (U8); a tool-mediated `put` is the fallback | Open |
+| Read-only analysis moves large JSON through the orchestrator's context | High | Med | Measured (U8): about 183K tokens in and the same out on a 26-module repository. `put` cannot be scoped (U8), so records are saved as they arrive and compaction can drop them; a bounded relay that keeps reader output out of the orchestrator is follow-up work | Open |
 
 ---
 
@@ -1794,7 +1796,7 @@ Never give one file to two concurrent agents: two parallel agents once both repo
 | U5 | Will Chocolatey's poppler render within the test tolerances? | Medium | Item 8.1 | Pin the version; widen a tolerance only with a written reason; conda-forge poppler as the fallback | Open |
 | U6 | Can a plugin synced from the claude.ai account be removed locally? | Low | Owner action O1 | The owner checks the account's plugin settings | Open |
 | U7 | Does `uv pip compile` of document-repo's dev extra audit cleanly in CI? | Low | Item 3.5 | Try it in the release PR; log the result | Open |
-| U8 | How much JSON do the readers return, and does an agent's `tools` field accept a scoped Bash pattern? | Medium | Item 7.4 | Measure on a real repository; check the agent-field documentation before the fallback | Open |
+| U8 | How much JSON do the readers return, and does an agent's `tools` field accept a scoped Bash pattern? | Medium | Item 7.4 | Measure on a real repository; check the agent-field documentation before the fallback | Resolved 2026-12-10: 26 modules / 416 source files returned 850,162 characters (726,841 analyst + 123,321 synthesizer), about 183K tokens compact, over the 100K line. The `tools` field documents no scoped Bash (a `disallowedTools` specifier acts on the whole tool), and a plugin agent cannot name the tool's install path, so `put` was not built; see item 7.4 Notes |
 | U9 | Does any CI job run `check_version_bump.py --self-test` today? | Low | Item 2.2 | Search `tests/` and both workflows; add a step if none does | Open |
 
 ---
