@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import write_hook
 from document_repo import changes
 from document_repo.changes import (
     _parse_name_status,
@@ -469,11 +470,11 @@ def test_the_top_level_may_be_named_with_dot_segments(make_repo, git) -> None:
 
 
 def _edit(repo: Path, git) -> None:
-    (repo / "setup.py").write_text("x = 2\n")
+    (repo / "setup.py").write_text("x = 2\n", encoding="utf-8", newline="")
 
 
 def _untracked(repo: Path, git) -> None:
-    (repo / "new.py").write_text("n = 1\n")
+    (repo / "new.py").write_text("n = 1\n", encoding="utf-8", newline="")
 
 
 def _delete(repo: Path, git) -> None:
@@ -486,12 +487,12 @@ def _stage(repo: Path, git) -> None:
 
 
 def _doc(repo: Path, git) -> None:
-    (repo / "README.md").write_text("# r\n")
+    (repo / "README.md").write_text("# r\n", encoding="utf-8", newline="")
 
 
 def _explorer(repo: Path, git) -> None:
     (repo / "explorer").mkdir()
-    (repo / "explorer" / "x.js").write_text("x\n")
+    (repo / "explorer" / "x.js").write_text("x\n", encoding="utf-8", newline="")
 
 
 @pytest.mark.parametrize("dirty", [_edit, _untracked, _delete, _stage, _doc, _explorer])
@@ -509,7 +510,7 @@ def test_a_dirty_working_tree_cannot_hide_a_committed_code_change(
     # restored on disk (uncommitted), the proof would pass a file whose code really changed.
     repo, state, model = _setup(make_repo, git)
     commit_files(repo, {"web/w.py": "w = 2\n"})
-    (repo / "web" / "w.py").write_text("w = 1\n")
+    (repo / "web" / "w.py").write_text("w = 1\n", encoding="utf-8", newline="")
     with pytest.raises(ValueError, match="working tree is not clean"):
         compute_changes(repo, state, model)
     git(repo, "checkout", "--", "web/w.py")
@@ -519,15 +520,15 @@ def test_a_dirty_working_tree_cannot_hide_a_committed_code_change(
 def test_a_gitignored_file_does_not_make_the_tree_dirty(make_repo, commit_files, git) -> None:
     repo, _, model = _setup(make_repo, git)
     state = {"source_commit": commit_files(repo, {".gitignore": "*.log\n"})}
-    (repo / "run.log").write_text("noise\n")
+    (repo / "run.log").write_text("noise\n", encoding="utf-8", newline="")
     assert compute_changes(repo, state, model)["affected_modules"] == []
 
 
 def _write_inputs(explorer: Path, state: object, model: object) -> None:
     data = explorer / "data"
     data.mkdir(parents=True, exist_ok=True)
-    (data / "state.json").write_text(json.dumps(state))
-    (data / "model.json").write_text(json.dumps(model))
+    (data / "state.json").write_text(json.dumps(state), encoding="utf-8", newline="")
+    (data / "model.json").write_text(json.dumps(model), encoding="utf-8", newline="")
 
 
 def test_cli_changes(make_repo, commit_files, git, capsys) -> None:
@@ -559,7 +560,7 @@ def test_cli_changes_on_a_dirty_tree_exits_2(make_repo, commit_files, git, capsy
     repo, state, model = _setup(make_repo, git)
     _write_inputs(repo / "explorer", state, model)
     commit_files(repo, {})
-    (repo / "setup.py").write_text("x = 2\n")
+    (repo / "setup.py").write_text("x = 2\n", encoding="utf-8", newline="")
     assert main(["changes", "--repo", str(repo)]) == 2
     captured = capsys.readouterr()
     assert captured.err.startswith("changes: working tree is not clean")
@@ -799,7 +800,7 @@ def _hide_submodule(repo: Path, git, how: str) -> None:
 
 def _commit_in_submodule(repo: Path, git) -> str:
     foo = repo / "libs" / "foo"
-    (foo / "s.py").write_text("s = 2\n")
+    (foo / "s.py").write_text("s = 2\n", encoding="utf-8", newline="")
     git(foo, "add", "-A")
     git(foo, "commit", "-q", "-m", "advance")
     return git(foo, "rev-parse", "HEAD").strip()
@@ -824,11 +825,11 @@ def test_a_bumped_submodule_pointer_marks_its_module(make_repo, git, how: str) -
 
 
 def _modify_submodule_file(repo: Path, git) -> None:
-    (repo / "libs" / "foo" / "s.py").write_text("s = 99\n")
+    (repo / "libs" / "foo" / "s.py").write_text("s = 99\n", encoding="utf-8", newline="")
 
 
 def _add_untracked_file_in_submodule(repo: Path, git) -> None:
-    (repo / "libs" / "foo" / "new.py").write_text("n = 1\n")
+    (repo / "libs" / "foo" / "new.py").write_text("n = 1\n", encoding="utf-8", newline="")
 
 
 def _move_submodule_head(repo: Path, git) -> None:
@@ -869,7 +870,7 @@ def test_a_flagged_file_cannot_hide_a_committed_code_change(
     # the proof that the file only gained comments would pass against the old text.
     repo, state, model = _setup(make_repo, git)
     commit_files(repo, {"web/w.py": "w = 2\n"})
-    (repo / "web" / "w.py").write_text("w = 1\n")
+    (repo / "web" / "w.py").write_text("w = 1\n", encoding="utf-8", newline="")
     git(repo, "update-index", flag, "web/w.py")
     assert git(repo, "status", "--porcelain") == ""  # the premise: git sees nothing
     with pytest.raises(ValueError, match=rf"web/w\.py is {name}:"):
@@ -957,10 +958,6 @@ def test_a_path_that_looks_like_pathspec_magic_is_a_plain_path(
     assert result["comment_only_files"] == [odd]
 
 
-needs_sh = pytest.mark.skipif(sys.platform == "win32", reason="the stale hook is a /bin/sh script")
-
-
-@needs_sh
 def test_a_working_tree_that_differs_from_head_is_refused_though_git_status_is_clean(
     make_repo, commit_files, git, tmp_path: Path
 ) -> None:
@@ -968,12 +965,12 @@ def test_a_working_tree_that_differs_from_head_is_refused_though_git_status_is_c
     # with no flag set on the file. Only the file's own hash tells the truth.
     repo, state, model = _setup(make_repo, git)
     commit_files(repo, {"web/w.py": "w = 2\n"})
-    hook = tmp_path / "fsmonitor-hook.sh"
-    hook.write_text('#!/bin/sh\nprintf "token\\0"\n')  # a token and no changed paths
-    hook.chmod(0o755)
-    git(repo, "config", "core.fsmonitor", str(hook))
+    # A token and no changed paths.
+    hook = write_hook(tmp_path / "fsmonitor-hook.sh", '#!/bin/sh\nprintf "token\\0"\n')
+    # Git for Windows runs the hook under its own sh, which reads a forward-slash path.
+    git(repo, "config", "core.fsmonitor", hook.as_posix())
     git(repo, "status", "--porcelain")  # records the token; from here on git believes the hook
-    (repo / "web" / "w.py").write_text("w = 1\n")
+    (repo / "web" / "w.py").write_text("w = 1\n", encoding="utf-8", newline="")
     assert git(repo, "status", "--porcelain") == ""  # the premise: git sees nothing
     with pytest.raises(ValueError, match=r"web/w\.py differs from HEAD"):
         compute_changes(repo, state, model)
@@ -1021,7 +1018,7 @@ def test_cli_changes_with_a_flagged_file_exits_2(
     repo, state, model = _setup(make_repo, git)
     _write_inputs(repo / "explorer", state, model)
     commit_files(repo, {"web/w.py": "w = 2\n"})
-    (repo / "web" / "w.py").write_text("w = 1\n")
+    (repo / "web" / "w.py").write_text("w = 1\n", encoding="utf-8", newline="")
     git(repo, "update-index", flag, "web/w.py")
     assert main(["changes", "--repo", str(repo)]) == 2
     captured = capsys.readouterr()

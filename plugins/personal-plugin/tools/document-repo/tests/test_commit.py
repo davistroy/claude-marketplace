@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
-import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 import document_repo.commit as commit_mod
-from conftest import RUN_BRANCH, locked, run_dir_of, with_run_dir
+from conftest import RUN_BRANCH, locked, run_dir_of, with_run_dir, write_hook
 from document_repo import changes as changes_mod
 from document_repo import gitrun
 from document_repo import manifest as manifest_mod
@@ -78,9 +78,7 @@ def head(git: Callable[..., str], repo: Path) -> str:
 
 
 def hook(repo: Path, name: str, body: str) -> None:
-    path = repo / ".git" / "hooks" / name
-    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    write_hook(repo / ".git" / "hooks" / name, "#!/bin/sh\n" + body)
 
 
 def staged(git: Callable[..., str], repo: Path) -> str:
@@ -93,7 +91,7 @@ def staged(git: Callable[..., str], repo: Path) -> str:
 def test_comment_commit_ok(make_repo, git, capsys) -> None:
     repo = make_repo({"a/m.py": M, "a/n.py": N})
     pre = head(git, repo)
-    (repo / "a/m.py").write_text(M_COMMENTED)
+    (repo / "a/m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "a/m.py", "a/n.py", msg="subject", extra=("-m", "body"))
     assert code == 0 and out["status"] == "ok", out
     assert out["paths"] == ["a/m.py"] and out["sha"] == head(git, repo)
@@ -104,8 +102,8 @@ def test_comment_commit_ok(make_repo, git, capsys) -> None:
 
 def test_path_with_spaces_s1b(make_repo, git, capsys) -> None:
     repo = make_repo({"a/my file.py": M, "a/m.py": N})
-    (repo / "a/my file.py").write_text(M_COMMENTED)
-    (repo / "a/m.py").write_text(N_COMMENTED)
+    (repo / "a/my file.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "a/m.py").write_text(N_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "a/my file.py", "a/m.py")
     assert code == 0, out
     assert out["paths"] == ["a/m.py", "a/my file.py"]
@@ -113,15 +111,15 @@ def test_path_with_spaces_s1b(make_repo, git, capsys) -> None:
 
 def test_glob_characters_are_literal(make_repo, capsys) -> None:
     repo = make_repo({"a/[x].py": M, "a/x.py": N})
-    (repo / "a/[x].py").write_text(M_COMMENTED)
-    (repo / "a/x.py").write_text(N_COMMENTED)
+    (repo / "a/[x].py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "a/x.py").write_text(N_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "a/[x].py")
     assert code == 0 and out["paths"] == ["a/[x].py"], out
 
 
 def test_absolute_path_inside_repo(make_repo, capsys) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, str(repo / "m.py"))
     assert code == 0 and out["paths"] == ["m.py"], out
 
@@ -153,7 +151,7 @@ def _put(root: Path, files: dict) -> None:
 def test_directory_with_new_files(make_repo, marker, capsys) -> None:
     repo = make_repo({"src.py": M})
     (repo / "explorer/data").mkdir(parents=True)
-    (repo / "explorer/index.html").write_text("<p>hi</p>\n")
+    (repo / "explorer/index.html").write_text("<p>hi</p>\n", encoding="utf-8", newline="")
     _put(repo, marker)
     code, out = commit(capsys, repo, "explorer", ref=None)
     assert code == 0, out
@@ -170,7 +168,7 @@ def test_no_content_check_refuses_a_template_name_without_a_build_marker(
     # A target's own explorer/app.js, with no state.json from a build, is not the skill's.
     repo = make_repo({"explorer/app.js": "var mine = 1;\n"})
     pre = head(git, repo)
-    (repo / "explorer/app.js").write_text("var mine = 2;\n")
+    (repo / "explorer/app.js").write_text("var mine = 2;\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "explorer", ref=None)
     assert code == 2 and "explorer/app.js" in out["_err"], out
     assert head(git, repo) == pre and staged(git, repo) == ""
@@ -187,7 +185,9 @@ def test_no_content_check_refuses_a_template_name_behind_a_foreign_state(
         }
     )
     pre = head(git, repo)
-    (repo / "explorer/app.js").write_text("export function realCode() { return 0; }\n")
+    (repo / "explorer/app.js").write_text(
+        "export function realCode() { return 0; }\n", encoding="utf-8", newline=""
+    )
     code, out = commit(capsys, repo, "explorer", ref=None)
     assert code == 2 and "explorer/app.js" in out["_err"], out
     assert head(git, repo) == pre and staged(git, repo) == ""
@@ -204,8 +204,10 @@ def test_no_content_check_refuses_target_code_under_explorer_data(
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "build")
     pre = head(git, repo)
-    (repo / "explorer/data/loader.js").write_text("export const f = () => 2;\n")
-    (repo / "explorer/data/x.js").write_text("x\n")
+    (repo / "explorer/data/loader.js").write_text(
+        "export const f = () => 2;\n", encoding="utf-8", newline=""
+    )
+    (repo / "explorer/data/x.js").write_text("x\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "explorer", ref=None)
     assert code == 2 and "explorer/data/loader.js" in out["_err"], out
     assert "explorer/data/x.js" in out["_err"]
@@ -215,8 +217,8 @@ def test_no_content_check_refuses_target_code_under_explorer_data(
 def test_no_content_check_refuses_a_target_file_under_explorer(make_repo, git, capsys) -> None:
     repo = make_repo({"explorer/app.py": "x = 1\n"})
     pre = head(git, repo)
-    (repo / "explorer/app.py").write_text("x = 2\n")
-    (repo / "explorer/index.html").write_text("<p>hi</p>\n")
+    (repo / "explorer/app.py").write_text("x = 2\n", encoding="utf-8", newline="")
+    (repo / "explorer/index.html").write_text("<p>hi</p>\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "explorer", ref=None)
     assert code == 2 and "explorer/app.py" in out["_err"], out
     assert head(git, repo) == pre and staged(git, repo) == ""
@@ -224,18 +226,18 @@ def test_no_content_check_refuses_a_target_file_under_explorer(make_repo, git, c
 
 def test_foreign_index_entry_is_left_out(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M, "other.py": N})
-    (repo / "m.py").write_text(M_COMMENTED)
-    (repo / "other.py").write_text(M_CHANGED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "other.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     git(repo, "add", "other.py")
     code, out = commit(capsys, repo, "m.py")
     assert code == 0 and out["paths"] == ["m.py"], out
-    assert (repo / "other.py").read_text() == M_CHANGED
+    assert (repo / "other.py").read_text(encoding="utf-8") == M_CHANGED
     assert staged(git, repo) == ""
 
 
 def test_message_is_never_shell_evaluated_f4(make_repo, git, capsys, tmp_path) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     msg = f"broke `touch {tmp_path}/PWNED` $(touch {tmp_path}/PWNED2) $HOME"
     code, _ = commit(capsys, repo, "m.py", msg=msg)
     assert code == 0
@@ -270,7 +272,7 @@ needs_symlinks = pytest.mark.skipif(
 @needs_symlinks
 def test_untracked_symlink_stray_is_hashed(make_repo, capsys) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     (repo / "link").symlink_to("m.py")
     code, out = commit(capsys, repo, "m.py")
     assert code == 0 and out["strays"] == [], out
@@ -294,7 +296,7 @@ def test_untracked_symlink_stray_is_hashed(make_repo, capsys) -> None:
 )
 def test_bad_paths_exit_2(make_repo, git, capsys, files, why) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     git(repo, "add", "m.py")
     code = main(
         with_run_dir(
@@ -306,9 +308,34 @@ def test_bad_paths_exit_2(make_repo, git, capsys, files, why) -> None:
     assert staged(git, repo) == "m.py\n", "bad input must not touch the index"
 
 
+def test_a_path_on_another_drive_is_outside_exit_2(make_repo, git, capsys, monkeypatch) -> None:
+    # On Windows os.path.relpath raises ValueError for a path on another drive ("path is on
+    # mount 'D:', start on mount 'C:'"). That is bad input, refused as outside, not a crash.
+    repo = make_repo({"m.py": M})
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    git(repo, "add", "m.py")
+    real = os.path.relpath
+
+    def relpath(path: str, start: str | None = None) -> str:
+        if os.path.basename(path) == "elsewhere.py":
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return real(path, start)
+
+    monkeypatch.setattr(commit_mod.os.path, "relpath", relpath)
+    code = main(
+        with_run_dir(
+            ["commit", "--repo", str(repo), "--verify-against", "HEAD", "-m", "s", "--"]
+            + ["elsewhere.py"]
+        )
+    )
+    err = capsys.readouterr().err
+    assert code == 2 and "'elsewhere.py' is outside the repository" in err, err
+    assert staged(git, repo) == "m.py\n", "bad input must not touch the index"
+
+
 def test_ignored_file_exit_2(make_repo, capsys) -> None:
     repo = make_repo({".gitignore": "*.log\n", "m.py": M})
-    (repo / "x.log").write_text("log\n")
+    (repo / "x.log").write_text("log\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "x.log", ref=None)
     assert code == 2 and "ignored" in out["_err"]
 
@@ -318,7 +345,7 @@ def test_symlinked_parent_outside_repo_exit_2(make_repo, tmp_path, capsys) -> No
     repo = make_repo({"m.py": M})
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "f.py").write_text(M)
+    (outside / "f.py").write_text(M, encoding="utf-8", newline="")
     (repo / "out").symlink_to(outside)
     code, out = commit(capsys, repo, "out/f.py", ref=None)
     assert code == 2 and "resolves outside" in out["_err"]
@@ -342,13 +369,16 @@ def test_wrong_repo_f1(make_repo, git, capsys, monkeypatch) -> None:
     """The old block's ``cd ""`` stayed in the cwd and committed there. Now --repo is explicit."""
     target = make_repo({"m.py": M})
     other = make_repo({"m.py": M})
-    (target / "m.py").write_text(M_COMMENTED)
-    (other / "m.py").write_text(M_COMMENTED)
+    (target / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (other / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     other_head = head(git, other)
     monkeypatch.chdir(other)
     code, _ = commit(capsys, target, "m.py")
     assert code == 0
-    assert head(git, other) == other_head and (other / "m.py").read_text() == M_COMMENTED
+    assert (
+        head(git, other) == other_head
+        and (other / "m.py").read_text(encoding="utf-8") == M_COMMENTED
+    )
     with pytest.raises(SystemExit) as exc:
         main(["commit", "--repo", "", "--verify-against", "HEAD", "-m", "s", "--", "m.py"])
     assert exc.value.code == 2, "an empty --repo is refused, not read as the cwd"
@@ -365,7 +395,7 @@ def test_backstop_empty_repo_refused(capsys) -> None:
 def test_bad_verify_ref_exit_2_f2_f3(make_repo, git, capsys, ref) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
-    (repo / "m.py").write_text(M_CHANGED)
+    (repo / "m.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     code, _ = commit(capsys, repo, "m.py", ref=ref)
     assert code == 2
     assert head(git, repo) == pre
@@ -390,14 +420,14 @@ def test_modes_are_exclusive(make_repo, capsys) -> None:
 
 def test_empty_message_exit_2(make_repo, capsys) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py", msg=" ")
     assert code == 2 and "message is empty" in out["_err"]
 
 
 def test_repo_without_commits_exit_2(tmp_path, git, capsys) -> None:
     git(tmp_path, "init", "-q")
-    (tmp_path / "m.py").write_text(M)
+    (tmp_path / "m.py").write_text(M, encoding="utf-8", newline="")
     # begin refuses a repository without a commit, so no run can hold its lock.
     code, out = commit(capsys, tmp_path, "m.py", ref=None)
     assert code == 2 and "no run lock" in out["_err"], out
@@ -422,13 +452,15 @@ def test_git_error_is_exit_2(make_repo, capsys, monkeypatch) -> None:
 def test_precheck_rejects_code_change(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M, "n.py": N})
     pre = head(git, repo)
-    (repo / "m.py").write_text(M_CHANGED)
-    (repo / "n.py").write_text(N_COMMENTED)
+    (repo / "m.py").write_text(M_CHANGED, encoding="utf-8", newline="")
+    (repo / "n.py").write_text(N_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py", "n.py")
     assert code == 1 and out["status"] == "precheck"
     assert [r["path"] for r in out["verify"]] == ["m.py"]
     assert head(git, repo) == pre and staged(git, repo) == ""
-    assert (repo / "m.py").read_text() == M_CHANGED, "the caller decides what to restore"
+    assert (repo / "m.py").read_text(encoding="utf-8") == M_CHANGED, (
+        "the caller decides what to restore"
+    )
 
 
 # --- hooks and post-commit checks ----------------------------------------------------------------
@@ -438,12 +470,12 @@ def test_hook_rewrites_and_restages_is_undone(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
     hook(repo, "pre-commit", "printf 'x = 9\\n' > m.py\ngit add m.py\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "undone", out
     assert "not comment-only" in out["detail"]
     assert head(git, repo) == pre and staged(git, repo) == ""
-    assert (repo / "m.py").read_text() == M, "restored to the old HEAD"
+    assert (repo / "m.py").read_text(encoding="utf-8") == M, "restored to the old HEAD"
     assert out["restored"] == ["m.py"]
 
 
@@ -451,18 +483,18 @@ def test_hook_rewrites_without_staging_is_undone(make_repo, git, capsys) -> None
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
     hook(repo, "pre-commit", "printf '# hook\\nx = 1\\n' > m.py\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "undone"
     assert "work tree differs" in out["detail"]
-    assert head(git, repo) == pre and (repo / "m.py").read_text() == M
+    assert head(git, repo) == pre and (repo / "m.py").read_text(encoding="utf-8") == M
 
 
 def test_hook_adds_a_file_is_undone(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
     hook(repo, "pre-commit", "echo extra > extra.txt\ngit add extra.txt\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "undone"
     assert "extra.txt" in out["detail"]
@@ -474,11 +506,11 @@ def test_hook_adds_a_file_docs_commit_keeps_the_work(make_repo, git, capsys) -> 
     repo = make_repo({"README.md": "old\n"})
     pre = head(git, repo)
     hook(repo, "pre-commit", "echo extra > extra.txt\ngit add extra.txt\n")
-    (repo / "README.md").write_text("new docs\n")
+    (repo / "README.md").write_text("new docs\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "README.md", ref=None)
     assert code == 1 and out["status"] == "undone"
     assert head(git, repo) == pre
-    assert (repo / "README.md").read_text() == "new docs\n", "docs work kept"
+    assert (repo / "README.md").read_text(encoding="utf-8") == "new docs\n", "docs work kept"
 
 
 def test_hook_rewrites_docs_without_staging_restores_staged_bytes(
@@ -487,21 +519,21 @@ def test_hook_rewrites_docs_without_staging_restores_staged_bytes(
     repo = make_repo({"README.md": "old\n"})
     hook(repo, "pre-commit", "printf 'hooked\\n' > README.md\necho junk > explorer/data/x.txt\n")
     _put(repo, marker)
-    (repo / "explorer/index.html").write_text("a\n")
-    (repo / "README.md").write_text("new docs\n")
+    (repo / "explorer/index.html").write_text("a\n", encoding="utf-8", newline="")
+    (repo / "README.md").write_text("new docs\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "README.md", "explorer", ref=None)
     assert code == 1 and out["status"] == "undone", out
-    assert (repo / "README.md").read_text() == "new docs\n"
+    assert (repo / "README.md").read_text(encoding="utf-8") == "new docs\n"
     hook_file = repo / "explorer/data/x.txt"
     assert not hook_file.exists(), "a file the hook made under the list is removed"
-    assert (repo / "explorer/index.html").read_text() == "a\n"
+    assert (repo / "explorer/index.html").read_text(encoding="utf-8") == "a\n"
 
 
 def test_hook_edits_another_modules_file_s4(make_repo, git, capsys) -> None:
     repo = make_repo({"a/m.py": M, "b/n.py": N})
     hook(repo, "pre-commit", "printf 'y = 5\\n' > b/n.py\n")
-    (repo / "a/m.py").write_text(M_COMMENTED)
-    (repo / "b/n.py").write_text(N_COMMENTED)
+    (repo / "a/m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "b/n.py").write_text(N_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "a/m.py")
     assert code == 0 and out["status"] == "ok"
     assert out["strays"] == ["b/n.py"], "the damage to another module is reported"
@@ -513,28 +545,30 @@ def test_hook_exits_nonzero(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
     hook(repo, "pre-commit", "echo 'lint failed' >&2\nexit 1\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "commit-failed"
     assert "pre-commit" in out["detail"] and "lint failed" in out["git_output"]
     assert head(git, repo) == pre and staged(git, repo) == ""
-    assert (repo / "m.py").read_text() == M_COMMENTED and out["restored"] == []
+    assert (repo / "m.py").read_text(encoding="utf-8") == M_COMMENTED and out["restored"] == []
 
 
 def test_hook_fixes_then_fails_s3_minor2(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": 'S = "a"\n'})
     hook(repo, "pre-commit", "printf 'S = \"b\"\\n' > m.py\nexit 1\n")
-    (repo / "m.py").write_text('# Why.\nS = "a"\n')
+    (repo / "m.py").write_text('# Why.\nS = "a"\n', encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "commit-failed"
     assert out["restored"] == ["m.py"]
-    assert (repo / "m.py").read_text() == '# Why.\nS = "a"\n', "the verified bytes are back"
+    assert (repo / "m.py").read_text(encoding="utf-8") == '# Why.\nS = "a"\n', (
+        "the verified bytes are back"
+    )
 
 
 def test_skip_hooks_bypasses_hook(make_repo, capsys) -> None:
     repo = make_repo({"m.py": M})
     hook(repo, "pre-commit", "exit 1\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py", extra=("--skip-hooks",))
     assert code == 0 and out["status"] == "ok"
 
@@ -544,7 +578,7 @@ def test_signing_failure_is_not_called_a_hook_minor3(make_repo, git, capsys) -> 
     git(repo, "config", "commit.gpgsign", "true")
     git(repo, "config", "gpg.program", "false")
     hook(repo, "pre-commit", "exit 0\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "commit-failed"
     assert "sign" in out["detail"] and "hooks ran" not in out["detail"], out
@@ -559,8 +593,7 @@ def test_commit_failure_with_absolute_hooks_path(make_repo, git, tmp_path) -> No
     repo = make_repo({"m.py": M})
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    (hooks / "commit-msg").write_text("#!/bin/sh\nexit 1\n")
-    (hooks / "commit-msg").chmod(0o755)
+    write_hook(hooks / "commit-msg", "#!/bin/sh\nexit 1\n")
     git(repo, "config", "core.hooksPath", str(hooks))
     assert "commit-msg" in commit_mod._commit_failure(repo, "x", skip_hooks=False)
 
@@ -569,14 +602,14 @@ def test_undo_keeps_other_modules_edits(make_repo, git, capsys) -> None:
     repo = make_repo({"a/m.py": M, "b/n.py": N, "c/new_dir_keep.py": N})
     pre = head(git, repo)
     hook(repo, "pre-commit", "printf 'x = 9\\n' > a/m.py\ngit add a/m.py\n")
-    (repo / "a/m.py").write_text(M_COMMENTED)
-    (repo / "b/n.py").write_text(N_COMMENTED)
-    (repo / "c/untracked.py").write_text("z = 1\n")
+    (repo / "a/m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "b/n.py").write_text(N_COMMENTED, encoding="utf-8", newline="")
+    (repo / "c/untracked.py").write_text("z = 1\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "a/m.py")
     assert code == 1 and out["status"] == "undone"
     assert head(git, repo) == pre
-    assert (repo / "b/n.py").read_text() == N_COMMENTED
-    assert (repo / "c/untracked.py").read_text() == "z = 1\n"
+    assert (repo / "b/n.py").read_text(encoding="utf-8") == N_COMMENTED
+    assert (repo / "c/untracked.py").read_text(encoding="utf-8") == "z = 1\n"
     assert out["strays"] == []
 
 
@@ -601,7 +634,7 @@ def test_undo_of_restore_commit_for_a_deleted_file_b4_minor5(
 def test_undo_restore_failure_is_stop(make_repo, git, capsys, monkeypatch) -> None:
     repo = make_repo({"m.py": M})
     hook(repo, "pre-commit", "printf 'x = 9\\n' > m.py\ngit add m.py\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
 
     def fail(*args: Any) -> list[str]:
         raise commit_mod.GitError("could not restore m.py")
@@ -613,7 +646,7 @@ def test_undo_restore_failure_is_stop(make_repo, git, capsys, monkeypatch) -> No
 
 def test_restore_reports_what_it_cannot_fix(make_repo, git, monkeypatch) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_CHANGED)
+    (repo / "m.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     monkeypatch.setattr(commit_mod, "_differs", lambda *a: ["m.py"])
     with pytest.raises(commit_mod.GitError, match="could not restore"):
         commit_mod._restore(repo, head(git, repo), ["m.py"])
@@ -625,7 +658,7 @@ GUARD = '[ -n "$INNER" ] && exit 0\nexport INNER=1\n'
 def test_hook_makes_its_own_commit_is_stop(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M})
     hook(repo, "post-commit", GUARD + "git commit -q --allow-empty --no-verify -m sneaky\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "stop"
     assert git(repo, "log", "-1", "--format=%s").strip() == "sneaky", "history was not touched"
@@ -634,7 +667,7 @@ def test_hook_makes_its_own_commit_is_stop(make_repo, git, capsys) -> None:
 def test_failed_commit_that_moved_head_is_stop(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M})
     hook(repo, "pre-commit", GUARD + "git commit -q --allow-empty --no-verify -m sneaky\nexit 1\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "stop" and "HEAD moved" in out["detail"]
 
@@ -660,12 +693,12 @@ def test_backstop_ignores_attributes_in_unrelated_ignored_dirs(
     commit_files(repo, {"m.py": M_COMMENTED}, "docs")
     pkg = repo / "node_modules" / "pkg"
     pkg.mkdir(parents=True)
-    (pkg / ".gitattributes").write_text("* text eol=crlf\n")
+    (pkg / ".gitattributes").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
     assert code == 0 and out["ok"], out
     # The same file in a directory that holds a judged path is refused.
     commit_files(repo, {"src/n.py": M}, "add n")
-    (repo / "src" / ".gitattributes").write_text("* text eol=crlf\n")
+    (repo / "src" / ".gitattributes").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
     with open(repo / ".git" / "info" / "exclude", "a") as fh:
         fh.write("src/.gitattributes\n")
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
@@ -683,7 +716,7 @@ def test_backstop_catches_code_change(make_repo, git, commit_files, capsys) -> N
 
 def test_backstop_catches_dirty_tree(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "stray.md").write_text("x\n")
+    (repo / "stray.md").write_text("x\n", encoding="utf-8", newline="")
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", head(git, repo))
     assert code == 1 and out["status"] == ["?? stray.md"]
 
@@ -723,6 +756,7 @@ def test_backstop_runs_as_module(make_repo, git) -> None:
         ["python3", "-m", "document_repo", "backstop", "--repo", str(repo), "--base", ""],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(src)},
     )
     assert proc.returncode == 2 and "Traceback" not in proc.stderr
@@ -749,7 +783,7 @@ def test_git_failures_raise_git_error(make_repo) -> None:
 def test_hook_deleting_another_file_is_a_stray(make_repo, capsys) -> None:
     repo = make_repo({"m.py": M, "other.py": N})
     hook(repo, "pre-commit", "rm other.py\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 0 and out["strays"] == ["other.py"], out
 
@@ -760,8 +794,8 @@ def test_hook_deleting_another_file_is_a_stray(make_repo, capsys) -> None:
 def test_no_content_check_refuses_source_edit_i1(make_repo, git, capsys) -> None:
     repo = make_repo({"a/m.py": M, "b/n.py": N})
     pre = head(git, repo)
-    (repo / "a/m.py").write_text("x = 999\n")
-    (repo / "b/n.py").write_text(N_COMMENTED)
+    (repo / "a/m.py").write_text("x = 999\n", encoding="utf-8", newline="")
+    (repo / "b/n.py").write_text(N_COMMENTED, encoding="utf-8", newline="")
     git(repo, "add", "b/n.py")
     code, out = commit(capsys, repo, "a/m.py", ref=None)
     assert code == 2 and "a/m.py" in out["_err"] and "--no-content-check" in out["_err"], out
@@ -783,13 +817,13 @@ def test_no_content_check_refuses_gitlink_i1(make_repo, git, capsys) -> None:
     sub = repo / "sub"
     sub.mkdir()
     git(sub, "init", "-q", "-b", "main")
-    (sub / "s.txt").write_text("1\n")
+    (sub / "s.txt").write_text("1\n", encoding="utf-8", newline="")
     git(sub, "add", "s.txt")
     git(sub, "commit", "-q", "-m", "one")
     git(repo, "add", "sub")
     git(repo, "commit", "-q", "-m", "add gitlink")
     pre = head(git, repo)
-    (sub / "s.txt").write_text("2\n")
+    (sub / "s.txt").write_text("2\n", encoding="utf-8", newline="")
     git(sub, "commit", "-q", "-am", "two")
     code, out = commit(capsys, repo, "sub", ref=None)
     assert code == 2 and "sub" in out["_err"], out
@@ -798,7 +832,7 @@ def test_no_content_check_refuses_gitlink_i1(make_repo, git, capsys) -> None:
 
 def test_no_content_check_ok_detail_says_not_checked_i1(make_repo, capsys) -> None:
     repo = make_repo({"README.md": "old\n"})
-    (repo / "README.md").write_text("new\n")
+    (repo / "README.md").write_text("new\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "README.md", ref=None)
     assert code == 0 and out["status"] == "ok"
     assert out["detail"] == "committed (content not checked: docs only)"
@@ -810,12 +844,15 @@ def test_no_content_check_hook_adds_source_under_listed_dir_is_undone_i1(
     repo = make_repo({"docs/a.md": "old\n"})
     pre = head(git, repo)
     hook(repo, "pre-commit", "printf 'x = 1\\n' > docs/x.py\ngit add docs/x.py\n")
-    (repo / "docs/a.md").write_text("new\n")
+    (repo / "docs/a.md").write_text("new\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "docs", ref=None)
     assert code == 1 and out["status"] == "undone", out
     assert "docs/x.py" in out["detail"]
     assert head(git, repo) == pre
-    assert not (repo / "docs/x.py").exists() and (repo / "docs/a.md").read_text() == "new\n"
+    assert (
+        not (repo / "docs/x.py").exists()
+        and (repo / "docs/a.md").read_text(encoding="utf-8") == "new\n"
+    )
 
 
 def test_corrupt_index_after_commit_is_stop_i2(make_repo, git, capsys) -> None:
@@ -824,7 +861,7 @@ def test_corrupt_index_after_commit_is_stop_i2(make_repo, git, capsys) -> None:
     pre = head(git, repo)
     hook(repo, "pre-commit", "printf 'x = 9\\n' > m.py\ngit add m.py\n")
     hook(repo, "post-commit", ": > .git/index\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "stop", out
     assert out["pre"] == pre and out["sha"] and "after git commit ran" in out["detail"]
@@ -833,8 +870,8 @@ def test_corrupt_index_after_commit_is_stop_i2(make_repo, git, capsys) -> None:
 def test_exception_after_commit_is_stop_and_undone_i2(make_repo, git, capsys, monkeypatch) -> None:
     repo = make_repo({"m.py": M, "other.py": N})
     pre = head(git, repo)
-    (repo / "m.py").write_text(M_COMMENTED)
-    (repo / "other.py").write_text(N_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "other.py").write_text(N_COMMENTED, encoding="utf-8", newline="")
 
     # The precheck runs verify_file; the post-commit proof (committed_proof) is interrupted.
     def flaky(*args: Any, **kwargs: Any) -> Any:
@@ -846,15 +883,15 @@ def test_exception_after_commit_is_stop_and_undone_i2(make_repo, git, capsys, mo
     assert "killed by the Bash timeout" in out["detail"] and "undone" in out["detail"]
     assert out["pre"] == pre and out["sha"] != pre
     assert head(git, repo) == pre and staged(git, repo) == ""
-    assert (repo / "m.py").read_text() == M, "with a ref the change is dropped"
-    assert (repo / "other.py").read_text() == N_COMMENTED
+    assert (repo / "m.py").read_text(encoding="utf-8") == M, "with a ref the change is dropped"
+    assert (repo / "other.py").read_text(encoding="utf-8") == N_COMMENTED
 
 
 def test_exception_after_failed_commit_is_stop_i2(make_repo, git, capsys, monkeypatch) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
     hook(repo, "pre-commit", "exit 1\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
 
     def boom(*args: Any) -> list[str]:
         raise OSError("disk full")
@@ -867,7 +904,7 @@ def test_exception_after_failed_commit_is_stop_i2(make_repo, git, capsys, monkey
 
 def test_undo_failure_in_emergency_is_reported_i2(make_repo, git, capsys, monkeypatch) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
 
     def flaky(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("verifier crashed")
@@ -885,7 +922,7 @@ def test_undo_failure_in_emergency_is_reported_i2(make_repo, git, capsys, monkey
 def test_error_before_commit_is_exit_2_status_error_i2(make_repo, git, capsys, monkeypatch) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
 
     def boom(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("verifier crashed")
@@ -899,17 +936,24 @@ def test_error_before_commit_is_exit_2_status_error_i2(make_repo, git, capsys, m
 def test_emit_non_utf8_text_minor1(capsysbinary) -> None:
     from document_repo.cli import emit
 
-    emit({"p": os.fsdecode(b"\xff.md")})
+    # "\udcff" is what os.fsdecode(b"\xff") gives on POSIX; written out so it runs on Windows too,
+    # where the file system encoding has no surrogateescape and that call raises.
+    emit({"p": "\udcff.md"})
     assert b'"\xff.md"' in capsysbinary.readouterr().out
 
 
 def test_emit_non_utf8_text_to_file_minor1(tmp_path) -> None:
     from document_repo.cli import emit
 
-    emit({"p": os.fsdecode(b"\xff.md")}, tmp_path / "o.json")
+    emit({"p": "\udcff.md"}, tmp_path / "o.json")
     assert b'"\xff.md"' in (tmp_path / "o.json").read_bytes()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a non-UTF-8 path cannot be a Windows command-line argument: the command line is "
+    "UTF-16, so the lone surrogate fails in CreateProcess before git or the tool sees it",
+)
 def test_non_utf8_path_deletion_reports_json_minor1(make_repo, git, capsysbinary) -> None:
     repo = make_repo({"keep.md": "k\n"})
     blob = git(repo, "hash-object", "-w", "keep.md").strip()
@@ -956,7 +1000,7 @@ def test_path_through_in_repo_symlink_exit_2_minor3(make_repo, git, capsys) -> N
     (repo / "a/bl").symlink_to("../b")
     git(repo, "add", "a/bl")
     git(repo, "commit", "-q", "-m", "link")
-    (repo / "b/n.py").write_text(N_COMMENTED)
+    (repo / "b/n.py").write_text(N_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "a/bl/n.py")
     assert code == 2 and "symlink" in out["_err"], out
 
@@ -966,19 +1010,19 @@ def test_path_inside_submodule_exit_2_minor3(make_repo, git, capsys) -> None:
     sub = repo / "sub"
     (sub / "a").mkdir(parents=True)
     git(sub, "init", "-q", "-b", "main")
-    (sub / "a/m.py").write_text(M)
+    (sub / "a/m.py").write_text(M, encoding="utf-8", newline="")
     git(sub, "add", "a/m.py")
     git(sub, "commit", "-q", "-m", "one")
     git(repo, "add", "sub")
     git(repo, "commit", "-q", "-m", "add gitlink")
-    (sub / "a/m.py").write_text(M_COMMENTED)
+    (sub / "a/m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "sub/a/m.py")
     assert code == 2 and "sub/a/m.py" in out["_err"], out
 
 
 def test_case_mismatched_path_exit_2_minor3(make_repo, capsys) -> None:
     repo = make_repo({"a/m.py": M})
-    (repo / "a/m.py").write_text(M_COMMENTED)
+    (repo / "a/m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "A/M.py")
     assert code == 2, out
 
@@ -986,7 +1030,7 @@ def test_case_mismatched_path_exit_2_minor3(make_repo, capsys) -> None:
 def test_directory_git_knows_nothing_under_exit_2_minor3(make_repo, capsys) -> None:
     repo = make_repo({".gitignore": "*.log\n", "m.py": M})
     (repo / "logs").mkdir()
-    (repo / "logs/x.log").write_text("log\n")
+    (repo / "logs/x.log").write_text("log\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "logs", ref=None)
     assert code == 2 and "git knows no file" in out["_err"], out
 
@@ -996,7 +1040,7 @@ def test_nfd_spelling_of_a_path_commits_minor4(make_repo, git, capsys) -> None:
 
     repo = make_repo({"keep.md": "k\n"})
     nfd = unicodedata.normalize("NFD", "café.md")
-    (repo / nfd).write_text("docs\n")
+    (repo / nfd).write_text("docs\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, nfd, ref=None)
     assert code == 0 and out["status"] == "ok", out
     assert len(out["paths"]) == 1
@@ -1009,7 +1053,7 @@ def test_verify_against_must_be_an_ancestor_minor5(make_repo, git, commit_files,
     side = commit_files(repo, {"m.py": "x = 7\n"}, "side")
     git(repo, "switch", "-q", RUN_BRANCH)
     pre = head(git, repo)
-    (repo / "m.py").write_text("x = 7\n")
+    (repo / "m.py").write_text("x = 7\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py", ref=side)
     assert code == 2 and "ancestor" in out["_err"], out
     assert head(git, repo) == pre
@@ -1019,7 +1063,7 @@ def test_stop_reports_the_old_head_minor6(make_repo, git, capsys) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
     hook(repo, "post-commit", GUARD + "git commit -q --allow-empty --no-verify -m sneaky\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "stop" and out["pre"] == pre, out
 
@@ -1027,7 +1071,7 @@ def test_stop_reports_the_old_head_minor6(make_repo, git, capsys) -> None:
 def test_directory_deletion_is_staged_minor10(make_repo, git, capsys) -> None:
     repo = make_repo({"docs/old.md": "x\n", "docs/new.md": "y\n"})
     (repo / "docs/old.md").unlink()
-    (repo / "docs/new.md").write_text("z\n")
+    (repo / "docs/new.md").write_text("z\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "docs", ref=None)
     assert code == 0 and out["paths"] == ["docs/new.md", "docs/old.md"], out
     assert git(repo, "ls-files", "docs") == "docs/new.md\n"
@@ -1039,7 +1083,7 @@ def test_exception_with_foreign_commit_on_head_leaves_history_i2(
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
     hook(repo, "post-commit", GUARD + "git commit -q --allow-empty --no-verify -m sneaky\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
 
     def boom(*args: Any) -> Any:
         raise RuntimeError("checks crashed")
@@ -1060,28 +1104,28 @@ def test_wrong_case_directory_untracked_doc_is_refused_not_deleted_r2i1(
     it. On a case-sensitive one the path does not exist. Either way: exit 2, file kept."""
     repo = make_repo({"a/m.py": M})
     pre = head(git, repo)
-    (repo / "a/new.md").write_text("new docs\n")
+    (repo / "a/new.md").write_text("new docs\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "A/new.md", ref=None)
     assert code == 2, out
-    assert (repo / "a/new.md").read_text() == "new docs\n"
+    assert (repo / "a/new.md").read_text(encoding="utf-8") == "new docs\n"
     assert head(git, repo) == pre and staged(git, repo) == ""
 
 
 def test_wrong_case_directory_tracked_doc_is_refused_r2i1(make_repo, git, capsys) -> None:
     repo = make_repo({"a/doc.md": "old\n"})
-    (repo / "a/doc.md").write_text("new\n")
+    (repo / "a/doc.md").write_text("new\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "A/doc.md", ref=None)
     assert code == 2, out
-    assert (repo / "a/doc.md").read_text() == "new\n"
+    assert (repo / "a/doc.md").read_text(encoding="utf-8") == "new\n"
     assert git(repo, "status", "--porcelain") == " M a/doc.md\n"
 
 
 def test_wrong_case_directory_ref_mode_is_refused_r2i1(make_repo, git, capsys) -> None:
     repo = make_repo({"a/m.py": M})
-    (repo / "a/m.py").write_text(M_COMMENTED)
+    (repo / "a/m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "A/m.py")
     assert code == 2, out
-    assert (repo / "a/m.py").read_text() == M_COMMENTED
+    assert (repo / "a/m.py").read_text(encoding="utf-8") == M_COMMENTED
 
 
 def test_on_disk_spelling_mismatch_message_r2i1(make_repo, monkeypatch) -> None:
@@ -1098,7 +1142,7 @@ def test_on_disk_spelling_mismatch_message_r2i1(make_repo, monkeypatch) -> None:
 def test_restore_never_unlinks_a_misspelled_path_r2i1(make_repo, git, monkeypatch) -> None:
     repo = make_repo({"keep.md": "k\n"})
     (repo / "a").mkdir()
-    (repo / "a/new.md").write_text("x\n")
+    (repo / "a/new.md").write_text("x\n", encoding="utf-8", newline="")
     real_listdir = os.listdir
     monkeypatch.setattr(
         commit_mod.os, "listdir", lambda p: ["A" if n == "a" else n for n in real_listdir(p)]
@@ -1112,7 +1156,7 @@ def test_undo_os_error_reports_the_bad_commit_r2m1(make_repo, git, capsys, monke
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
     hook(repo, "pre-commit", "printf 'x = 9\\n' > m.py\ngit add m.py\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
 
     def fail(*args: Any) -> list[str]:
         raise PermissionError("c is read-only")
@@ -1128,7 +1172,7 @@ def test_undo_os_error_reports_the_bad_commit_r2m1(make_repo, git, capsys, monke
 def test_interrupt_during_git_commit_is_stop_r2m4(make_repo, git, capsys, monkeypatch) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     real = commit_mod._run
 
     def interrupted(top: Path, *args: str, **kw: Any) -> Any:
@@ -1153,7 +1197,7 @@ def test_undo_failure_before_reset_says_head_may_hold_it_r2m1(
 ) -> None:
     repo = make_repo({"m.py": M})
     hook(repo, "pre-commit", "printf 'x = 9\\n' > m.py\ngit add m.py\n")
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     real_resolve = commit_mod._resolve_commit
 
     def fail(*args: Any) -> list[str]:
@@ -1172,9 +1216,13 @@ def test_undo_failure_before_reset_says_head_may_hold_it_r2m1(
 
 # --- round 3: a hook that reformats the explorer's JSON ------------------------------------------
 
+#: This Python as a hook (a ``sh`` script) can run it: forward slashes, quoted. A bare Windows
+#: path loses every backslash to the shell.
+PY = shlex.quote(Path(sys.executable).as_posix())
+
 REFORMAT_JSON = (
     "for f in $(git diff --cached --name-only --diff-filter=AM | grep '\\.json$'); do\n"
-    f'  {sys.executable} -c "import json,sys;p=sys.argv[1];d=json.load(open(p));'
+    f'  {PY} -c "import json,sys;p=sys.argv[1];d=json.load(open(p));'
     'open(p,\'w\').write(json.dumps(d,indent=4)+\'\\n\')" "$f"; git add "$f"\n'
     "done\n"
 )
@@ -1185,7 +1233,7 @@ def _built_explorer(repo: Path) -> None:
 
     fixture = Path(__file__).parent / "fixtures" / "sample_model.json"
     install_template(TEMPLATE_DIR, repo / "explorer")
-    write_explorer_data(json.loads(fixture.read_text()), repo / "explorer" / "data")
+    write_explorer_data(json.loads(fixture.read_text(encoding="utf-8")), repo / "explorer" / "data")
 
 
 def test_a_hook_that_reformats_json_keeps_the_explorer_ours(make_repo, git, capsys) -> None:
@@ -1206,7 +1254,7 @@ def test_undone_names_the_ownership_failure(make_repo, git, capsys) -> None:
     hook(
         repo,
         "pre-commit",
-        f"{sys.executable} -c \"import json;p='explorer/data/model.json';d=json.load(open(p));"
+        f"{PY} -c \"import json;p='explorer/data/model.json';d=json.load(open(p));"
         "d['meta']['generated_at']='x';open(p,'w').write(json.dumps(d))\"\n"
         "git add explorer/data/model.json\n",
     )
@@ -1223,7 +1271,7 @@ def test_a_failed_index_reset_after_the_commit_is_reported_not_raised(
     make_repo, git, capsys, monkeypatch
 ) -> None:
     repo = make_repo({"README.md": "old\n"})
-    (repo / "README.md").write_text("new\n")
+    (repo / "README.md").write_text("new\n", encoding="utf-8", newline="")
     real = commit_mod._out
     calls = {"reset": 0}
 
@@ -1262,7 +1310,7 @@ def _ignoring_data(repo_files: dict | None = None, rule: str = "data/\n") -> dic
 def test_a_commit_that_would_drop_ignored_explorer_data_is_refused(make_repo, git, capsys) -> None:
     repo = make_repo(_ignoring_data())
     _built_explorer(repo)
-    (repo / "main.py").write_text(M_CHANGED)
+    (repo / "main.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     git(repo, "add", "main.py")  # someone else's staged work: a refusal must leave it staged
     before = _snapshot(git, repo)
     code, out = commit(capsys, repo, "explorer", ref=None)
@@ -1373,7 +1421,7 @@ def test_the_refusal_names_the_file_line_and_pattern_of_the_rule(
         files[where] = rule  # a tracked rule file is not a change under docs/
     repo = make_repo(files)
     if where.startswith(".git/"):
-        (repo / where).write_text(rule)
+        (repo / where).write_text(rule, encoding="utf-8", newline="")
     _put(repo, {"docs/guide.md": "# g2\n", "docs/NOTES.md": "# n\n"})
     code, out = commit(capsys, repo, "docs", ref=None)
     assert code == 2 and f"docs/NOTES.md ({source})" in out["_err"], out
@@ -1381,7 +1429,7 @@ def test_the_refusal_names_the_file_line_and_pattern_of_the_rule(
 
 def test_a_global_excludes_file_is_honoured(make_repo, git, capsys, tmp_path) -> None:
     exclude = tmp_path / "global-ignore"
-    exclude.write_text("data/\n")
+    exclude.write_text("data/\n", encoding="utf-8", newline="")
     repo = make_repo({"main.py": M})
     git(repo, "config", "core.excludesFile", str(exclude))
     _built_explorer(repo)
@@ -1395,7 +1443,7 @@ def test_a_tracked_file_that_matches_a_rule_is_not_left_out(make_repo, git, caps
     _put(repo, {"docs/data/old.md": "old\n"})
     git(repo, "add", "-f", "docs/data/old.md")
     git(repo, "commit", "-q", "-m", "force-added")
-    (repo / "docs/data/old.md").write_text("new\n")
+    (repo / "docs/data/old.md").write_text("new\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "docs", ref=None)
     assert code == 0 and out["paths"] == ["docs/data/old.md"], out
 
@@ -1406,7 +1454,7 @@ def test_an_ignored_source_file_is_not_the_skills_to_carry(make_repo, git, capsy
     # Markdown and the skill's own explorer output are expected in a commit (``is_exempt``).
     repo = make_repo({".gitignore": "local_settings.py\nenv/\n", "src/m.py": M})
     _put(repo, {"src/local_settings.py": "SECRET = 1\n", "src/env/lib/site.py": "x = 1\n"})
-    (repo / "src/m.py").write_text(M_COMMENTED)
+    (repo / "src/m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "src")
     assert code == 0 and out["paths"] == ["src/m.py"], out
 
@@ -1440,7 +1488,7 @@ def test_listing_only_files_never_asks_git_about_ignored_files(
         raise AssertionError(f"unexpected scan: {args}")
 
     repo = make_repo(_ignoring_data({"a/m.py": M}))
-    (repo / "a/m.py").write_text(M_COMMENTED)
+    (repo / "a/m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     monkeypatch.setattr(commit_mod, "_stream", boom)
     code, out = commit(capsys, repo, "a/m.py")
     assert code == 0 and out["status"] == "ok", out
@@ -1455,7 +1503,7 @@ def test_a_git_failure_while_looking_for_ignored_files_commits_nothing(
 
     repo = make_repo(_ignoring_data())
     _built_explorer(repo)
-    (repo / "main.py").write_text(M_CHANGED)
+    (repo / "main.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     git(repo, "add", "main.py")
     before = _snapshot(git, repo)
     monkeypatch.setattr(commit_mod, "_stream", fail)
@@ -1618,7 +1666,7 @@ def test_the_suggested_negation_line_is_the_one_that_works(
     repo = make_repo(
         {"main.py": M, "docs/guide.md": "# g\n", rule_file: rule, left_out_path: "# x\n"}
     )
-    (repo / "docs/guide.md").write_text("# g2\n")
+    (repo / "docs/guide.md").write_text("# g2\n", encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "docs", ref=None)
     assert code == 2, out
     assert _suggestion(out["_err"]) == expected, out["_err"]
@@ -1679,14 +1727,14 @@ def test_rule_in_place_looks_for_the_pattern_in_its_file(
     make_repo, rule: str, present: bool
 ) -> None:
     repo = make_repo({".gitignore": "# c\ndata/\n*.log \n", "main.py": M})
-    (repo / ".git/info/exclude").write_text("secret/\n")
+    (repo / ".git/info/exclude").write_text("secret/\n", encoding="utf-8", newline="")
     assert commit_mod.rule_in_place(repo, rule) is present
 
 
 def test_rule_in_place_reads_an_absolute_source(make_repo, tmp_path) -> None:
     repo = make_repo({"main.py": M})
     exclude = tmp_path / "global-ignore"
-    exclude.write_text("data/\n")
+    exclude.write_text("data/\n", encoding="utf-8", newline="")
     assert commit_mod.rule_in_place(repo, f"{exclude}:1:data/")
     assert not commit_mod.rule_in_place(repo, f"{exclude}:1:other/")
 
@@ -1709,7 +1757,11 @@ def test_rule_in_place_survives_a_file_that_is_not_text(make_repo) -> None:
 
 def _run_build(capsys, repo: Path, template: Path) -> None:
     model = repo.parent / "model.json"
-    model.write_text((Path(__file__).parent / "fixtures" / "sample_model.json").read_text())
+    model.write_text(
+        (Path(__file__).parent / "fixtures" / "sample_model.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+        newline="",
+    )
     code = main(
         [
             "build",
@@ -1750,7 +1802,11 @@ def test_keep_local_with_a_committed_app_leaves_a_clean_tree_and_a_passing_backs
     # A later run on a newer template: the app files change, the data stays local.
     newer = tmp_path / "newer-template"
     shutil.copytree(TEMPLATE_DIR, newer)
-    (newer / "app.js").write_text((newer / "app.js").read_text() + "\n// newer template\n")
+    (newer / "app.js").write_text(
+        (newer / "app.js").read_text(encoding="utf-8") + "\n// newer template\n",
+        encoding="utf-8",
+        newline="",
+    )
     before = _explorer_status(capsys, repo)
     assert before["explorer"] == "ours" and before["kept_local"] is None
     assert before["incomplete"] == [
@@ -1796,7 +1852,9 @@ def test_a_partial_build_in_a_kept_local_explorer_recovers_with_the_command_it_n
     _run_build(capsys, repo, TEMPLATE_DIR)
     assert run(capsys, "keep-local", "--repo", str(repo))[0] == 0
     # write_explorer_data replaced model.json and stopped: the old state no longer matches.
-    (repo / "explorer/data/model.json").write_text('{"half": "written"}\n')
+    (repo / "explorer/data/model.json").write_text(
+        '{"half": "written"}\n', encoding="utf-8", newline=""
+    )
     model = repo.parent / "model.json"
     code = main(
         ["build", "--model", str(model), "--explorer-dir", str(repo / "explorer")]
@@ -1823,7 +1881,7 @@ def test_a_global_excludes_file_named_gitignore_is_not_taken_for_one_in_the_tree
     # dirname("/home/me/.gitignore") is not a directory of the repository.
     exclude = tmp_path / "home" / ".gitignore"
     exclude.parent.mkdir()
-    exclude.write_text("NOTES.md\n")
+    exclude.write_text("NOTES.md\n", encoding="utf-8", newline="")
     repo = make_repo({"main.py": M, "docs/guide.md": "# g\n"})
     git(repo, "config", "core.excludesFile", str(exclude))
     _put(repo, {"docs/guide.md": "# g2\n", "docs/NOTES.md": "# n\n"})
@@ -1876,7 +1934,9 @@ def test_backstop_judges_the_commit_not_a_hidden_work_tree(
     repo = make_repo({"m.py": "def f():\n    return 1\n"})
     base = head(git, repo)
     commit_files(repo, {"m.py": "def f():\n    return 2\n"}, "change")
-    (repo / "m.py").write_text("# a comment\ndef f():\n    return 1\n")
+    (repo / "m.py").write_text(
+        "# a comment\ndef f():\n    return 1\n", encoding="utf-8", newline=""
+    )
     git(repo, "update-index", flag, "m.py")
     assert git(repo, "status", "--porcelain") == ""
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
@@ -1917,7 +1977,7 @@ def test_backstop_fails_a_path_changed_only_in_the_work_tree(
     # committed to judge, so it fails rather than being skipped (even if status were blind).
     repo = make_repo({"m.py": M})
     base = head(git, repo)
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     real_out = commit_mod._out
     monkeypatch.setattr(
         commit_mod, "_out", lambda top, *a: "" if a[0] == "status" else real_out(top, *a)
@@ -1939,7 +1999,7 @@ def test_post_commit_proof_judges_the_committed_blob(make_repo, git, capsys, mon
         + "printf 'x = 2\\n' > m.py && git add m.py\n"
         + "printf '# Why: x is the answer.\\nx = 1\\n' > m.py\n",
     )
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     real_changed = commit_mod._changed
     calls: list[int] = []
 
@@ -1961,7 +2021,7 @@ def test_post_commit_proof_refuses_a_flagged_path(
 ) -> None:
     # A path git is told not to look at cannot have its work tree trusted: refuse it.
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     real_paths = commit_mod._paths
 
     def flag_on_diff_tree(top: Path, *args: str) -> list[str]:
@@ -1985,7 +2045,7 @@ def test_backstop_fails_a_passing_commit_whose_work_tree_differs_unseen(
     repo = make_repo({"m.py": M})
     base = head(git, repo)
     commit_files(repo, {"m.py": M_COMMENTED}, "docs")
-    (repo / "m.py").write_text(M_CHANGED)
+    (repo / "m.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     real_out = commit_mod._out
     monkeypatch.setattr(
         commit_mod, "_out", lambda top, *a: "" if a[0] == "status" else real_out(top, *a)
@@ -2020,7 +2080,7 @@ def test_backstop_fails_a_crlf_commit_hidden_by_untracked_eol_crlf(
     repo = make_repo({"m.sh": SH})
     base = head(git, repo)
     commit_files(repo, {"m.sh": SH_COMMENTED.replace("\n", "\r\n").encode()}, "change")
-    (repo / ".gitattributes").write_text("* text eol=crlf\n")
+    (repo / ".gitattributes").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
     _exclude(repo, ".gitattributes")
     _recheckout(git, repo, "m.sh")
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
@@ -2040,11 +2100,14 @@ def test_backstop_fails_under_info_attributes(make_repo, git, commit_files, caps
     repo = make_repo({"m.sh": SH})
     base = head(git, repo)
     commit_files(repo, {"m.sh": SH_COMMENTED.replace("\n", "\r\n").encode()}, "change")
-    (repo / ".git" / "info" / "attributes").write_text("* text=auto eol=crlf\n")
+    (repo / ".git" / "info" / "attributes").write_text(
+        "* text=auto eol=crlf\n", encoding="utf-8", newline=""
+    )
     _recheckout(git, repo, "m.sh")
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
     assert code == 1 and not out["ok"], out
-    assert "info/attributes sets rules" in json.dumps(out["verify"]), out
+    details = [r["detail"].replace(os.sep, "/") for r in out["verify"]]
+    assert any("info/attributes sets rules" in d for d in details), out
 
 
 def test_backstop_fails_a_last_line_crlf_change(make_repo, git, commit_files, capsys) -> None:
@@ -2052,7 +2115,7 @@ def test_backstop_fails_a_last_line_crlf_change(make_repo, git, commit_files, ca
     repo = make_repo({"m.sh": SH})
     base = head(git, repo)
     commit_files(repo, {"m.sh": SH_COMMENTED[:-1].encode() + b"\r\n"}, "change")
-    (repo / ".gitattributes").write_text("* text=auto eol=crlf\n")
+    (repo / ".gitattributes").write_text("* text=auto eol=crlf\n", encoding="utf-8", newline="")
     _exclude(repo, ".gitattributes")
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
     assert code == 1 and not out["ok"], out
@@ -2080,7 +2143,9 @@ def test_backstop_refuses_an_untracked_ignored_gitattributes_over_a_judged_path(
     repo = make_repo({"vendor/m.py": M})
     base = head(git, repo)
     commit_files(repo, {"vendor/m.py": M_COMMENTED}, "docs")
-    (repo / "vendor" / ".gitattributes").write_text("* text eol=crlf\n")
+    (repo / "vendor" / ".gitattributes").write_text(
+        "* text eol=crlf\n", encoding="utf-8", newline=""
+    )
     _exclude(repo, "vendor/.gitattributes")
     code, out = run(capsys, "backstop", "--repo", str(repo), "--base", base)
     assert code == 1 and "vendor/.gitattributes is not tracked" in json.dumps(out), out
@@ -2102,7 +2167,7 @@ def test_precheck_refuses_attributes_outside_the_commit(make_repo, git, capsys) 
     # Review fix 7: the pre-commit precheck refuses what the post-commit proof would.
     repo = make_repo({"other/m.py": M, "other/.gitattributes": "# none\n"})
     git(repo, "update-index", "--assume-unchanged", "other/.gitattributes")
-    (repo / "other" / "m.py").write_text(M_COMMENTED)
+    (repo / "other" / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     pre = head(git, repo)
     code, out = commit(capsys, repo, "other/m.py")
     assert code == 1 and out["status"] == "precheck", out
@@ -2118,7 +2183,7 @@ def test_a_pre_commit_hook_that_outlives_the_commit_timeout_is_stop_with_the_und
 ) -> None:
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     hook(repo, "pre-commit", "sleep 5\n")
     monkeypatch.setattr(gitrun, "COMMIT_TIMEOUT", 1)
     code, out = commit(capsys, repo, "m.py")
@@ -2127,13 +2192,15 @@ def test_a_pre_commit_hook_that_outlives_the_commit_timeout_is_stop_with_the_und
     assert "nothing was committed and the index is empty" in out["detail"], out
     assert head(git, repo) == pre
     assert staged(git, repo) == ""
-    assert (repo / "m.py").read_text() == M_COMMENTED  # the edit is still in the work tree
+    assert (repo / "m.py").read_text(
+        encoding="utf-8"
+    ) == M_COMMENTED  # the edit is still in the work tree
     assert not (repo / ".git" / "index.lock").exists()
 
 
 def test_the_commit_timeout_is_read_when_commit_runs(make_repo, git, capsys, monkeypatch) -> None:
     repo = make_repo({"m.py": M})
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     seen: list[float | None] = []
     real = gitrun.run_git
 
@@ -2193,14 +2260,15 @@ def test_a_hook_that_writes_info_attributes_fails_the_post_commit_proof(
     # The precheck passed before the hook ran; the check after the commit sees what it wrote.
     repo = make_repo({"m.py": M})
     pre = head(git, repo)
-    (repo / "m.py").write_text(M_COMMENTED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     # A rule that changes no byte here, so only the attribute check can catch it.
     hook(repo, "pre-commit", "printf '*.md text\\n' > .git/info/attributes\n")
     code, out = commit(capsys, repo, "m.py")
     assert code == 1 and out["status"] == "undone", out
     assert "attributes outside any commit apply to the committed files" in out["detail"], out
     assert any(
-        r["path"] == "m.py" and "info/attributes sets rules" in r["detail"] for r in out["verify"]
+        r["path"] == "m.py" and "info/attributes sets rules" in r["detail"].replace(os.sep, "/")
+        for r in out["verify"]
     ), out
     assert head(git, repo) == pre
 
@@ -2208,9 +2276,9 @@ def test_a_hook_that_writes_info_attributes_fails_the_post_commit_proof(
 def test_precheck_fails_every_changed_file_on_one_attribute_problem(make_repo, git, capsys) -> None:
     # A modified .gitattributes over one path fails the whole batch, not only that path (D74).
     repo = make_repo({"a/m.py": M, "b/n.py": M, "a/.gitattributes": "# none\n"})
-    (repo / "a" / ".gitattributes").write_text("* text eol=crlf\n")
-    (repo / "a" / "m.py").write_text(M_COMMENTED)
-    (repo / "b" / "n.py").write_text(M_COMMENTED)
+    (repo / "a" / ".gitattributes").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
+    (repo / "a" / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "b" / "n.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     code, out = commit(capsys, repo, "a/m.py", "b/n.py")
     assert code == 1 and out["status"] == "precheck", out
     failed = {r["path"]: r["detail"] for r in out["verify"]}
@@ -2224,8 +2292,8 @@ def test_precheck_runs_the_attribute_check_once_and_hands_it_on(
     import document_repo.verify as verify_mod
 
     repo = make_repo({"a/m.py": M, "b/n.py": M})
-    (repo / "a" / "m.py").write_text(M_COMMENTED)
-    (repo / "b" / "n.py").write_text(M_COMMENTED)
+    (repo / "a" / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "b" / "n.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
     calls: list[object] = []
     real = verify_mod.attribute_source_problem
 
@@ -2385,16 +2453,16 @@ def _mixed_branch(
     repo = make_repo(base_files)
     base = head(git, repo)
     for rel in ("ok.py", "deep/a/b/ok2.py", "we ird.py", "hidden.py", "stale.py", "missing.py"):
-        (repo / rel).write_text(M_COMMENTED)
-    (repo / "asdir.py").write_text(M_COMMENTED)
-    (repo / "code.py").write_text(M_CHANGED)
-    (repo / "mode.sh").write_text(SH_COMMENTED)
+        (repo / rel).write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "asdir.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "code.py").write_text(M_CHANGED, encoding="utf-8", newline="")
+    (repo / "mode.sh").write_text(SH_COMMENTED, encoding="utf-8", newline="")
     (repo / "crlf.sh").write_bytes(SH_COMMENTED.replace("\n", "\r\n").encode())
     (repo / "bin.py").write_bytes(b"x = 1  # \xff\n")
     (repo / "gone.py").unlink()
-    (repo / "new.py").write_text(M_COMMENTED)
-    (repo / "data.xyz").write_text("# x\nx\n")
-    (repo / "db/migrations/001.sql").write_text("-- one\nselect 1;\n")
+    (repo / "new.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "data.xyz").write_text("# x\nx\n", encoding="utf-8", newline="")
+    (repo / "db/migrations/001.sql").write_text("-- one\nselect 1;\n", encoding="utf-8", newline="")
     if sys.platform != "win32":
         (repo / "link.py").unlink()
         (repo / "link.py").symlink_to("ok.py")
@@ -2404,13 +2472,13 @@ def _mixed_branch(
     tip = head(git, repo)
     # After the commit: a flag that hides a code change, a work tree that differs, one gone, and
     # one that is now a directory.
-    (repo / "hidden.py").write_text(M_CHANGED)
+    (repo / "hidden.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     git(repo, "update-index", "--assume-unchanged", "hidden.py")
-    (repo / "stale.py").write_text(M_CHANGED)
+    (repo / "stale.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     (repo / "missing.py").unlink()
     (repo / "asdir.py").unlink()
     (repo / "asdir.py").mkdir()
-    (repo / "asdir.py" / "x").write_text("x\n")
+    (repo / "asdir.py" / "x").write_text("x\n", encoding="utf-8", newline="")
     rels = sorted(p for p in git(repo, "diff", "--name-only", "-z", base, tip).split("\0") if p)
     return repo, base, tip, rels
 
@@ -2452,9 +2520,9 @@ def test_backstop_fails_only_the_files_whose_proof_fails(
 ) -> None:
     repo = make_repo({"m.py": M, "mode.sh": SH, "code.py": M})
     base = head(git, repo)
-    (repo / "m.py").write_text(M_COMMENTED)
-    (repo / "mode.sh").write_text(SH_COMMENTED)
-    (repo / "code.py").write_text(M_CHANGED)
+    (repo / "m.py").write_text(M_COMMENTED, encoding="utf-8", newline="")
+    (repo / "mode.sh").write_text(SH_COMMENTED, encoding="utf-8", newline="")
+    (repo / "code.py").write_text(M_CHANGED, encoding="utf-8", newline="")
     git(repo, "add", "-A")
     git(repo, "update-index", "--chmod=+x", "mode.sh")
     git(repo, "commit", "-q", "-m", "docs")

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import GIT_ENV
+from conftest import GIT_ENV, write_hook
 from document_repo import session
 from document_repo.cli import main
 from document_repo.session import BEGIN_KEYS, END_KEYS, LOCK_FILE, LOCK_KEYS, SessionError
@@ -77,7 +77,7 @@ def _write_lock(repo: Path, **fields: object) -> dict[str, object]:
         "created": "2026-01-01T00:00:00Z",
     }
     record.update(fields)
-    _lock(repo).write_text(json.dumps(record), encoding="utf-8")
+    _lock(repo).write_text(json.dumps(record), encoding="utf-8", newline="")
     return record
 
 
@@ -129,9 +129,7 @@ def _hostile_hooks(repo: Path, git: Callable[..., str], marks: Path) -> dict[str
     markers = {}
     for name in ("post-checkout", "reference-transaction", "post-index-change"):
         markers[name] = marks / f"ran-{name}"
-        path = hooks / name
-        path.write_text(f'#!/bin/sh\necho ran >> "{markers[name].as_posix()}"\n', encoding="utf-8")
-        path.chmod(0o755)
+        write_hook(hooks / name, f'#!/bin/sh\necho ran >> "{markers[name].as_posix()}"\n')
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "hooks")
     git(repo, "config", "core.hooksPath", ".githooks")
@@ -215,7 +213,7 @@ def test_two_concurrent_begins_give_exactly_one_lock(repo: Path, tmp_path: Path)
         )
         for run in runs
     ]  # fmt: skip
-    gate.write_text("go", encoding="utf-8")
+    gate.write_text("go", encoding="utf-8", newline="")
     results = [(p.wait(timeout=120), *p.communicate(timeout=60)) for p in procs]
     codes = sorted(code for code, _, _ in results)
     assert codes == [0, 2], results
@@ -282,8 +280,14 @@ def test_the_loser_names_the_lock_even_when_it_vanished_again(
 @pytest.mark.parametrize(
     ("setup", "message"),
     [
-        (lambda repo, git: (repo / "new.txt").write_text("x"), "not clean (new.txt)"),
-        (lambda repo, git: (repo / "a.py").write_text("y = 2\n"), "not clean (a.py)"),
+        (
+            lambda repo, git: (repo / "new.txt").write_text("x", encoding="utf-8", newline=""),
+            "not clean (new.txt)",
+        ),
+        (
+            lambda repo, git: (repo / "a.py").write_text("y = 2\n", encoding="utf-8", newline=""),
+            "not clean (a.py)",
+        ),
         (lambda repo, git: git(repo, "branch", BRANCH), f"branch {BRANCH} already exists"),
     ],
     ids=["untracked", "modified", "branch-exists"],
@@ -463,7 +467,7 @@ def test_take_over_keeps_the_other_checks(
     capsys: pytest.CaptureFixture[str], repo: Path, run_dir: Path
 ) -> None:
     record = _write_lock(repo, host=session._host())
-    (repo / "dirty.txt").write_text("x")
+    (repo / "dirty.txt").write_text("x", encoding="utf-8", newline="")
     before = _lock(repo).read_bytes()
     code, _, err = _begin(capsys, repo, run_dir, "--take-over", str(record["run_dir"]))
     assert code == 2 and "not clean" in err
@@ -569,7 +573,7 @@ def test_end_abort_refuses_a_dirty_tree(
     capsys: pytest.CaptureFixture[str], repo: Path, run_dir: Path, git: Callable[..., str]
 ) -> None:
     assert _begin(capsys, repo, run_dir)[0] == 0
-    (repo / "a.py").write_text("x = 2\n")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
     code, _, err = _end(capsys, repo, run_dir, "--abort")
     assert code == 2 and "not clean (a.py)" in err, err
     assert _head(git, repo) == f"refs/heads/{BRANCH}" and _lock(repo).exists()

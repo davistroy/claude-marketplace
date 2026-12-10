@@ -17,7 +17,9 @@ def test_python_comments_and_docstrings_pass(make_repo) -> None:
     repo = make_repo({"m.py": BASE_PY})
     (repo / "m.py").write_text(
         '"""Math helpers."""\n\n# Why: keep it simple.\ndef add(a, b):\n'
-        '    """Add two numbers."""\n    return a + b  # sum\n'
+        '    """Add two numbers."""\n    return a + b  # sum\n',
+        encoding="utf-8",
+        newline="",
     )
     r = verify_file(repo, "m.py")
     assert r.ok and r.method == "python-ast", r.detail
@@ -25,27 +27,29 @@ def test_python_comments_and_docstrings_pass(make_repo) -> None:
 
 def test_python_docstring_added_to_pass_body(make_repo) -> None:
     repo = make_repo({"m.py": "def f():\n    pass\n"})
-    (repo / "m.py").write_text('def f():\n    """Doc."""\n    pass\n')
+    (repo / "m.py").write_text('def f():\n    """Doc."""\n    pass\n', encoding="utf-8", newline="")
     assert verify_file(repo, "m.py").ok
 
 
 def test_python_code_change_fails(make_repo) -> None:
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# note\ndef add(a, b):\n    return a - b\n")
+    (repo / "m.py").write_text(
+        "# note\ndef add(a, b):\n    return a - b\n", encoding="utf-8", newline=""
+    )
     r = verify_file(repo, "m.py")
     assert not r.ok and r.method == "python-ast"
 
 
 def test_python_syntax_error_fails(make_repo) -> None:
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("def add(a, b:\n")
+    (repo / "m.py").write_text("def add(a, b:\n", encoding="utf-8", newline="")
     r = verify_file(repo, "m.py")
     assert not r.ok and "parse" in r.detail
 
 
 def test_file_not_in_base_fails(make_repo) -> None:
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "new.py").write_text("x = 1\n")
+    (repo / "new.py").write_text("x = 1\n", encoding="utf-8", newline="")
     r = verify_file(repo, "new.py")
     assert not r.ok and r.method == "none"
 
@@ -69,7 +73,7 @@ SQL = "select 1;\nselect 2;\n"
 )
 def test_sql_comment_only_passes(make_repo, after: str) -> None:
     repo = make_repo({"q.sql": SQL})
-    (repo / "q.sql").write_text(after)
+    (repo / "q.sql").write_text(after, encoding="utf-8", newline="")
     r = verify_file(repo, "q.sql")
     assert r.ok and r.method == "comment-lines", r.detail
 
@@ -88,14 +92,16 @@ def test_sql_comment_only_passes(make_repo, after: str) -> None:
 def test_sql_negative_cases_fail(make_repo, after: str, needle: str) -> None:
     # Negative tests: a guard that cannot fail is worse than none (repo rule).
     repo = make_repo({"q.sql": SQL})
-    (repo / "q.sql").write_text(after)
+    (repo / "q.sql").write_text(after, encoding="utf-8", newline="")
     r = verify_file(repo, "q.sql")
     assert not r.ok and needle in r.detail, r.detail
 
 
 def test_shell_code_added_fails(make_repo) -> None:
     repo = make_repo({"run.sh": "#!/bin/sh\necho a\n"})
-    (repo / "run.sh").write_text("#!/bin/sh\n# say a\necho a\necho b\n")
+    (repo / "run.sh").write_text(
+        "#!/bin/sh\n# say a\necho a\necho b\n", encoding="utf-8", newline=""
+    )
     assert not verify_file(repo, "run.sh").ok
 
 
@@ -116,17 +122,17 @@ def test_changed_files(make_repo, marker) -> None:
             "b.py": "y = 1\n",
         }
     )
-    (repo / "a.py").write_text("# c\nx = 1\n")
-    (repo / "README.md").write_text("# r2\n")
-    (repo / "explorer/app.js").write_text("y\n")
+    (repo / "a.py").write_text("# c\nx = 1\n", encoding="utf-8", newline="")
+    (repo / "README.md").write_text("# r2\n", encoding="utf-8", newline="")
+    (repo / "explorer/app.js").write_text("y\n", encoding="utf-8", newline="")
     assert changed_files(repo, "HEAD") == ["a.py"]
 
 
 def test_cli_verify_exit_codes(make_repo, capsys) -> None:
     repo = make_repo({"a.py": "x = 1\n", "b.py": "y = 1\n"})
-    (repo / "a.py").write_text("# ok\nx = 1\n")
+    (repo / "a.py").write_text("# ok\nx = 1\n", encoding="utf-8", newline="")
     assert main(["verify", "--repo", str(repo), "a.py"]) == 0
-    (repo / "b.py").write_text("y = 2\n")
+    (repo / "b.py").write_text("y = 2\n", encoding="utf-8", newline="")
     capsys.readouterr()
     assert main(["verify", "--repo", str(repo), "--changed"]) == 1
     results = json.loads(capsys.readouterr().out)
@@ -141,14 +147,14 @@ def test_cli_verify_needs_files_or_changed(make_repo) -> None:
 # Fail-closed branches the brief's tests do not reach.
 def test_python_base_that_does_not_parse_fails(make_repo) -> None:
     repo = make_repo({"m.py": "def add(a, b:\n"})
-    (repo / "m.py").write_text("# note\ndef add(a, b:\n")
+    (repo / "m.py").write_text("# note\ndef add(a, b:\n", encoding="utf-8", newline="")
     r = verify_file(repo, "m.py")
     assert not r.ok and r.method == "python-ast" and "base version does not parse" in r.detail
 
 
 def test_non_utf8_base_fails(make_repo) -> None:
     repo = make_repo({"q.sql": b"select '\xe9';\n"})
-    (repo / "q.sql").write_text("-- note\nselect 1;\n", encoding="utf-8")
+    (repo / "q.sql").write_text("-- note\nselect 1;\n", encoding="utf-8", newline="")
     r = verify_file(repo, "q.sql")
     assert not r.ok and r.method == "none" and "UTF-8" in r.detail
 
@@ -968,18 +974,18 @@ def _changed_repo(make_repo, marker):
             ".gitignore": "ignored.py\nbuild/\n",
         }
     )
-    (repo / "package.json").write_text('{"a": 1}\n')
-    (repo / "a.rb").write_text("# c\nx = 1\n")
-    (repo / "README.md").write_text("# r2\n")
-    (repo / "docs/x.md").write_text("# x2\n")
-    (repo / "explorer/app.js").write_text("y\n")
-    (repo / "explorer/data/model.js").write_text("var m;\n")
+    (repo / "package.json").write_text('{"a": 1}\n', encoding="utf-8", newline="")
+    (repo / "a.rb").write_text("# c\nx = 1\n", encoding="utf-8", newline="")
+    (repo / "README.md").write_text("# r2\n", encoding="utf-8", newline="")
+    (repo / "docs/x.md").write_text("# x2\n", encoding="utf-8", newline="")
+    (repo / "explorer/app.js").write_text("y\n", encoding="utf-8", newline="")
+    (repo / "explorer/data/model.js").write_text("var m;\n", encoding="utf-8", newline="")
     (repo / "gone.py").unlink()
-    (repo / "conftest.py").write_text("import pytest\n")
-    (repo / "ignored.py").write_text("i = 1\n")
+    (repo / "conftest.py").write_text("import pytest\n", encoding="utf-8", newline="")
+    (repo / "ignored.py").write_text("i = 1\n", encoding="utf-8", newline="")
     (repo / "build").mkdir()
-    (repo / "build/out.js").write_text("o\n")
-    (repo / "notes.txt").write_text("n\n")
+    (repo / "build/out.js").write_text("o\n", encoding="utf-8", newline="")
+    (repo / "notes.txt").write_text("n\n", encoding="utf-8", newline="")
     return repo
 
 
@@ -1151,12 +1157,16 @@ def test_changed_files_lists_non_markdown_text_files(make_repo) -> None:
             "docs/GUIDE.MD": "# g\n",
         }
     )
-    (repo / "requirements.txt").write_text("requests==2.0\nevil-pkg\n")
-    (repo / "CMakeLists.txt").write_text("project(x)\nadd_compile_definitions(EVIL)\n")
-    (repo / "docs/page.mdx").write_text("import X from './evil'\n")
-    (repo / "docs/index.rst").write_text("Title\n.. include:: x\n")
-    (repo / "README.md").write_text("# r2\n")
-    (repo / "docs/GUIDE.MD").write_text("# g2\n")
+    (repo / "requirements.txt").write_text(
+        "requests==2.0\nevil-pkg\n", encoding="utf-8", newline=""
+    )
+    (repo / "CMakeLists.txt").write_text(
+        "project(x)\nadd_compile_definitions(EVIL)\n", encoding="utf-8", newline=""
+    )
+    (repo / "docs/page.mdx").write_text("import X from './evil'\n", encoding="utf-8", newline="")
+    (repo / "docs/index.rst").write_text("Title\n.. include:: x\n", encoding="utf-8", newline="")
+    (repo / "README.md").write_text("# r2\n", encoding="utf-8", newline="")
+    (repo / "docs/GUIDE.MD").write_text("# g2\n", encoding="utf-8", newline="")
     assert changed_files(repo, "HEAD") == [
         "CMakeLists.txt",
         "docs/index.rst",
@@ -1178,7 +1188,7 @@ def test_executable_bit_added_fails(make_repo) -> None:
     import os
 
     repo = make_repo({"run.sh": "echo a\n"})
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     os.chmod(repo / "run.sh", 0o755)
     r = verify_file(repo, "run.sh")
     assert not r.ok and "file mode changed" in r.detail, (r.method, r.detail)
@@ -1205,7 +1215,7 @@ def test_unchanged_executable_bit_passes(make_repo, git) -> None:
     os.chmod(repo / "run.sh", 0o755)
     git(repo, "add", "run.sh")
     git(repo, "commit", "-q", "-m", "exec")
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     r = verify_file(repo, "run.sh")
     assert r.ok, (r.method, r.detail)
 
@@ -1217,7 +1227,7 @@ def test_executable_bit_ignored_when_git_ignores_it(make_repo, git) -> None:
     repo = make_repo({"run.sh": "echo a\n"})
     git(repo, "config", "core.fileMode", "false")
     os.chmod(repo / "run.sh", 0o755)
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     r = verify_file(repo, "run.sh")
     assert r.ok, (r.method, r.detail)
 
@@ -1233,7 +1243,7 @@ def test_executable_bit_staged_with_filemode_false_fails(make_repo, git, stage) 
     # commit would ship it. lstat sees a plain file; git sees 100644 -> 100755.
     repo = make_repo({"run.sh": "echo a\n"})
     git(repo, "config", "core.fileMode", "false")
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     git(repo, *stage, "run.sh")
     r = verify_file(repo, "run.sh")
     assert not r.ok and "file mode changed" in r.detail, (r.method, r.detail)
@@ -1245,7 +1255,7 @@ def test_executable_bit_chmod_with_filemode_false_passes(make_repo, git) -> None
 
     repo = make_repo({"run.sh": "echo a\n"})
     git(repo, "config", "core.fileMode", "false")
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     os.chmod(repo / "run.sh", 0o755)
     assert git(repo, "diff", "HEAD", "--raw", "--", "run.sh").count("100755") == 0
     r = verify_file(repo, "run.sh")
@@ -1258,10 +1268,14 @@ def test_executable_bit_staged_only_fails_by_default(make_repo, git) -> None:
     import os
 
     repo = make_repo({"run.sh": "echo a\n"})
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     git(repo, "add", "--chmod=+x", "run.sh")
     os.chmod(repo / "run.sh", 0o644)  # the work tree is a plain file again
-    assert git(repo, "diff", "HEAD", "--raw", "--", "run.sh").split()[:2] == [":100644", "100644"]
+    # Where git trusts the file system's mode bits it sees the work tree as plain. Where it does
+    # not (core.fileMode=false, which git init sets on Windows), it reports the index's mode.
+    trusts_modes = git(repo, "config", "--bool", "core.fileMode").strip() == "true"
+    seen = "100644" if trusts_modes else "100755"
+    assert git(repo, "diff", "HEAD", "--raw", "--", "run.sh").split()[:2] == [":100644", seen]
     r = verify_file(repo, "run.sh")
     assert not r.ok and "file mode changed" in r.detail, (r.method, r.detail)
 
@@ -1274,7 +1288,7 @@ def test_executable_bit_dropped_in_index_only_fails(make_repo, git) -> None:
     os.chmod(repo / "run.sh", 0o755)
     git(repo, "add", "run.sh")
     git(repo, "commit", "-q", "-m", "exec")
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     git(repo, "update-index", "--chmod=-x", "run.sh")
     assert os.stat(repo / "run.sh").st_mode & 0o100  # the work tree still has the bit
     r = verify_file(repo, "run.sh")
@@ -1284,7 +1298,7 @@ def test_executable_bit_dropped_in_index_only_fails(make_repo, git) -> None:
 def test_file_removed_from_index_fails(make_repo, git) -> None:
     # "git rm --cached" leaves the work-tree file and drops it from the next commit.
     repo = make_repo({"run.sh": "echo a\n"})
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     git(repo, "rm", "-q", "--cached", "run.sh")
     r = verify_file(repo, "run.sh")
     assert not r.ok and "file mode changed" in r.detail, (r.method, r.detail)
@@ -1296,7 +1310,7 @@ def test_mode_check_treats_the_path_literally(make_repo, git) -> None:
 
     repo = make_repo({"a[1].sh": "echo a\n", "a1.sh": "echo a\n"})
     os.chmod(repo / "a1.sh", 0o755)
-    (repo / "a[1].sh").write_text("# Say a.\necho a\n")
+    (repo / "a[1].sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     r = verify_file(repo, "a[1].sh")
     assert r.ok, (r.method, r.detail)
 
@@ -1307,7 +1321,7 @@ def test_mode_check_fails_closed_when_git_diff_fails(make_repo, monkeypatch) -> 
     from document_repo import verify as verify_mod
 
     repo = make_repo({"run.sh": "echo a\n"})
-    (repo / "run.sh").write_text("# Say a.\necho a\n")
+    (repo / "run.sh").write_text("# Say a.\necho a\n", encoding="utf-8", newline="")
     real = verify_mod.run_git
 
     def broken_diff(top, *args, **kwargs):
@@ -1349,24 +1363,24 @@ def test_symlink_in_base_fails(make_repo, git) -> None:
 # D5: --repo may be any directory in the work tree; paths are relative to its top level.
 def test_changed_files_from_a_subdirectory_lists_the_whole_repo(make_repo) -> None:
     repo = make_repo({"sub/s.py": "q = 1\n", "a.py": "x = 1\n"})
-    (repo / "a.py").write_text("# c\nx = 1\n")
+    (repo / "a.py").write_text("# c\nx = 1\n", encoding="utf-8", newline="")
     (repo / "newdir").mkdir()
-    (repo / "newdir/n.py").write_text("n = 1\n")
+    (repo / "newdir/n.py").write_text("n = 1\n", encoding="utf-8", newline="")
     assert changed_files(repo / "sub", "HEAD") == ["a.py", "newdir/n.py"]
 
 
 def test_verify_file_from_a_subdirectory_uses_toplevel_paths(make_repo) -> None:
     repo = make_repo({"sub/s.py": "q = 1\n", "a.py": "x = 1\n"})
-    (repo / "a.py").write_text("# c\nx = 1\n")
+    (repo / "a.py").write_text("# c\nx = 1\n", encoding="utf-8", newline="")
     r = verify_file(repo / "sub", "a.py")
     assert r.ok and r.method == "python-ast", (r.method, r.detail)
 
 
 def test_cli_verify_changed_from_a_subdirectory(make_repo, capsys) -> None:
     repo = make_repo({"sub/s.py": "q = 1\n", "a.py": "x = 1\n"})
-    (repo / "a.py").write_text("# c\nx = 1\n")
+    (repo / "a.py").write_text("# c\nx = 1\n", encoding="utf-8", newline="")
     (repo / "newdir").mkdir()
-    (repo / "newdir/n.py").write_text("n = 1\n")
+    (repo / "newdir/n.py").write_text("n = 1\n", encoding="utf-8", newline="")
     capsys.readouterr()
     assert main(["verify", "--repo", str(repo / "sub"), "--changed"]) == 1
     results = {r["path"]: r["ok"] for r in json.loads(capsys.readouterr().out)}
@@ -1374,7 +1388,7 @@ def test_cli_verify_changed_from_a_subdirectory(make_repo, capsys) -> None:
 
 
 def test_verify_file_outside_a_git_work_tree_fails(tmp_path) -> None:
-    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8", newline="")
     r = verify_file(tmp_path, "a.py")
     assert not r.ok and r.method == "none" and "git work tree" in r.detail, (r.method, r.detail)
 
@@ -1528,8 +1542,8 @@ def test_the_exempt_set_is_read_from_the_template_directory(tmp_path: Path, mark
 
 def test_a_target_file_under_explorer_is_verified(make_repo, marker) -> None:
     repo = make_repo({"explorer/app.py": "x = 1\n", "explorer/app.js": "var a;\n"})
-    (repo / "explorer/app.py").write_text("x = 2\n")
-    (repo / "explorer/app.js").write_text("var b;\n")
+    (repo / "explorer/app.py").write_text("x = 2\n", encoding="utf-8", newline="")
+    (repo / "explorer/app.js").write_text("var b;\n", encoding="utf-8", newline="")
     # No trusted state.json: the target's own app.js is judged despite its name.
     assert changed_files(repo, "HEAD") == ["explorer/app.js", "explorer/app.py"]
     _put(repo, marker)
@@ -1541,7 +1555,9 @@ def test_a_target_file_under_explorer_is_verified(make_repo, marker) -> None:
 def test_target_code_under_explorer_data_is_verified(make_repo, marker) -> None:
     # r2/p3: the target's own explorer/data/loader.js, with or without a trusted state.
     repo = make_repo({"explorer/data/loader.js": "export const f = () => 1;\n"})
-    (repo / "explorer/data/loader.js").write_text("export const f = () => 2;\n")
+    (repo / "explorer/data/loader.js").write_text(
+        "export const f = () => 2;\n", encoding="utf-8", newline=""
+    )
     assert changed_files(repo, "HEAD") == ["explorer/data/loader.js"]
     _put(repo, marker)
     assert "explorer/data/loader.js" in changed_files(repo, "HEAD")
@@ -1550,7 +1566,7 @@ def test_target_code_under_explorer_data_is_verified(make_repo, marker) -> None:
 def test_a_stray_under_explorer_data_is_verified(make_repo, marker) -> None:
     # r2/p4: a new file next to the data a build writes is judged, and fails as not in base.
     repo = make_repo(dict(marker))
-    (repo / "explorer/data/x.js").write_text("x\n")
+    (repo / "explorer/data/x.js").write_text("x\n", encoding="utf-8", newline="")
     assert changed_files(repo, "HEAD") == ["explorer/data/x.js"]
     assert not verify_file(repo, "explorer/data/x.js").ok
 
@@ -1578,7 +1594,9 @@ def test_a_crlf_checkout_keeps_the_explorer_exempt(make_repo, git, tmp_path) -> 
     repo = make_repo({"main.py": "x = 1\n"})
     install_template(TEMPLATE_DIR, repo / "explorer")
     fixture = Path(__file__).parent / "fixtures" / "sample_model.json"
-    write_explorer_data(_json.loads(fixture.read_text()), repo / "explorer" / "data")
+    write_explorer_data(
+        _json.loads(fixture.read_text(encoding="utf-8")), repo / "explorer" / "data"
+    )
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "explorer")
     git(repo, "config", "core.autocrlf", "true")
@@ -1598,7 +1616,10 @@ def test_a_crlf_checkout_keeps_the_explorer_exempt(make_repo, git, tmp_path) -> 
 def _two_commits(make_repo, commit_files, rel: str, before: str, after: str):
     repo = make_repo({rel: before})
     base = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
     head = commit_files(repo, {rel: after}, "edit")
     return repo, base, head
@@ -1606,7 +1627,7 @@ def _two_commits(make_repo, commit_files, rel: str, before: str, after: str):
 
 def test_verify_blobs_passes_a_committed_comment(make_repo, commit_files) -> None:
     repo, base, head = _two_commits(make_repo, commit_files, "m.py", BASE_PY, "# c\n" + BASE_PY)
-    (repo / "m.py").write_text("x = 'the work tree is not read'\n")
+    (repo / "m.py").write_text("x = 'the work tree is not read'\n", encoding="utf-8", newline="")
     r = verify_blobs(repo, base, head, "m.py")
     assert r.ok and r.method == "python-ast", r.detail
 
@@ -1614,7 +1635,9 @@ def test_verify_blobs_passes_a_committed_comment(make_repo, commit_files) -> Non
 def test_verify_blobs_fails_a_committed_code_change(make_repo, commit_files) -> None:
     after = BASE_PY.replace("a + b", "a - b")
     repo, base, head = _two_commits(make_repo, commit_files, "m.py", BASE_PY, after)
-    (repo / "m.py").write_text("# c\n" + BASE_PY)  # a comment-only work tree changes nothing
+    (repo / "m.py").write_text(
+        "# c\n" + BASE_PY, encoding="utf-8", newline=""
+    )  # a comment-only work tree changes nothing
     assert not verify_blobs(repo, base, head, "m.py").ok
 
 
@@ -1709,7 +1732,10 @@ def _store_raw(repo: Path, rel: str, data: bytes) -> str:
         check=True,
     )
     return subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
 
 
@@ -1738,30 +1764,38 @@ def _exclude(repo: Path, line: str) -> None:
 
 
 def _attr_info(repo: Path, git, monkeypatch) -> None:
-    (repo / ".git" / "info" / "attributes").write_text("* text=auto eol=crlf\n")
+    (repo / ".git" / "info" / "attributes").write_text(
+        "* text=auto eol=crlf\n", encoding="utf-8", newline=""
+    )
 
 
 def _attr_untracked_ignored(repo: Path, git, monkeypatch) -> None:
-    (repo / ".gitattributes").write_text("* text=auto eol=crlf\n")
+    (repo / ".gitattributes").write_text("* text=auto eol=crlf\n", encoding="utf-8", newline="")
     _exclude(repo, ".gitattributes")
 
 
 def _attr_untracked_in_subdir(repo: Path, git, monkeypatch) -> None:
-    (repo / "sub" / ".gitattributes").write_text("*.sh text eol=crlf\n")
+    (repo / "sub" / ".gitattributes").write_text(
+        "*.sh text eol=crlf\n", encoding="utf-8", newline=""
+    )
 
 
 def _attr_other_case(repo: Path, git, monkeypatch) -> None:
-    (repo / "sub" / ".GitAttributes").write_text("*.sh text eol=crlf\n")
+    (repo / "sub" / ".GitAttributes").write_text(
+        "*.sh text eol=crlf\n", encoding="utf-8", newline=""
+    )
 
 
 def _attr_modified(repo: Path, git, monkeypatch) -> None:
-    (repo / ".gitattributes").write_text("# none yet\n* text eol=crlf\n")
+    (repo / ".gitattributes").write_text(
+        "# none yet\n* text eol=crlf\n", encoding="utf-8", newline=""
+    )
 
 
 def _attr_staged(repo: Path, git, monkeypatch) -> None:
-    (repo / ".gitattributes").write_text("* text eol=crlf\n")
+    (repo / ".gitattributes").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
     git(repo, "add", ".gitattributes")
-    (repo / ".gitattributes").write_text("# none yet\n")
+    (repo / ".gitattributes").write_text("# none yet\n", encoding="utf-8", newline="")
 
 
 def _attr_assume_unchanged(repo: Path, git, monkeypatch) -> None:
@@ -1775,13 +1809,13 @@ def _attr_skip_worktree(repo: Path, git, monkeypatch) -> None:
 def _attr_global(repo: Path, git, monkeypatch) -> None:
     home = repo.parent / "xdg"
     (home / "git").mkdir(parents=True)
-    (home / "git" / "attributes").write_text("* text eol=crlf\n")
+    (home / "git" / "attributes").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
 
 
 def _attr_config_file(repo: Path, git, monkeypatch) -> None:
-    (repo.parent / "attrs").write_text("* text eol=crlf\n")
+    (repo.parent / "attrs").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
     git(repo, "config", "core.attributesFile", str(repo.parent / "attrs"))
 
 
@@ -1829,9 +1863,13 @@ def test_attribute_sources_outside_the_commit_are_refused(
 
 def test_committed_attributes_and_comment_only_info_file_pass(make_repo, git, commit_files) -> None:
     repo = make_repo({".gitattributes": "* text=auto\n", "sub/m.sh": SH})
+    # text=auto checks out with core.eol, which is CRLF on Windows; the test writes LF files.
+    git(repo, "config", "core.eol", "lf")
     base = git(repo, "rev-parse", "HEAD").strip()
     head = commit_files(repo, {"sub/m.sh": SH_COMMENTED}, "docs")
-    (repo / ".git" / "info" / "attributes").write_text("# nothing here\n\n")
+    (repo / ".git" / "info" / "attributes").write_text(
+        "# nothing here\n\n", encoding="utf-8", newline=""
+    )
     assert verify_blobs(repo, base, head, "sub/m.sh").ok
     assert verify_file(repo, "sub/m.sh", base).ok
 
@@ -1852,13 +1890,13 @@ def test_attribute_check_falls_back_when_git_var_is_missing(make_repo, git, monk
     monkeypatch.setattr(verify_mod, "_git_plain", no_var)
     monkeypatch.delenv("GIT_ATTR_NOSYSTEM", raising=False)
     files = verify_mod._outside_attr_files(repo)
-    assert files is not None and any(str(f) == "/etc/gitattributes" for f in files)
+    assert files is not None and any(f.as_posix() == "/etc/gitattributes" for f in files)
     monkeypatch.setenv("GIT_ATTR_NOSYSTEM", "1")
-    (repo.parent / "attrs").write_text("* -text\n")
+    (repo.parent / "attrs").write_text("* -text\n", encoding="utf-8", newline="")
     git(repo, "config", "core.attributesFile", str(repo.parent / "attrs"))
     files = verify_mod._outside_attr_files(repo)
     assert files is not None and repo.parent / "attrs" in files
-    assert not any(str(f) == "/etc/gitattributes" for f in files)
+    assert not any(f.as_posix() == "/etc/gitattributes" for f in files)
     why = verify_mod.attribute_source_problem(repo, "m.sh")
     assert why and "attrs sets rules" in why, why
 
@@ -1870,7 +1908,9 @@ def test_attribute_check_whole_repo(make_repo, git, monkeypatch) -> None:
     assert verify_mod.attribute_source_problem(repo) is None
     assert verify_mod.attribute_source_problem(repo, "gone/dir/x.sh") is None
     (repo / "deep" / "er").mkdir(parents=True)
-    (repo / "deep" / "er" / ".gitattributes").write_text("* text eol=crlf\n")
+    (repo / "deep" / "er" / ".gitattributes").write_text(
+        "* text eol=crlf\n", encoding="utf-8", newline=""
+    )
     _exclude(repo, "deep/")
     why = verify_mod.attribute_source_problem(repo)
     assert why and "deep/er/.gitattributes is not tracked" in why, why
@@ -1907,7 +1947,7 @@ def test_verify_refuses_a_comment_in_a_migration(make_repo, commit_files, git, r
     body = "create table t (id int);\n"
     repo = make_repo({rel: body})
     base = git(repo, "rev-parse", "HEAD").strip()
-    (repo / rel).write_text("-- Creates t.\n" + body)
+    (repo / rel).write_text("-- Creates t.\n" + body, encoding="utf-8", newline="")
     r = verify_file(repo, rel)
     assert not r.ok and "migration" in r.detail, r.detail
     head = commit_files(repo, {rel: "-- Creates t.\n" + body}, "docs")
@@ -1935,7 +1975,7 @@ def test_verify_file_never_passes_when_a_helper_times_out(make_repo, monkeypatch
     from document_repo.gitrun import GitTimeout
 
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
     assert verify_file(repo, "m.py").ok  # the control: it passes with git answering
     monkeypatch.setattr(verify_mod, helper, _timeout)
     with pytest.raises(GitTimeout):
@@ -1963,7 +2003,7 @@ def test_cli_verify_exits_2_and_reports_nothing_when_a_helper_times_out(
     from document_repo import verify as verify_mod
 
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
     monkeypatch.setattr(verify_mod, helper, _timeout)
     assert main(["verify", "--repo", str(repo), "m.py"]) == 2
     out = capsys.readouterr()
@@ -1972,7 +2012,7 @@ def test_cli_verify_exits_2_and_reports_nothing_when_a_helper_times_out(
 
 def test_cli_verify_changed_exits_2_when_listing_times_out(make_repo, hang_git, capsys) -> None:
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
     hang_git("diff")
     assert main(["verify", "--repo", str(repo), "--changed"]) == 2
     out = capsys.readouterr()
@@ -2006,7 +2046,7 @@ def test_verify_file_fails_closed_when_the_runner_times_out(make_repo, hang_git)
     from document_repo.gitrun import GitTimeout
 
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
     hang_git("ls-tree")  # the mode and size read, before the base text is read
     with pytest.raises(GitTimeout):
         verify_file(repo, "m.py")
@@ -2052,7 +2092,7 @@ def test_attribute_file_check_fails_closed_when_ls_files_fails(make_repo, monkey
     from document_repo import verify as verify_mod
 
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
     real = verify_mod.run_git
 
     def broken(top, *args, **kwargs):
@@ -2099,12 +2139,13 @@ def _count_attr_checks(monkeypatch) -> list[object]:
 
 def test_verify_file_without_attrs_checked_runs_its_own_check(make_repo, monkeypatch) -> None:
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
-    (repo / ".git" / "info" / "attributes").write_text("*.md text\n")
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
+    (repo / ".git" / "info" / "attributes").write_text("*.md text\n", encoding="utf-8", newline="")
     calls = _count_attr_checks(monkeypatch)
     for kwargs in ({}, {"attrs_checked": frozenset({"other.py"})}, {"top": repo}):
         r = verify_file(repo, "m.py", **kwargs)
-        assert not r.ok and "info/attributes sets rules" in r.detail, (kwargs, r.detail)
+        detail = r.detail.replace(os.sep, "/")
+        assert not r.ok and "info/attributes sets rules" in detail, (kwargs, r.detail)
     assert calls == ["m.py", "m.py", "m.py"]
     # A caller's batch that passed m.py is trusted for this step: no second check.
     assert verify_file(repo, "m.py", top=repo, attrs_checked=frozenset({"m.py"})).ok
@@ -2115,7 +2156,7 @@ def test_verify_file_with_top_does_not_ask_git_for_it(make_repo, monkeypatch) ->
     import document_repo.verify as verify_mod
 
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
 
     def refuse(repo: Path) -> Path | None:
         raise AssertionError("toplevel asked again")
@@ -2129,7 +2170,7 @@ def test_verify_files_checks_attributes_once(make_repo, monkeypatch) -> None:
 
     repo = make_repo({"a/m.py": BASE_PY, "b/n.py": BASE_PY, "a/.gitattributes": "# none\n"})
     for rel in ("a/m.py", "b/n.py"):
-        (repo / rel).write_text("# c\n" + BASE_PY)
+        (repo / rel).write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
     calls = _count_attr_checks(monkeypatch)
     assert all(r.ok for r in verify_files(repo, ["a/m.py", "b/n.py"]))
     assert calls == [["a/m.py", "b/n.py"]]
@@ -2142,11 +2183,11 @@ def test_verify_files_fails_every_file_on_a_modified_gitattributes(make_repo, gi
 
     repo = make_repo({"a/m.py": BASE_PY, "b/n.py": BASE_PY, "a/.gitattributes": "# none\n"})
     for rel in ("a/m.py", "b/n.py"):
-        (repo / rel).write_text("# c\n" + BASE_PY)
-    (repo / "a" / ".gitattributes").write_text("* text eol=crlf\n")
+        (repo / rel).write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
+    (repo / "a" / ".gitattributes").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
     if staged:
         git(repo, "add", "a/.gitattributes")
-        (repo / "a" / ".gitattributes").write_text("# none\n")
+        (repo / "a" / ".gitattributes").write_text("# none\n", encoding="utf-8", newline="")
     results = verify_files(repo, ["a/m.py", "b/n.py", "c.bin"])
     assert [r.ok for r in results] == [False, False, False]
     assert all("a/.gitattributes differs from HEAD" in r.detail for r in results[:2])
@@ -2184,7 +2225,7 @@ def test_attribute_check_batches_in_chunks(make_repo, monkeypatch) -> None:
     for args in seen:
         spec = args[args.index("--") + 1 :]
         assert spec and (len(spec) == 1 or sum(len(p) + 1 for p in spec) <= 40), args
-    (repo / "d5" / ".gitattributes").write_text("* text eol=crlf\n")
+    (repo / "d5" / ".gitattributes").write_text("* text eol=crlf\n", encoding="utf-8", newline="")
     why = verify_mod.attribute_source_problem(repo, rels)
     assert why and "d5/.gitattributes differs from HEAD" in why, why
 
@@ -2193,7 +2234,7 @@ def test_attribute_file_check_fails_closed_when_diff_fails(make_repo, monkeypatc
     from document_repo import verify as verify_mod
 
     repo = make_repo({"m.py": BASE_PY, ".gitattributes": "# none\n"})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
     real = verify_mod._git_plain
 
     def broken(top, *args):
@@ -2212,10 +2253,10 @@ def test_attribute_file_check_refuses_an_unmerged_gitattributes(make_repo, git) 
 
     repo = make_repo({"m.py": BASE_PY, ".gitattributes": "# base\n"})
     git(repo, "checkout", "-q", "-b", "side")
-    (repo / ".gitattributes").write_text("# side\n")
+    (repo / ".gitattributes").write_text("# side\n", encoding="utf-8", newline="")
     git(repo, "commit", "-q", "-am", "side")
     git(repo, "checkout", "-q", "main")
-    (repo / ".gitattributes").write_text("# main\n")
+    (repo / ".gitattributes").write_text("# main\n", encoding="utf-8", newline="")
     git(repo, "commit", "-q", "-am", "main")
     # Merge through the fixture, which carries a committer identity: git 2.56 refuses a merge
     # with no identity before touching the index, which left nothing unmerged and the check
@@ -2482,7 +2523,7 @@ def test_verify_file_refuses_an_over_cap_work_tree_file_before_reading_it(
     from document_repo import verify as verify_mod
 
     repo = make_repo({"a.sh": "echo 1\n"})
-    (repo / "a.sh").write_text("# c\necho 1\n")  # 11 bytes
+    (repo / "a.sh").write_text("# c\necho 1\n", encoding="utf-8", newline="")  # 11 bytes
     _cap(monkeypatch, 11)
     assert verify_file(repo, "a.sh").ok  # at the cap: judged
     _cap(monkeypatch, 10)
@@ -2506,7 +2547,7 @@ def test_verify_file_refuses_a_work_tree_file_that_grows_past_the_cap(
     from document_repo import verify as verify_mod
 
     repo = make_repo({"a.sh": "echo 1\n"})
-    (repo / "a.sh").write_text("# c\necho 1\n")
+    (repo / "a.sh").write_text("# c\necho 1\n", encoding="utf-8", newline="")
     _cap(monkeypatch, 10)
     real = os_mod.lstat
 
@@ -2523,7 +2564,7 @@ def test_verify_file_refuses_an_over_cap_base_before_reading_it(make_repo, monke
     from document_repo import verify as verify_mod
 
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
     _cap(monkeypatch, len(BASE_PY) + 4)
     assert verify_file(repo, "m.py").ok
     _cap(monkeypatch, len(BASE_PY) - 1)
@@ -2536,8 +2577,8 @@ def test_python_has_the_lower_cap(make_repo, monkeypatch) -> None:
     from document_repo import verify as verify_mod
 
     repo = make_repo({"m.py": BASE_PY, "a.sh": "echo 1\n"})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
-    (repo / "a.sh").write_text("# c\necho 1\n")
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
+    (repo / "a.sh").write_text("# c\necho 1\n", encoding="utf-8", newline="")
     monkeypatch.setattr(verify_mod, "MAX_BYTES", 1000)
     monkeypatch.setattr(verify_mod, "MAX_PYTHON_BYTES", 5)
     assert verify_file(repo, "a.sh").ok
@@ -2550,7 +2591,7 @@ def test_python_has_the_lower_cap(make_repo, monkeypatch) -> None:
 
 def test_verify_file_reports_a_missing_base_before_its_size(make_repo, monkeypatch) -> None:
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "new.py").write_text("# c\n" * 100)
+    (repo / "new.py").write_text("# c\n" * 100, encoding="utf-8", newline="")
     _cap(monkeypatch, 5)
     r = verify_file(repo, "new.py")
     assert not r.ok and r.detail == "file is not in HEAD (or is not UTF-8)", r.detail
@@ -2563,7 +2604,7 @@ def test_verify_file_holds_a_failed_size_read_until_the_mode_check(make_repo, mo
     from document_repo.gitrun import GitError
 
     repo = make_repo({"m.py": BASE_PY})
-    (repo / "m.py").write_text("# c\n" + BASE_PY)
+    (repo / "m.py").write_text("# c\n" + BASE_PY, encoding="utf-8", newline="")
 
     def broken(*args, **kwargs):
         raise GitError("git ls-tree failed: boom", "ls-tree")
@@ -2727,7 +2768,7 @@ def test_limits_imports_neither_verify_nor_traps() -> None:
 
     import document_repo.limits as limits_mod
 
-    tree = ast_mod.parse(Path(limits_mod.__file__).read_text())
+    tree = ast_mod.parse(Path(limits_mod.__file__).read_text(encoding="utf-8"))
     imported = {
         node.module or ""
         for node in ast_mod.walk(tree)

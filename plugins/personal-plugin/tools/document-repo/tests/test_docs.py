@@ -321,7 +321,7 @@ def test_in_repo_symlinked_directory_is_written_through(tmp_path: Path) -> None:
     (tmp_path / "real").mkdir()
     (tmp_path / "docs").symlink_to("real")
     upsert_file(tmp_path / "docs" / "GLOSSARY.md", "a", "gen")
-    assert (tmp_path / "real" / "GLOSSARY.md").read_text().count("gen") == 1
+    assert (tmp_path / "real" / "GLOSSARY.md").read_text(encoding="utf-8").count("gen") == 1
 
 
 @needs_symlinks
@@ -347,11 +347,11 @@ def _outside_layout(tmp_path: Path) -> tuple[Path, Path]:
 def test_symlink_out_of_the_repo_is_refused(tmp_path: Path) -> None:
     # The review's PoC: README.md -> ../shared/x appended the section to the shared file.
     repo, shared = _outside_layout(tmp_path)
-    (shared / "x").write_text("# Shared\n")
+    (shared / "x").write_text("# Shared\n", encoding="utf-8", newline="")
     (repo / "README.md").symlink_to("../shared/x")
     with pytest.raises(ValueError, match="outside the work tree"):
         upsert_file(repo / "README.md", "a", "gen")
-    assert (shared / "x").read_text() == "# Shared\n"
+    assert (shared / "x").read_text(encoding="utf-8") == "# Shared\n"
 
 
 @needs_symlinks
@@ -428,7 +428,7 @@ def test_explicit_repo_must_be_a_top_level_that_holds_the_file(tmp_path: Path) -
     with pytest.raises(ValueError, match="not under"):
         upsert_file(shared / "README.md", "a", "gen", repo=repo)
     upsert_file(repo / "README.md", "a", "gen", repo=repo)
-    assert "gen" in (repo / "README.md").read_text()
+    assert "gen" in (repo / "README.md").read_text(encoding="utf-8")
 
 
 @needs_symlinks
@@ -437,18 +437,18 @@ def test_cli_refuses_a_link_out_of_the_repo_with_exit_2(
 ) -> None:
     repo, shared = _outside_layout(tmp_path)
     _begin(repo)
-    (shared / "x").write_text("# Shared\n")
+    (shared / "x").write_text("# Shared\n", encoding="utf-8", newline="")
     (repo / "README.md").symlink_to("../shared/x")
     content = tmp_path / "c.md"
-    content.write_text("Hello")
+    content.write_text("Hello", encoding="utf-8", newline="")
     assert _cli(repo / "README.md", "overview", content) == 2
     assert "outside the work tree" in capsys.readouterr().err
     argv = ["--repo", str(repo)]
     assert _cli(repo / "README.md", "overview", content, *argv) == 2
-    assert (shared / "x").read_text() == "# Shared\n"
+    assert (shared / "x").read_text(encoding="utf-8") == "# Shared\n"
     (repo / "README.md").unlink()
     assert _cli(repo / "README.md", "overview", content, *argv) == 0
-    assert "Hello" in (repo / "README.md").read_text()
+    assert "Hello" in (repo / "README.md").read_text(encoding="utf-8")
 
 
 # --- 5. No overlapping or nested sections -----------------------------------------------------
@@ -517,7 +517,7 @@ def test_body_lines_use_the_file_eol(original: str, eol: str) -> None:
 def test_upsert_file_creates_parents(tmp_path: Path) -> None:
     target = tmp_path / "docs" / "GLOSSARY.md"
     upsert_file(target, "glossary", "Terms")
-    assert "Terms" in target.read_text()
+    assert "Terms" in target.read_text(encoding="utf-8")
 
 
 def test_non_utf8_file_raises_value_error(tmp_path: Path) -> None:
@@ -562,11 +562,13 @@ def _cli(target: Path, section: str, content: Path, *extra: str) -> int:
 
 def test_cli(tmp_path: Path, begun: Path) -> None:
     content = tmp_path / "c.md"
-    content.write_text("Hello")
+    content.write_text("Hello", encoding="utf-8", newline="")
     target = tmp_path / "README.md"
-    target.write_text("# Mine\n")
+    target.write_text("# Mine\n", encoding="utf-8", newline="")
     assert _cli(target, "overview", content) == 0
-    assert target.read_text().startswith("# Mine\n") and "Hello" in target.read_text()
+    assert target.read_text(encoding="utf-8").startswith(
+        "# Mine\n"
+    ) and "Hello" in target.read_text(encoding="utf-8")
     assert_human_bytes_intact(
         target.read_bytes(), "overview", "# Mine\n", separator="\n", terminator="\n"
     )
@@ -577,7 +579,7 @@ def test_cli_bad_section_name_reports_and_leaves_the_file_alone(
     tmp_path: Path, begun: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     content = tmp_path / "c.md"
-    content.write_text("Hello")
+    content.write_text("Hello", encoding="utf-8", newline="")
     target = tmp_path / "README.md"
     original = b"# Mine\r\n\r\nHuman words.\r\n"
     target.write_bytes(original)
@@ -592,7 +594,7 @@ def test_cli_rejects_a_content_file_that_contains_a_marker(
     tmp_path: Path, begun: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     content = tmp_path / "c.md"
-    content.write_text(f"Hello\n{END}\n")
+    content.write_text(f"Hello\n{END}\n", encoding="utf-8", newline="")
     target = tmp_path / "README.md"
     original = b"# Mine\n\nHuman.\n"
     target.write_bytes(original)
@@ -615,7 +617,7 @@ def test_cli_non_utf8_target_exits_2(
     tmp_path: Path, begun: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     content = tmp_path / "c.md"
-    content.write_text("Hello")
+    content.write_text("Hello", encoding="utf-8", newline="")
     target = tmp_path / "README.md"
     target.write_bytes(b"\xff\xfe bad\n")
     assert _cli(target, "overview", content) == 2
@@ -746,7 +748,7 @@ def test_cli_upsert_section_exits_2_when_git_times_out(
     repo = _git_dir_init(tmp_path)
     run_dir = _begin(repo)
     body = tmp_path / "body.md"
-    body.write_text("gen\n")
+    body.write_text("gen\n", encoding="utf-8", newline="")
     hang_git("rev-parse")
     args = ["upsert-section", "--file", str(repo / "README.md"), "--section", "a"]
     args += ["--run-dir", str(run_dir)]

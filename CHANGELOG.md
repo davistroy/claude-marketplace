@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v12.0.1] - 2026-12-10
+
+### Fixed
+
+- `document-repo` on Windows: a timed-out git now has its whole process tree killed. Git for Windows runs hooks under MSYS `sh`, whose fork/exec leaves each child with an exited parent, so `taskkill /T` missed them and they held git's pipes open (a 1 s timeout returned after 60 s). Each git now starts suspended, joins its own job object, and resumes; a timeout ends the job, with `taskkill /T` as the fallback.
+- `document-repo commit`: a path on another drive is refused as "outside the repository" instead of crashing with `ValueError` from `os.path.relpath`.
+
+### Changed
+
+- `document-repo` is now tested on `windows-latest` as well as Ubuntu: 3460 passed, 37 skipped (symlinks, POSIX modes, forbidden file names, `O_NOFOLLOW`), coverage 99%. Test hooks are written as LF bytes on every OS, and every test runs with `GIT_CONFIG_NOSYSTEM` and `GIT_ATTR_NOSYSTEM`.
+
+### Known limit
+
+- On a stock Git for Windows install, the tool refuses every file: the installer's system `gitattributes` has `diff=astextplain` rules, and the tool refuses any system attributes file with rules. Set `GIT_ATTR_NOSYSTEM=1` for the run. Tracked in #296.
+
+## [sewing v1.0.3] - 2026-12-10
+
+### Changed
+
+- `patternlib` is now tested on `windows-latest` as well as Ubuntu, with poppler 26.9.0 from Chocolatey: 68 passed, coverage 97.11%. No render tolerance needed widening.
+- `make-pattern` known limits: on Windows, keep the PDF and the work directory on an ASCII-only path, because OpenCV cannot open other paths there.
+
 ## [personal-plugin v12.0.0] - 2026-12-10
 
 ### Breaking

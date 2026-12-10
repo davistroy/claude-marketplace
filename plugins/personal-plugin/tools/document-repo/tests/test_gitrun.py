@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import time
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from conftest import write_hook
 from document_repo import commit as commit_mod
 from document_repo import gitrun
 from document_repo.gitrun import GitError, GitTimeout, run_git, stream_git
@@ -20,7 +22,15 @@ IDENTITY = {"user.name": "test", "user.email": "test@example.com", "commit.gpgsi
 #: ``git hash-object --stdin`` of nothing.
 EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 
-posix_only = pytest.mark.skipif(os.name == "nt", reason="the hook fixtures are POSIX shell")
+#: A file name that is also a glob matching ``a.py``. Not ``*.py``: ``*`` cannot be in a Windows
+#: file name, and ``[`` can, so the literal-versus-glob tests run on every OS.
+ODD = "[a].py"
+ODD_B = ODD.encode()
+
+#: The shell word a hook script uses for the pid of the child it just started in the background.
+#: Git for Windows runs hooks under its MSYS ``sh``, whose ``$!`` is an MSYS pid; the Windows pid,
+#: the one ``taskkill`` and :func:`_alive` know, is in ``/proc/<pid>/winpid``.
+CHILD_PID = "$(cat /proc/$!/winpid)" if os.name == "nt" else "$!"
 
 
 @pytest.fixture(autouse=True)
@@ -33,21 +43,21 @@ def _isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def repo(make_repo: Callable[[dict[str, str | bytes]], Path]) -> Path:
-    return make_repo({"a.py": "x = 1\n", "*.py": "odd name\n"})
+    return make_repo({"a.py": "x = 1\n", ODD: "odd name\n"})
 
 
 def _hook(repo: Path, name: str, body: str) -> None:
-    path = repo / ".git" / "hooks" / name
-    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-    path.chmod(0o755)
+    write_hook(repo / ".git" / "hooks" / name, "#!/bin/sh\n" + body)
 
 
 def _child_hook(repo: Path, name: str, pidfile: Path) -> None:
     """A hook that starts a long-lived child, records its pid, then sleeps itself."""
-    _hook(repo, name, f"sleep 60 &\necho $! > '{pidfile}'\nsleep 60\n")
+    _hook(repo, name, f"sleep 60 &\necho {CHILD_PID} > '{pidfile.as_posix()}'\nsleep 60\n")
 
 
 def _alive(pid: int) -> bool:
+    if os.name == "nt":
+        return _alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -56,9 +66,25 @@ def _alive(pid: int) -> bool:
         return True
     stat = Path(f"/proc/{pid}/stat")
     try:  # a zombie no one has reaped yet is dead for this purpose
-        return stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        return stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):  # pragma: no cover - no procfs, or it just went away
         return True
+
+
+def _alive_windows(pid: int) -> bool:  # pragma: no cover - Windows only
+    """Ask Windows without touching the process: ``os.kill(pid, 0)`` there would terminate it."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    synchronize, query_limited = 0x00100000, 0x1000
+    handle = kernel32.OpenProcess(synchronize | query_limited, False, pid)
+    if not handle:
+        return False  # no such process (a pid that is gone, or never was)
+    try:
+        return bool(kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0x102)  # timeout
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
 
 
 def _dies(pid: int, within: float = 5.0) -> bool:
@@ -73,7 +99,7 @@ def _dies(pid: int, within: float = 5.0) -> bool:
 def _pid(pidfile: Path, within: float = 5.0) -> int:
     deadline = time.monotonic() + within
     while time.monotonic() < deadline:
-        text = pidfile.read_text().strip() if pidfile.exists() else ""
+        text = pidfile.read_text(encoding="utf-8").strip() if pidfile.exists() else ""
         if text:
             return int(text)
         time.sleep(0.02)
@@ -161,7 +187,6 @@ def test_subcommand(args: tuple[str, ...], expected: str) -> None:
 # --- run_git: timeouts and the tree kill ---------------------------------------------------
 
 
-@posix_only
 def test_hook_past_timeout_raises_and_kills_its_child(repo: Path, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     _child_hook(repo, "pre-commit", pidfile)
@@ -174,7 +199,6 @@ def test_hook_past_timeout_raises_and_kills_its_child(repo: Path, tmp_path: Path
     assert run_git(repo, "rev-parse", "HEAD").stdout == head
 
 
-@posix_only
 def test_patched_commit_timeout_applies(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -192,17 +216,15 @@ def test_patched_commit_timeout_applies(
         )
 
 
-@posix_only
 def test_grandchild_holding_stdout_cannot_stall_the_runner(repo: Path, tmp_path: Path) -> None:
     """git exits at once, but a hook's background child keeps stdout open: still a timeout."""
     pidfile = tmp_path / "child.pid"
-    _hook(repo, "pre-commit", f"sleep 60 &\necho $! > '{pidfile}'\n")
+    _hook(repo, "pre-commit", f"sleep 60 &\necho {CHILD_PID} > '{pidfile.as_posix()}'\n")
     with pytest.raises(GitTimeout):
         run_git(repo, "commit", "--allow-empty", "-m", "x", config=IDENTITY, timeout=1)
     assert _dies(_pid(pidfile))
 
 
-@posix_only
 def test_keyboard_interrupt_kills_the_tree(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -311,10 +333,13 @@ def test_config_pairs(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert proc.stdout.decode().strip() == str(hooks)
 
 
-@posix_only
 def test_config_hooks_path_turns_hooks_off(repo: Path, tmp_path: Path) -> None:
     marker = tmp_path / "ran"
-    _hook(repo, "pre-commit", f"touch '{marker}'\n")
+    _hook(repo, "pre-commit", f"touch '{marker.as_posix()}'\n")
+    # Precondition: without the setting the hook runs, so its absence below means something.
+    run_git(repo, "commit", "--allow-empty", "-m", "x", config=IDENTITY, check=True)
+    assert marker.exists(), "the hook never ran"
+    marker.unlink()
     empty = tmp_path / "empty-hooks"
     empty.mkdir()
     run_git(
@@ -339,10 +364,10 @@ def test_extra_env(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
 
 def test_literal_pathspecs(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     spy = Spy(monkeypatch)
-    glob = run_git(repo, "ls-files", "--", "*.py").stdout.split()
-    literal = run_git(repo, "ls-files", "--", "*.py", literal_pathspecs=True).stdout.split()
-    assert sorted(glob) == [b"*.py", b"a.py"]
-    assert literal == [b"*.py"]
+    glob = run_git(repo, "ls-files", "--", ODD).stdout.split()
+    literal = run_git(repo, "ls-files", "--", ODD, literal_pathspecs=True).stdout.split()
+    assert sorted(glob) == [ODD_B, b"a.py"]
+    assert literal == [ODD_B]
     assert spy.env["GIT_LITERAL_PATHSPECS"] == "1"
 
 
@@ -352,7 +377,7 @@ def test_strip_pathspec_env(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("GIT_GLOB_PATHSPECS", "1")
     spy = Spy(monkeypatch)
     proc = run_git(repo, "ls-files", "--", ":(glob)*.py", strip_pathspec_env=True)
-    assert sorted(proc.stdout.split()) == [b"*.py", b"a.py"]
+    assert sorted(proc.stdout.split()) == [ODD_B, b"a.py"]
     for name in ("GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_GLOB_PATHSPECS"):
         assert name not in spy.env
 
@@ -386,7 +411,7 @@ def test_own_process_group_on_posix(repo: Path, monkeypatch: pytest.MonkeyPatch)
 def test_stream_reads_output(repo: Path) -> None:
     with stream_git(repo, "ls-files", "-z", optional_locks=False) as git:
         data = git.stdout.read()
-    assert sorted(p for p in data.split(b"\0") if p) == [b"*.py", b"a.py"]
+    assert sorted(p for p in data.split(b"\0") if p) == [ODD_B, b"a.py"]
     assert git.returncode == 0
     assert git.stderr == b""
 
@@ -413,14 +438,14 @@ def test_stream_environment_variants(repo: Path, monkeypatch: pytest.MonkeyPatch
         "ls-files",
         "-z",
         "--",
-        "*.py",
+        ODD,
         literal_pathspecs=True,
         strip_pathspec_env=True,
         optional_locks=False,
         config={"x.y": "z"},
         extra_env={"X_TEST": "1"},
     ) as git:
-        assert git.stdout.read() == b"*.py\0"
+        assert git.stdout.read() == ODD_B + b"\0"
     assert spy.argv[:5] == ["git", "--no-optional-locks", "-c", "x.y=z", "-C"]
     assert spy.env["GIT_LITERAL_PATHSPECS"] == "1"
     assert "GIT_GLOB_PATHSPECS" not in spy.env
@@ -434,7 +459,6 @@ def test_stream_left_unread_still_ends(repo: Path) -> None:
     assert git.returncode is not None
 
 
-@posix_only
 def test_stream_timeout_raises_and_kills_the_tree(repo: Path, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     _child_hook(repo, "pre-commit", pidfile)
@@ -446,7 +470,6 @@ def test_stream_timeout_raises_and_kills_the_tree(repo: Path, tmp_path: Path) ->
     assert _dies(_pid(pidfile))
 
 
-@posix_only
 def test_stream_timeout_during_wait(repo: Path, tmp_path: Path) -> None:
     """The body leaves at once; git is still in the hook, so the wait meets the deadline."""
     _hook(repo, "pre-commit", "sleep 60\n")
@@ -455,7 +478,6 @@ def test_stream_timeout_during_wait(repo: Path, tmp_path: Path) -> None:
             pass
 
 
-@posix_only
 def test_stream_timeout_wins_over_the_body_error(repo: Path) -> None:
     _hook(repo, "pre-commit", "sleep 60\n")
     with pytest.raises(GitTimeout) as info:
@@ -474,7 +496,6 @@ def test_stream_body_error_propagates(repo: Path) -> None:
     assert git.returncode is None
 
 
-@posix_only
 def test_stream_keyboard_interrupt_kills_the_tree(repo: Path, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     _child_hook(repo, "pre-commit", pidfile)
@@ -485,7 +506,6 @@ def test_stream_keyboard_interrupt_kills_the_tree(repo: Path, tmp_path: Path) ->
     assert _dies(_pid(pidfile))
 
 
-@posix_only
 def test_stream_generator_closed_early_kills_the_tree(repo: Path, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     _child_hook(repo, "pre-commit", pidfile)
@@ -571,7 +591,6 @@ def test_stream_finished_before_deadline_is_not_a_timeout(
     assert git.returncode == 0
 
 
-@posix_only
 def test_stream_watchdog_on_running_git_sets_timeout(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -615,6 +634,7 @@ class FakeProc:
 
 def test_windows_starts_a_new_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gitrun, "_is_windows", lambda: True)
+    monkeypatch.setattr(gitrun, "_windows_jobs", lambda: None)  # no job API: as before
     seen: dict[str, Any] = {}
 
     def popen(argv: list[str], **kwargs: Any) -> str:
@@ -628,6 +648,134 @@ def test_windows_starts_a_new_process_group(monkeypatch: pytest.MonkeyPatch) -> 
     assert gitrun._CREATE_NEW_PROCESS_GROUP == getattr(
         subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200
     )
+
+
+class FakeJobs:
+    """The job-object API of ``gitrun._WindowsJobs``, recorded instead of called."""
+
+    def __init__(self, *, create: bool = True, assign: bool = True, resume: bool = True,
+                 terminate: bool = True) -> None:  # fmt: skip
+        self.ok = {"create": create, "assign": assign, "resume": resume, "terminate": terminate}
+        self.calls: list[tuple[str, int]] = []
+
+    def create(self) -> int | None:
+        self.calls.append(("create", 0))
+        return 77 if self.ok["create"] else None
+
+    def assign(self, job: int, process: int) -> bool:
+        self.calls.append(("assign", process))
+        return self.ok["assign"]
+
+    def resume(self, process: int) -> bool:
+        self.calls.append(("resume", process))
+        return self.ok["resume"]
+
+    def terminate(self, job: int) -> bool:
+        self.calls.append(("terminate", job))
+        return self.ok["terminate"]
+
+    def close(self, job: int) -> None:
+        self.calls.append(("close", job))
+
+
+class FakeSuspended(FakeProc):
+    """A ``Popen`` as ``_popen`` sees it on Windows: a process handle and ``args``."""
+
+    _handle = 5150
+    args = ["git", "status"]
+
+
+def _windows_with(monkeypatch: pytest.MonkeyPatch, jobs: FakeJobs) -> dict[str, Any]:
+    monkeypatch.setattr(gitrun, "_is_windows", lambda: True)
+    monkeypatch.setattr(gitrun, "_windows_jobs", lambda: jobs)
+    seen: dict[str, Any] = {}
+
+    def popen(argv: list[str], **kwargs: Any) -> FakeSuspended:
+        seen.update(kwargs)
+        seen["proc"] = FakeSuspended()
+        return seen["proc"]
+
+    monkeypatch.setattr(gitrun.subprocess, "Popen", popen)
+    return seen
+
+
+def test_windows_git_starts_suspended_then_joins_its_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs = FakeJobs()
+    seen = _windows_with(monkeypatch, jobs)
+    proc = gitrun._popen(["git", "status"], creationflags=0x8)
+    flags = 0x8 | gitrun._CREATE_NEW_PROCESS_GROUP | gitrun._CREATE_SUSPENDED
+    assert seen["creationflags"] == flags
+    # Joined before it runs: nothing it starts can be outside the job.
+    assert jobs.calls == [("create", 0), ("assign", 5150), ("resume", 5150)]
+    assert getattr(proc, gitrun._JOB_ATTR) == 77
+    gitrun._kill_tree(proc)  # type: ignore[arg-type]
+    assert jobs.calls[-1] == ("terminate", 77) and proc.killed == 0
+    del proc, seen["proc"]
+    assert jobs.calls[-1] == ("close", 77), "the job handle is closed with the process"
+
+
+@pytest.mark.parametrize("failure", ["create", "assign"])
+def test_windows_git_without_a_job_still_runs_and_taskkill_kills(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    jobs = FakeJobs(**{failure: False})
+    _windows_with(monkeypatch, jobs)
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(gitrun.subprocess, "run", run)
+    proc = gitrun._popen(["git", "status"])
+    assert ("resume", 5150) in jobs.calls
+    assert ("close", 77) in jobs.calls if failure == "assign" else ("close", 77) not in jobs.calls
+    assert not hasattr(proc, gitrun._JOB_ATTR)
+    gitrun._kill_tree(proc)  # type: ignore[arg-type]
+    assert ran == [["taskkill", "/F", "/T", "/PID", "4242"]]
+    assert ("terminate", 77) not in jobs.calls
+
+
+@pytest.mark.parametrize("has_job", [True, False])
+def test_windows_git_that_cannot_resume_is_killed_not_left_suspended(
+    monkeypatch: pytest.MonkeyPatch, has_job: bool
+) -> None:
+    jobs = FakeJobs(resume=False, create=has_job)
+    seen = _windows_with(monkeypatch, jobs)
+    with pytest.raises(OSError, match="could not resume"):
+        gitrun._popen(["git", "status"])
+    assert seen["proc"].killed == 1
+    assert (jobs.calls[-1] == ("close", 77)) is has_job
+
+
+def test_windows_failed_job_termination_falls_back_to_taskkill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jobs = FakeJobs(terminate=False)
+    _windows_with(monkeypatch, jobs)
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(gitrun.subprocess, "run", run)
+    proc = gitrun._popen(["git", "status"])
+    gitrun._kill_tree(proc)  # type: ignore[arg-type]
+    assert ("terminate", 77) in jobs.calls
+    assert ran == [["taskkill", "/F", "/T", "/PID", "4242"]]
+
+
+def test_the_job_api_exists_exactly_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    gitrun._windows_jobs.cache_clear()
+    try:
+        assert (gitrun._windows_jobs() is not None) == (os.name == "nt")
+        monkeypatch.setattr(gitrun, "_is_windows", lambda: True)
+        gitrun._windows_jobs.cache_clear()
+        # Asked to be Windows where ctypes has no WinDLL: no API, and git is not suspended.
+        assert (gitrun._windows_jobs() is None) == (os.name != "nt")
+    finally:
+        gitrun._windows_jobs.cache_clear()
 
 
 def test_windows_kill_uses_taskkill(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -665,8 +813,15 @@ def test_windows_kill_falls_back_to_popen_kill(
     assert proc.killed == 1
 
 
-def test_posix_kill_signals_the_group(monkeypatch: pytest.MonkeyPatch) -> None:
+def _posix_branch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Select the POSIX kill branch on any OS. Windows has no ``signal.SIGKILL``; give it the
+    POSIX value so the branch can be read there too (``os.killpg`` is patched by each test)."""
     monkeypatch.setattr(gitrun, "_is_windows", lambda: False)
+    monkeypatch.setattr(gitrun.signal, "SIGKILL", getattr(signal, "SIGKILL", 9), raising=False)
+
+
+def test_posix_kill_signals_the_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    _posix_branch(monkeypatch)
     sent: list[tuple[int, int]] = []
     monkeypatch.setattr(
         gitrun.os, "killpg", lambda pgid, sig: sent.append((pgid, sig)), raising=False
@@ -678,7 +833,7 @@ def test_posix_kill_signals_the_group(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_posix_kill_of_a_gone_group_is_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gitrun, "_is_windows", lambda: False)
+    _posix_branch(monkeypatch)
 
     def killpg(pgid: int, sig: int) -> None:
         raise ProcessLookupError
@@ -690,7 +845,7 @@ def test_posix_kill_of_a_gone_group_is_quiet(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_posix_kill_falls_back_to_popen_kill(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gitrun, "_is_windows", lambda: False)
+    _posix_branch(monkeypatch)
 
     def killpg(pgid: int, sig: int) -> None:
         raise PermissionError
@@ -702,7 +857,7 @@ def test_posix_kill_falls_back_to_popen_kill(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_last_resort_kill_error_is_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gitrun, "_is_windows", lambda: False)
+    _posix_branch(monkeypatch)
 
     def killpg(pgid: int, sig: int) -> None:
         raise PermissionError

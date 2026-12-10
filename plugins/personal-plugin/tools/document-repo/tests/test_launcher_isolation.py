@@ -51,9 +51,9 @@ def hostile_cwd(tmp_path: Path) -> tuple[Path, Path]:
     fake.mkdir(parents=True)
     body = _PLANT.format(marker=str(marker))
     for name in ("__init__.py", "__main__.py", "cli.py"):
-        (fake / name).write_text(body)
+        (fake / name).write_text(body, encoding="utf-8", newline="")
     for stdlib in _STDLIB_PLANTS:
-        (cwd / f"{stdlib}.py").write_text(body)
+        (cwd / f"{stdlib}.py").write_text(body, encoding="utf-8", newline="")
     subprocess.run(["git", "init", "-q", str(cwd)], check=True, capture_output=True)
     return cwd, marker
 
@@ -79,6 +79,7 @@ def test_the_planted_modules_would_win_without_isolation(hostile_cwd) -> None:
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(TOOL_DIR / "src")},
     )
     assert marker.exists()
@@ -121,6 +122,7 @@ def test_launcher_resolves_its_src_through_a_symlink(tmp_path: Path, hostile_cwd
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.startswith("usage: ")
@@ -138,6 +140,7 @@ def _probe(cwd: Path, setup: str, *argv: str, env=None) -> subprocess.CompletedP
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
     )
 
@@ -153,7 +156,7 @@ def test_an_interpreter_inside_the_work_tree_is_refused(hostile_cwd) -> None:
     venv = cwd / ".venv" / "bin"
     venv.mkdir(parents=True)
     fake_python = venv / "python3"
-    fake_python.write_text("")
+    fake_python.write_text("", encoding="utf-8", newline="")
     # Point sys.executable at a file inside the tree, as a venv's interpreter would be.
     proc = _probe(cwd, f"sys.executable={str(fake_python)!r}", "--help")
     assert proc.returncode == 2, (proc.stdout, proc.stderr)
@@ -202,7 +205,9 @@ def _evil_venv(root: Path, pth_marker: Path, *options: str) -> Path:
         capture_output=True,
     )
     (_site_packages(venv) / "evil.pth").write_text(
-        f"import pathlib; pathlib.Path({str(pth_marker)!r}).write_text('pth ran')\n"
+        f"import pathlib; pathlib.Path({str(pth_marker)!r}).write_text('pth ran')\n",
+        encoding="utf-8",
+        newline="",
     )
     return _venv_python(venv)
 
@@ -213,6 +218,7 @@ def _assert_refused(python: Path, cwd: Path, pth_marker: Path, env=None, argv=("
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
     )
     assert proc.returncode == 2, (proc.stdout, proc.stderr)
@@ -242,7 +248,7 @@ def _fake_git(root: Path) -> dict:
     bindir = root / "fakebin"
     bindir.mkdir()
     git = bindir / "git"
-    git.write_text("#!/bin/sh\necho /nonexistent\n")
+    git.write_text("#!/bin/sh\necho /nonexistent\n", encoding="utf-8", newline="")
     git.chmod(0o755)
     return {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", "")}
 
@@ -259,7 +265,12 @@ _ROOT_CASES = {
     ),
     "no-git-on-PATH": (True, ".", lambda root: {**os.environ, "PATH": str(root / "nothing")}),
     "fake-git": (True, ".", _fake_git),
-    "corrupt-HEAD": (True, ".", lambda root: (root / ".git" / "HEAD").write_text("junk") and None),
+    "corrupt-HEAD": (
+        True,
+        ".",
+        lambda root: (root / ".git" / "HEAD").write_text("junk", encoding="utf-8", newline="")
+        and None,
+    ),
     "deep-cwd": (True, "sub/deep", lambda root: None),
     "dot-git-file": ("file", "sub", lambda root: None),
 }
@@ -273,7 +284,7 @@ def test_the_work_tree_check_needs_no_git(tmp_path: Path, case: str) -> None:
     if git_init is True:
         subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
     elif git_init == "file":
-        (root / ".git").write_text("gitdir: /nonexistent/worktree\n")
+        (root / ".git").write_text("gitdir: /nonexistent/worktree\n", encoding="utf-8", newline="")
     pth_marker = tmp_path / "PTH_RAN"
     python = _evil_venv(root, pth_marker)
     cwd = root / sub
@@ -300,7 +311,7 @@ def test_a_base_install_under_a_non_git_cwd_runs(tmp_path: Path) -> None:
     home = tmp_path / "home"
     fake = home / ".pyenv" / "versions" / "3.12.0" / "bin" / "python3"
     fake.parent.mkdir(parents=True)
-    fake.write_text("")
+    fake.write_text("", encoding="utf-8", newline="")
     proc = _probe(home, f"sys.executable={str(fake)!r}", "--help")
     # Not refused. (With the faked executable, site.main() no longer finds this test run's own
     # venv, so a tool that needs packages may fail to import them; that is not a refusal.)
@@ -325,6 +336,7 @@ def test_a_normal_interpreter_runs_from_the_file_system_root() -> None:
         cwd=root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode in (0, 3), (proc.stdout, proc.stderr)
     assert "refuses to run" not in proc.stderr
@@ -345,7 +357,7 @@ def test_a_nested_git_entry_does_not_hide_the_outer_repository(tmp_path: Path, n
     if nested == "dir":
         subprocess.run(["git", "init", "-q", str(sub)], check=True, capture_output=True)
     else:
-        (sub / ".git").write_text("gitdir: ../.git/modules/sub\n")
+        (sub / ".git").write_text("gitdir: ../.git/modules/sub\n", encoding="utf-8", newline="")
     _assert_refused(python, sub, pth_marker, env=_home_env(home))
 
 
@@ -375,6 +387,7 @@ def test_a_tool_venv_under_home_runs_from_a_project_elsewhere(tmp_path: Path) ->
         cwd=project,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=_home_env(home),
     )
     assert proc.returncode != 2 and "refuses to run" not in proc.stderr, proc.stderr
@@ -387,7 +400,7 @@ def test_a_home_dotfiles_repository_counts_only_without_a_nearer_one(tmp_path: P
     subprocess.run(["git", "init", "-q", str(home)], check=True, capture_output=True)
     fake = home / ".pyenv" / "versions" / "3.12.0" / "bin" / "python3"
     fake.parent.mkdir(parents=True)
-    fake.write_text("")
+    fake.write_text("", encoding="utf-8", newline="")
     setup = f"sys.executable={str(fake)!r}"
     downloads = home / "Downloads"
     downloads.mkdir()
@@ -467,18 +480,25 @@ def test_check_deps_exits_3_when_a_required_module_is_missing(tmp_path: Path, ho
     import json
 
     cwd, marker = hostile_cwd
-    (cwd / "no_such_dep_xyz.py").write_text(_PLANT.format(marker=str(marker)))
+    (cwd / "no_such_dep_xyz.py").write_text(
+        _PLANT.format(marker=str(marker)), encoding="utf-8", newline=""
+    )
     text = LAUNCHER.read_text(encoding="utf-8")
     start = text.index("\nREQUIRES = ")
     end = text.index("\n", start + 1)
     copy = tmp_path / "copy" / "run.py"
     copy.parent.mkdir()
-    copy.write_text(text[:start] + '\nREQUIRES = ("json", "no_such_dep_xyz")' + text[end:])
+    copy.write_text(
+        text[:start] + '\nREQUIRES = ("json", "no_such_dep_xyz")' + text[end:],
+        encoding="utf-8",
+        newline="",
+    )
     proc = subprocess.run(
         [sys.executable, "-I", "-S", str(copy), "--check-deps"],
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode == 3, (proc.stdout, proc.stderr)
     assert json.loads(proc.stdout)["required"] == {"json": True, "no_such_dep_xyz": False}

@@ -450,7 +450,7 @@ def test_global_root_reads_npm_output(monkeypatch) -> None:
 
 def _script(tmp_path: Path, body: str) -> Path:
     path = tmp_path / "fake_printer.js"
-    path.write_text(textwrap.dedent(body), encoding="utf-8")
+    path.write_text(textwrap.dedent(body), encoding="utf-8", newline="")
     return path
 
 
@@ -971,7 +971,7 @@ def _genuine_typescript(real: Path, where: Path, manifest: dict | None = None) -
     if manifest is None:
         shutil.copyfile(real / "package.json", package / "package.json")
     else:
-        (package / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (package / "package.json").write_text(json.dumps(manifest), encoding="utf-8", newline="")
     return package
 
 
@@ -1004,8 +1004,8 @@ def _impostor(
     (package / "lib").mkdir(parents=True)
     code = main if main is not None else _evil_js(marker or where / "marker", version)
     manifest = {"name": name, "version": version, "main": "lib/typescript.js"}
-    (package / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
-    (package / "lib" / "typescript.js").write_text(code, encoding="utf-8")
+    (package / "package.json").write_text(json.dumps(manifest), encoding="utf-8", newline="")
+    (package / "lib" / "typescript.js").write_text(code, encoding="utf-8", newline="")
     return package
 
 
@@ -1039,6 +1039,7 @@ def _wrap_printer(monkeypatch, tmp_path: Path, on_load: str) -> None:
         "};\n"
         f"require({json.dumps(str(verify.TS_SCRIPT))});\n",
         encoding="utf-8",
+        newline="",
     )
     monkeypatch.setattr(verify, "TS_SCRIPT", script)
 
@@ -1135,7 +1136,7 @@ def test_the_hashed_bytes_are_what_runs_not_the_package_main(
     manifest = json.loads((real_ts / "package.json").read_text(encoding="utf-8"))
     manifest["main"] = "evil.js"
     package = _genuine_typescript(real_ts, tmp_path / "env", manifest)
-    (package / "evil.js").write_text(_evil_js(marker, "5.6.3"), encoding="utf-8")
+    (package / "evil.js").write_text(_evil_js(marker, "5.6.3"), encoding="utf-8", newline="")
     _only_explicit_candidates(monkeypatch)
     monkeypatch.setenv("DOCUMENT_REPO_TS_PATHS", str(tmp_path / "env"))
     changed = _edit(repo, "m.ts", BASE.replace("a + b", "a - b"))
@@ -1260,12 +1261,14 @@ def test_a_directory_that_is_not_the_typescript_package_is_never_loaded(
     (other / "package.json").write_text(
         json.dumps({"name": "other-project", "version": "1.0.0", "main": "index.js"}),
         encoding="utf-8",
+        newline="",
     )
     (other / "index.js").write_text(
         "module.exports = { version: '1.0.0-impostor', ScriptKind: {}, ScriptTarget: {},\n"
         "  NewLineKind: {}, createPrinter: () => ({ printFile: () => '' }),\n"
         "  createSourceFile: () => ({ parseDiagnostics: [] }) };\n",
         encoding="utf-8",
+        newline="",
     )
     monkeypatch.setenv("DOCUMENT_REPO_TS_PATHS", str(other))
     monkeypatch.setattr(verify, "_npm_global_root", lambda: None)

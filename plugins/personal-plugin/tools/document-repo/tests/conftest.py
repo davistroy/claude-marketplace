@@ -24,13 +24,37 @@ GIT = [
     "core.excludesFile=",
 ]
 # Ignore the developer's global/system git config so rules like a global `archive/` ignore cannot
-# drop files.
-GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+# drop files, and the system attributes file (see ``_no_system_git`` below).
+GIT_ENV = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_ATTR_NOSYSTEM": "1",
+}
+
+
+@pytest.fixture(autouse=True)
+def _no_system_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every git the tool starts in a test ignores the machine's system config and attributes.
+
+    Git for Windows ships ``<prefix>/etc/gitconfig`` (``core.autocrlf=true``) and
+    ``<prefix>/etc/gitattributes`` (``diff=astextplain`` rules for Office and PDF files). The tool
+    refuses, by design, when a system attributes file holds any rule, and autocrlf changes what a
+    blob hashes to, so without this every test would measure the runner image instead of the
+    code. Tests of the system-file handling override these with their own ``monkeypatch``.
+    """
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_ATTR_NOSYSTEM", "1")
 
 
 def run_git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        [*GIT, "-C", str(repo), *args], check=True, capture_output=True, text=True, env=GIT_ENV
+        [*GIT, "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=GIT_ENV,
     ).stdout
 
 
@@ -41,7 +65,22 @@ def _write(repo: Path, files: dict[str, str | bytes]) -> None:
         if isinstance(content, bytes):
             path.write_bytes(content)
         else:
-            path.write_text(content, encoding="utf-8")
+            path.write_text(content, encoding="utf-8", newline="")
+
+
+def write_hook(path: Path, body: str) -> Path:
+    """Write an executable shell hook with LF line endings on every operating system.
+
+    ``Path.write_text`` turns each ``\\n`` into CRLF on Windows, so ``#!/bin/sh`` would gain a CR
+    and the ``sh`` that Git for Windows runs hooks with would read ``exit 1\\r`` (status 1 for the
+    wrong reason) or a command named ``echo\\r``. Bytes are written, never text, and checked.
+    """
+    data = body.encode("utf-8")
+    assert b"\r" not in data, "a hook body must use LF line endings"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    path.chmod(path.stat().st_mode | 0o111)
+    return path
 
 
 @pytest.fixture

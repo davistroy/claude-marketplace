@@ -472,7 +472,7 @@ def test_identical_text_added_beside_an_owner_trap_counts_once(
 def test_the_work_tree_is_compared_not_only_commits(make_repo, git) -> None:
     repo = make_repo({"a.py": "x = 1\n"})
     sha = head(git, repo)
-    (repo / "a.py").write_text("# Traps: uncommitted\nx = 1\n")
+    (repo / "a.py").write_text("# Traps: uncommitted\nx = 1\n", encoding="utf-8", newline="")
     assert found(repo, sha) == [("a.py", 1, "uncommitted")]
 
 
@@ -480,7 +480,9 @@ def test_an_untracked_new_file_is_harvested_whole(make_repo, git) -> None:
     repo = make_repo({"a.py": "x = 1\n"})
     sha = head(git, repo)
     (repo / "pkg").mkdir()
-    (repo / "pkg" / "new.sh").write_text("#!/bin/sh\n# Traps: new file\necho\n")
+    (repo / "pkg" / "new.sh").write_text(
+        "#!/bin/sh\n# Traps: new file\necho\n", encoding="utf-8", newline=""
+    )
     assert found(repo, sha) == [("pkg/new.sh", 2, "new file")]
 
 
@@ -495,7 +497,7 @@ def test_a_gitignored_new_file_is_not_looked_at(make_repo, git) -> None:
     repo = make_repo({".gitignore": "gen/\n", "a.py": "x = 1\n"})
     sha = head(git, repo)
     (repo / "gen").mkdir()
-    (repo / "gen" / "g.py").write_text("# Traps: ignored\n")
+    (repo / "gen" / "g.py").write_text("# Traps: ignored\n", encoding="utf-8", newline="")
     assert found(repo, sha) == []
 
 
@@ -595,7 +597,7 @@ def test_a_file_that_is_not_utf8_is_skipped(make_repo, commit_files, git) -> Non
 
 def test_a_symlink_is_not_followed(make_repo, git, tmp_path) -> None:
     outside = tmp_path / "outside.py"
-    outside.write_text("# Traps: outside the repo\n")
+    outside.write_text("# Traps: outside the repo\n", encoding="utf-8", newline="")
     repo = make_repo({"a.py": "x = 1\n"})
     sha = head(git, repo)
     try:
@@ -610,7 +612,7 @@ def test_a_path_that_became_a_directory_is_skipped_without_a_crash(make_repo, gi
     sha = head(git, repo)
     (repo / "a.py").unlink()
     (repo / "a.py").mkdir()
-    (repo / "a.py" / "inner.py").write_text("# Traps: inner\n")
+    (repo / "a.py" / "inner.py").write_text("# Traps: inner\n", encoding="utf-8", newline="")
     assert found(repo, sha) == [("a.py/inner.py", 1, "inner")]
 
 
@@ -659,7 +661,7 @@ def test_a_byte_order_mark_does_not_hide_a_python_trap(make_repo, commit_files, 
 def test_a_trap_on_line_one_after_a_byte_order_mark(path: str, text: str, make_repo, git) -> None:
     repo = make_repo({"keep.txt": "x\n"})
     sha = head(git, repo)
-    (repo / path).write_text(text.replace("BOM", "\ufeff"), encoding="utf-8")
+    (repo / path).write_text(text.replace("BOM", "\ufeff"), encoding="utf-8", newline="")
     assert found(repo, sha) == [(path, 1, "first line")]
 
 
@@ -824,6 +826,7 @@ def test_the_command_runs_as_a_module(make_repo, commit_files, git) -> None:
         [sys.executable, "-m", "document_repo", "traps", "--repo", str(repo), "--before", sha],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(TOOL_SRC)},
     )
     assert proc.returncode == 0, proc.stderr
@@ -998,7 +1001,7 @@ def test_without_before_the_branchs_traps_and_uncommitted_ones_are_in_it_too(
 ) -> None:
     repo = make_repo({"a.py": "# Traps: owner\nx = 1\n", "b.py": "y = 1\n", "c.py": "z = 1\n"})
     commit_files(repo, {"b.py": "# Traps: committed\ny = 1\n"}, "branch")
-    (repo / "c.py").write_text("# Traps: uncommitted\nz = 1\n")
+    (repo / "c.py").write_text("# Traps: uncommitted\nz = 1\n", encoding="utf-8", newline="")
     assert [(t.path, t.text) for t in harvest_traps(repo)] == [
         ("a.py", "owner"),
         ("b.py", "committed"),
@@ -1018,9 +1021,9 @@ def test_with_before_is_a_subset_of_without(make_repo, commit_files, git) -> Non
 
 def test_without_before_an_untracked_file_is_not_listed_but_a_staged_one_is(make_repo, git) -> None:
     repo = make_repo({"a.py": "x = 1\n"})
-    (repo / "staged.py").write_text("# Traps: staged\n")
+    (repo / "staged.py").write_text("# Traps: staged\n", encoding="utf-8", newline="")
     git(repo, "add", "staged.py")
-    (repo / "loose.py").write_text("# Traps: untracked\n")
+    (repo / "loose.py").write_text("# Traps: untracked\n", encoding="utf-8", newline="")
     assert [t.path for t in harvest_traps(repo)] == ["staged.py"]
 
 
@@ -1053,7 +1056,7 @@ def test_without_before_a_label_inside_code_is_still_not_a_trap(make_repo, path,
 
 def test_without_before_a_symlink_and_a_non_utf8_file_are_skipped(make_repo, tmp_path) -> None:
     outside = tmp_path / "outside.py"
-    outside.write_text("# Traps: outside the repo\n")
+    outside.write_text("# Traps: outside the repo\n", encoding="utf-8", newline="")
     repo = make_repo({"bad.py": b"# Traps: \xff\n", "ok.py": "# Traps: fine\n"})
     try:
         (repo / "link.py").symlink_to(outside)
@@ -1106,8 +1109,8 @@ def test_tracked_files_are_sorted_and_leave_out_what_is_exempt(make_repo, marker
             **marker,
         }
     )
-    (repo / "untracked.py").write_text("x = 1\n")
-    (repo / "ignored.py").write_text("x = 1\n")
+    (repo / "untracked.py").write_text("x = 1\n", encoding="utf-8", newline="")
+    (repo / "ignored.py").write_text("x = 1\n", encoding="utf-8", newline="")
     assert tracked_files(repo) == [".gitignore", "a/b.py", "z.py"]
 
 
@@ -1447,7 +1450,7 @@ def test_a_base_exactly_at_the_cap_is_read(
 def test_a_new_file_has_no_base_to_cap(make_repo, git, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = make_repo({"a.py": "x = 1\n"})
     sha = head(git, repo)
-    (repo / "new.py").write_text("# Traps: new\n")
+    (repo / "new.py").write_text("# Traps: new\n", encoding="utf-8", newline="")
     monkeypatch.setattr(traps_mod, "MAX_PYTHON_BYTES", 40)
     assert [t.path for t in harvest_traps(repo, sha)] == ["new.py"]
 
@@ -1524,7 +1527,7 @@ def test_memory_stays_a_small_multiple_of_the_file_for_a_file_of_comment_lines(
     head = "// Traps: x\n//\n" if path.endswith(".js") else "# Traps: x\n#\n"
     repo = make_repo({path: "x = 1\n"})
     sha = head_sha = git(repo, "rev-parse", "HEAD").strip()
-    (repo / path).write_text(head + unit * (size // len(unit)))
+    (repo / path).write_text(head + unit * (size // len(unit)), encoding="utf-8", newline="")
     assert head_sha == sha
     whole = _peak_bytes(lambda: harvest_traps(repo))
     since = _peak_bytes(lambda: harvest_traps(repo, sha))
@@ -1874,8 +1877,8 @@ def test_a_new_file_in_before_mode_never_builds_a_matcher(
     """No base means every line is new: the matcher's index of the file is memory for nothing."""
     repo = make_repo({"a.py": "x = 1\n"})
     sha = head(git, repo)
-    (repo / "new.js").write_text("// Traps: new\n" + "// a\n" * 50)
-    (repo / "new.sh").write_text("# Traps: new\n" + "# a\n" * 50)
+    (repo / "new.js").write_text("// Traps: new\n" + "// a\n" * 50, encoding="utf-8", newline="")
+    (repo / "new.sh").write_text("# Traps: new\n" + "# a\n" * 50, encoding="utf-8", newline="")
     monkeypatch.setattr(traps_mod, "difflib", _NoDifflib)
     assert [t.path for t in harvest_traps(repo, sha)] == ["new.js", "new.sh"]
 
@@ -1946,7 +1949,8 @@ def test_git_ranges_read_the_diff_with_literal_pathspecs(
 ) -> None:
     from document_repo import gitrun
 
-    repo, sha = branch(make_repo, commit_files, git, {"a*.sh": "a\n"}, {"a*.sh": "# x\na\n"})
+    # ``a[b].sh`` as a glob matches ``ab.sh``; ``*`` would do too, but is no Windows file name.
+    repo, sha = branch(make_repo, commit_files, git, {"a[b].sh": "a\n"}, {"a[b].sh": "# x\na\n"})
     commit_files(repo, {"ab.sh": "q\n"}, "other")
     seen: list[dict[str, str]] = []
     real = gitrun._popen
@@ -1956,5 +1960,5 @@ def test_git_ranges_read_the_diff_with_literal_pathspecs(
         return real(argv, **kwargs)
 
     monkeypatch.setattr(gitrun, "_popen", spy)
-    assert traps_mod._git_added_ranges(repo, sha, "a*.sh") == [(0, 1)]
+    assert traps_mod._git_added_ranges(repo, sha, "a[b].sh") == [(0, 1)]
     assert seen[-1]["GIT_LITERAL_PATHSPECS"] == "1"

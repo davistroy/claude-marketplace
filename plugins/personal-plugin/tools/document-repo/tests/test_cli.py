@@ -28,7 +28,7 @@ def test_version_flag_prints_json(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_version_tracks_the_plugin_version() -> None:
     # Derived from the file, never a copy: a bump of plugin.json moves the tool's version too.
-    assert __version__ == json.loads(PLUGIN_JSON.read_text())["version"]
+    assert __version__ == json.loads(PLUGIN_JSON.read_text(encoding="utf-8"))["version"]
     assert __version__ != "0.1.0"
 
 
@@ -36,7 +36,7 @@ def test_version_tracks_the_plugin_version() -> None:
 def test_plugin_version_is_unknown_when_unreadable(tmp_path: Path, content: str | None) -> None:
     path = tmp_path / "plugin.json"
     if content is not None:
-        path.write_text(content)
+        path.write_text(content, encoding="utf-8", newline="")
     assert _plugin_version(path) == "unknown"
 
 
@@ -67,6 +67,7 @@ def test_module_entry_runs() -> None:
         [sys.executable, "-m", "document_repo", "--version"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "PYTHONPATH": str(TOOL_SRC)},
     )
     assert proc.returncode == 0
@@ -251,16 +252,16 @@ def _writer_argv(writer: str, repo: Path, git) -> list[str]:
     side = repo.parent / f"{repo.name}-inputs"
     side.mkdir(exist_ok=True)
     if writer == "build":
-        model = json.loads(FIXTURE_MODEL.read_text())
+        model = json.loads(FIXTURE_MODEL.read_text(encoding="utf-8"))
         model["meta"]["source_commit"] = git(repo, "rev-parse", "HEAD").strip()
-        (side / "model.json").write_text(json.dumps(model))
+        (side / "model.json").write_text(json.dumps(model), encoding="utf-8", newline="")
         return ["build", "--model", str(side / "model.json"), "--explorer-dir"] + [
             str(repo / "explorer"),
             "--repo",
             str(repo),
         ]
     if writer == "upsert-section":
-        (side / "body.md").write_text("Generated.\n")
+        (side / "body.md").write_text("Generated.\n", encoding="utf-8", newline="")
         return ["upsert-section", "--repo", str(repo), "--file", str(repo / "README.md")] + [
             "--section",
             "overview",
@@ -268,22 +269,24 @@ def _writer_argv(writer: str, repo: Path, git) -> list[str]:
             str(side / "body.md"),
         ]
     if writer == "commit":
-        (repo / "a.py").write_text("# Why: x is the answer.\nx = 1\n")
+        (repo / "a.py").write_text("# Why: x is the answer.\nx = 1\n", encoding="utf-8", newline="")
         git(repo, "add", "a.py")  # staged already: a refusal must leave the index as it is
         return ["commit", "--repo", str(repo), "--verify-against", "HEAD", "-m", "docs"] + [
             "--",
             "a.py",
         ]
     if writer == "backstop":
-        base = (run_dir_of(repo) / "base.txt").read_text().strip()
+        base = (run_dir_of(repo) / "base.txt").read_text(encoding="utf-8").strip()
         return ["backstop", "--repo", str(repo), "--base", base]
     if writer == "restore":
-        (repo / "a.py").write_text("x = 2\n")
+        (repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="")
         git(repo, "add", "a.py")  # staged already: a refusal must leave the index as it is
         return ["restore", "--repo", str(repo), "--", "a.py"]
     assert writer == "keep-local"
     build.install_template(build.TEMPLATE_DIR, repo / "explorer")
-    build.write_explorer_data(json.loads(FIXTURE_MODEL.read_text()), repo / "explorer" / "data")
+    build.write_explorer_data(
+        json.loads(FIXTURE_MODEL.read_text(encoding="utf-8")), repo / "explorer" / "data"
+    )
     return ["keep-local", "--repo", str(repo)]
 
 
@@ -386,7 +389,7 @@ def test_backstop_refuses_a_base_that_is_not_the_locks(
     make_locked_repo, git, commit_files, capsys
 ) -> None:
     repo = make_locked_repo(WRITER_FILES)
-    base = (run_dir_of(repo) / "base.txt").read_text().strip()
+    base = (run_dir_of(repo) / "base.txt").read_text(encoding="utf-8").strip()
     later = commit_files(repo, {"NOTES.md": "notes\n"}, "notes")
     run = ["--run-dir", str(run_dir_of(repo))]
     for wrong in (later, base[:12], base.upper(), "HEAD~1"):
@@ -432,7 +435,7 @@ def test_upsert_section_without_repo_checks_the_tree_that_holds_the_file(
     assert "does not hold the lock" in _refused(capsys, _with(argv, other), "upsert-section")
     assert not (repo / "README.md").exists()
     _accepted(capsys, _with(argv, run_dir_of(repo)))
-    assert "Generated." in (repo / "README.md").read_text()
+    assert "Generated." in (repo / "README.md").read_text(encoding="utf-8")
     loose = tmp_path / "loose" / "README.md"
     line = _refused(
         capsys,

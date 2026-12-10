@@ -236,9 +236,10 @@ jobs:
           mypy src/ --ignore-missing-imports
 
   # patternlib (sewing plugin): NON-REQUIRED for now, like research-sse above. A
-  # required check cannot exist before the PR that creates it. ubuntu-only: every
-  # geometry test renders real pages through pdftoppm (poppler), which the Windows
-  # runner lacks, so a Windows leg would skip them all and fail its coverage floor.
+  # required check cannot exist before the PR that creates it. Every geometry test
+  # renders real pages through pdftoppm (poppler); the Windows leg installs it with
+  # Chocolatey, since without it the tests skip and the coverage floor fails.
+  # The Ubuntu context name "Sewing Patternlib Tests (ubuntu-latest)" must not change.
   patternlib:
     name: Sewing Patternlib Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -246,7 +247,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
     defaults:
       run:
         working-directory: plugins/sewing/tools/patternlib
@@ -262,9 +263,19 @@ jobs:
           cache: 'pip'
 
       - name: Install poppler (pdftoppm)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q poppler-utils
+
+      - name: Install poppler (pdftoppm)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          # The Chocolatey shim for pdftoppm.exe lands in C:\ProgramData\chocolatey\bin,
+          # which is already on PATH, so no GITHUB_PATH entry is needed.
+          choco install poppler --version 26.9.0 -y --no-progress
+          pdftoppm -v
 
       - name: Install package and test dependencies
         run: |
@@ -283,13 +294,19 @@ jobs:
   # (arch-review H-GATE, LAB_NOTEBOOK E072). Renaming the job or the matrix leg changes the
   # check name and blocks every merge until branch protection is updated to match.
   #
-  # Ubuntu only, deliberately. The suite has never run on Windows and no Windows host was
-  # available to run it on. Emulating Windows text mode (CRLF from Path.write_text) on macOS
-  # already fails 45 tests (git hook scripts whose shebang gains a CR, JS/TS tests that edit
-  # with LF bytes over a CRLF base), on top of the POSIX-only file-mode and symlink tests that
-  # now carry a skipif. A red leg would say "untested", not "broken". Add windows-latest back to
-  # the matrix once those tests are ported on a real Windows host. The tool code has no
-  # POSIX-only path; it defers modes and symlinks to git.
+  # windows-latest (plan v15 item 8.2) is not required until 8.3 promotes it. What porting found:
+  # - Product: taskkill /F /T missed a hook's children. Git for Windows runs hooks under MSYS sh,
+  #   whose fork/exec leaves each program's Windows parent an exited stub, so the parent-pid tree
+  #   stops at sh. Each git now runs in a job object of its own (gitrun._popen); the tree-kill
+  #   tests run here for real. A path on another drive is refused as outside, not a crash.
+  # - Tests: every text write names encoding="utf-8" and newline="" (Path.write_text writes CRLF
+  #   on Windows); hooks are LF bytes through conftest.write_hook; every test sets
+  #   GIT_CONFIG_NOSYSTEM and GIT_ATTR_NOSYSTEM, since Git for Windows ships an etc/gitconfig
+  #   (core.autocrlf=true) and an etc/gitattributes the tool refuses by design; bash is Git Bash,
+  #   never System32's WSL launcher.
+  # - Still skipped here, each with its reason: symlinks, POSIX mode bits, file names Windows
+  #   forbids (tab, colon, quote, newline), a non-UTF-8 argv, O_NOFOLLOW, an unresolvable cwd.
+  # Node, TypeScript, Playwright and Chromium install the same way on both images.
   #
   # The tests fail, not skip, when CI is set and Node or TypeScript is missing, so a runner
   # image that loses either cannot turn the TypeScript and explorer coverage into silent skips.
@@ -299,11 +316,12 @@ jobs:
   document-repo:
     name: Document Repo Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Windows takes about 16 minutes (11 of them the suite: process start-up is slow there).
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
     defaults:
       run:
         working-directory: plugins/personal-plugin/tools/document-repo
