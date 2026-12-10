@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v11.13.6] - 2026-12-09
+
+### Security
+
+- `task-sync` (code-scanning alert #25): a detected secret no longer reaches output beyond a short prefix. Masked previews used to keep the first 6 and the last 4 characters, which is most of a short secret. They now show at most 4 leading characters plus the length (`ghp_… (40 chars)`). The confidentiality report printed each task title verbatim, so a secret in a title appeared in full. Titles are now redacted, and `sync --plan --json` redacts every task field (titles, bodies, pull and conflict values) through one helper, `confidential/redact.py`. `apply` still works from the raw plan, so the content pushed to the tracker is unchanged.
+
+### Changed
+
+- Repo-level only: `test.yml` and `validate.yml` set `permissions: contents: read` for the `GITHUB_TOKEN` (15 `actions/missing-workflow-permissions` alerts). No job needs a wider scope, and no check name changes.
+
 ## [personal-plugin v11.13.5] - 2026-12-09
 
 ### Fixed

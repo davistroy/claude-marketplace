@@ -52,18 +52,22 @@ class Finding:
     field: str = "body"
 
 
+_MAX_MASKED_PREFIX = 4
+
+
 def preview(match: str, *, mask: bool = False) -> str:
     """Return a short, display-safe preview of a matched substring.
 
-    When ``mask`` is set (secrets), the middle is elided so the full secret
-    is never surfaced: ``ghp_1234…def0`` keeps only enough to recognize it.
+    When ``mask`` is set (secrets), only a short recognisable prefix (at most
+    four characters, fewer for short matches) and the length are shown, e.g.
+    ``ghp_… (40 chars)``. No tail is ever revealed: a prefix identifies the
+    credential family, but every extra character narrows a brute-force search.
     Non-secret matches (emails, hostnames) are shown verbatim but truncated.
     """
-    match = match.replace("\n", "\\n")
     if mask:
-        if len(match) <= 10:
-            return match[:2] + "…"
-        return f"{match[:6]}…{match[-4:]}"
+        keep = min(_MAX_MASKED_PREFIX, len(match) // 4)
+        return f"{match[:keep].replace(chr(10), ' ')}… ({len(match)} chars)"
+    match = match.replace("\n", "\\n")
     if len(match) <= 60:
         return match
     return match[:57] + "…"
