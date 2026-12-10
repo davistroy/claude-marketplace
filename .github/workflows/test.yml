@@ -236,9 +236,10 @@ jobs:
           mypy src/ --ignore-missing-imports
 
   # patternlib (sewing plugin): NON-REQUIRED for now, like research-sse above. A
-  # required check cannot exist before the PR that creates it. ubuntu-only: every
-  # geometry test renders real pages through pdftoppm (poppler), which the Windows
-  # runner lacks, so a Windows leg would skip them all and fail its coverage floor.
+  # required check cannot exist before the PR that creates it. Every geometry test
+  # renders real pages through pdftoppm (poppler); the Windows leg installs it with
+  # Chocolatey, since without it the tests skip and the coverage floor fails.
+  # The Ubuntu context name "Sewing Patternlib Tests (ubuntu-latest)" must not change.
   patternlib:
     name: Sewing Patternlib Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -246,7 +247,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
     defaults:
       run:
         working-directory: plugins/sewing/tools/patternlib
@@ -262,9 +263,18 @@ jobs:
           cache: 'pip'
 
       - name: Install poppler (pdftoppm)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q poppler-utils
+
+      - name: Install poppler (pdftoppm)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install poppler -y --no-progress
+          choco list poppler
+          find /c/ProgramData/chocolatey -iname 'pdftoppm*' | head
 
       - name: Install package and test dependencies
         run: |

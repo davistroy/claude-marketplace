@@ -267,6 +267,7 @@ The summary states: what is on each sheet; how many pieces were traced, how many
 
 ## Known limits
 
+- On Windows, keep the PDF and the work directory on an ASCII-only path: OpenCV cannot open a file whose path has other characters.
 - Text-only pieces are found by reading. Marking diagrams for a text-only piece (where to draw fold lines on it) are not carried onto its rectangle.
 - The underlay is greyscale, so colour-coded lines lose their colour.
 - The sheet header always carries the fold and underlay legend, even on a sheet of rectangles only.
