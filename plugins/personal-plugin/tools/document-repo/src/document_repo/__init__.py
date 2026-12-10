@@ -26,7 +26,7 @@ from pathlib import Path
 
 #: The tool/skill contract. Bump on any change to an output key set, status, exit code, matched
 #: stderr fragment or skill-facing flag; then update SKILL.md's "Tool contract" number.
-CONTRACT_VERSION = 2
+CONTRACT_VERSION = 3
 
 #: ``plugins/personal-plugin/.claude-plugin/plugin.json`` from
 #: ``plugins/personal-plugin/tools/document-repo/src/document_repo/__init__.py``.

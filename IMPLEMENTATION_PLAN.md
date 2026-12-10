@@ -1448,9 +1448,9 @@ Four subcommands write into the target: `commit` (index, HEAD, work tree), `upse
 
 ---
 
-#### 7.3 Tool contract 3
+#### 7.3 Tool contract 3 ✅ Completed 2026-12-10
 
-**Status: PENDING**
+**Status: COMPLETE 2026-12-10**
 **Model Tier: sonnet**
 **Requirement Refs:** Prime 10
 **Depends On:** 7.2
@@ -1467,15 +1467,15 @@ Four subcommands write into the target: `commit` (index, HEAD, work tree), `upse
 
 **Tasks:**
 
-1. [ ] Set `CONTRACT_VERSION = 3`; change the skill's gate to `--expect-contract 3` and the prose that names the contract.
-2. [ ] Document the key sets of `begin` and `end` in the skill, next to the existing output-key list.
-3. [ ] `commit-protocol.md`: document `--run-dir` and the new exit-2 causes. `update-mode.md`: replace the branch step with `begin`.
-4. [ ] Key-set tests for `begin` and `end` that enumerate the keys the tool actually emits and fail on any unknown key.
+1. [x] Set `CONTRACT_VERSION = 3`; change the skill's gate to `--expect-contract 3` and the prose that names the contract.
+2. [x] Document the key sets of `begin` and `end` in the skill, next to the existing output-key list.
+3. [x] `commit-protocol.md`: document `--run-dir` and the new exit-2 causes. `update-mode.md`: replace the branch step with `begin`.
+4. [x] Key-set tests for `begin` and `end` that enumerate the keys the tool actually emits and fail on any unknown key.
 
 **Acceptance Criteria:**
 
-- [ ] WHEN the skill meets a contract-2 tool THEN its version gate SHALL stop the run.
-- [ ] WHEN `begin` or `end` emits a key outside the documented set THEN the key-set test SHALL fail.
+- [x] WHEN the skill meets a contract-2 tool THEN its version gate SHALL stop the run.
+- [x] WHEN `begin` or `end` emits a key outside the documented set THEN the key-set test SHALL fail.
 
 ---
 

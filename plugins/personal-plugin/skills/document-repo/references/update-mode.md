@@ -18,7 +18,7 @@ Every command below uses `$TARGET`, `$TOOL`, `$SKILL_DIR` and `$RUN_DIR` for bre
    echo "$RUN_DIR"
    ```
 
-2. **Preflight as usual.** The tree must be clean. Create the branch `docs/document-repo-update-<YYYYMMDD>`, run step 3 at once, and only then find the commands and record the baseline. `changes` reads only committed state, but it refuses a dirty tree, and a test run can leave artifacts behind.
+2. **Preflight as usual.** The tree must be clean. Take the lock and create the branch with `python3 -I -S "$TOOL" begin --repo "$TARGET" --run-dir "$RUN_DIR" --branch docs/document-repo-update-<YYYYMMDD>` instead of `git switch -c` (SKILL.md, "The run lock", lists its output keys; a refusal is one stderr line and exit 2, so stop), run step 3 at once, and only then find the commands and record the baseline. `changes` reads only committed state, but it refuses a dirty tree, and a test run can leave artifacts behind.
 
 3. **Find the changes.**
 
@@ -95,7 +95,7 @@ Every command below uses `$TARGET`, `$TOOL`, `$SKILL_DIR` and `$RUN_DIR` for bre
 
     ```bash
     python3 -I -S "$TOOL" remap --model "$RUN_DIR/model.json" --repo "$TARGET" --to HEAD
-    python3 -I -S "$TOOL" build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET"
+    python3 -I -S "$TOOL" build --model "$RUN_DIR/model.json" --explorer-dir "$TARGET/explorer" --template "$SKILL_DIR/templates/explorer" --repo "$TARGET" --run-dir "$RUN_DIR"
     ```
 
     The step-12 `remap` takes no `--manifest`: this model was assembled in this run, at a commit that exists. `build` writes a new `state.json` whose `source_commit` is that commit and a new `manifest.json` for it, so the next update starts from here, even after a squash merge. Then run the no-network check, commit `explorer/` through the commit protocol (skip the commit when the explorer is kept local, as Phase 4 steps 6 and 7 in SKILL.md say), and finish as in a full run, final backstop included.

@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from conftest import locked, with_run_dir
+from conftest import WRITERS, locked, run_dir_of, with_run_dir
 from document_repo import CONTRACT_VERSION, build
 from document_repo.cli import main
 
@@ -263,6 +263,39 @@ def test_the_history_fragment_is_what_changes_prints(make_repo, git, capsys) -> 
 def test_a_missing_anchor_fails_loudly(check: Callable[[], object]) -> None:
     with pytest.raises((ValueError, StopIteration)):
         check()
+
+
+def test_run_lock_keys(make_repo, git, capsys) -> None:
+    """``begin`` and ``end`` print exactly the key set SKILL.md names: an extra key, or a missing
+    one, fails here (the skill stops on a key its text does not name)."""
+    repo = make_repo({"a.py": "x = 1\n"})
+    run_dir = run_dir_of(repo)
+    ended = _run(capsys, ["end", "--repo", str(repo), "--run-dir", str(run_dir)])
+    assert set(ended) == documented("SKILL.md", "`end` prints")
+    # The lock is free again, and the run branch is behind HEAD's tree: a second begin on a
+    # new branch is the same call the skill makes.
+    argv = ["begin", "--repo", str(repo), "--run-dir", str(run_dir), "--branch", "docs/second"]
+    begun = _run(capsys, argv)
+    assert set(begun) == documented("SKILL.md", "The run lock. `begin` prints")
+    aborted = _run(capsys, ["end", "--repo", str(repo), "--run-dir", str(run_dir), "--abort"])
+    assert set(aborted) == documented("SKILL.md", "`end` prints")
+    assert aborted["aborted"] is True
+
+
+def test_skill_documents_every_writer_with_run_dir() -> None:
+    """Every writer invocation in the skill text passes ``--run-dir`` (derived from WRITERS)."""
+    pattern = re.compile(
+        r"(?:\"\$TOOL\"|\"\{TOOL\}\") (" + "|".join(sorted(WRITERS)) + r")\b([^`\n]*)"
+    )
+    seen = 0
+    for path in [SKILL_DIR / "SKILL.md", *(SKILL_DIR / "references").glob("*.md")]:
+        for found in pattern.finditer(path.read_text(encoding="utf-8")):
+            seen += 1
+            assert "--run-dir" in found.group(2) or "--validate-only" in found.group(2), (
+                path.name,
+                found.group(0),
+            )
+    assert seen >= 8
 
 
 def test_typescript_check_keys(make_repo, capsys) -> None:
