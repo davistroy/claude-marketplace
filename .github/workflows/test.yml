@@ -310,11 +310,11 @@ jobs:
   document-repo:
     name: Document Repo Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
     defaults:
       run:
         working-directory: plugins/personal-plugin/tools/document-repo
