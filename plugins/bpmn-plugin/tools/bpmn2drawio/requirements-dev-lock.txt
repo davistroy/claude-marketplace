@@ -52,7 +52,7 @@ pytokens==0.4.1
     # via black
 pyyaml==6.0.4
     # via bpmn2drawio (pyproject.toml)
-ruff==0.17.6
+ruff==0.17.7
     # via bpmn2drawio (pyproject.toml)
 typing-extensions==4.16.0
     # via mypy
