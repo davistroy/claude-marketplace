@@ -5,6 +5,12 @@ All notable changes to personal-plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [12.0.2] - 2026-12-14
+
+### Changed
+
+- `document-repo`: the optional `playwright` dependency moves from 1.65.3 to 1.66.0 (Dependabot #304).
+
 ## [12.0.1] - 2026-12-10
 
 ### Fixed
