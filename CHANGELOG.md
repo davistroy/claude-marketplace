@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v12.0.2] - 2026-12-14
+
+### Changed
+
+- `document-repo`: `playwright` 1.65.3 to 1.66.0 (Dependabot #304).
+
 ## [personal-plugin v12.0.1] - 2026-12-10
 
 ### Fixed
