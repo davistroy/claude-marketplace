@@ -76,7 +76,7 @@ Results:
   - Images generated: 3 of 3
   - Total attempts: 7
   - Average quality score: 89%
-  - Estimated cost: $0.70
+  - Estimated cost: $0.70 (range: $0.35 - $1.40)
 
 Output saved to:
   ./output/visual-explainer-quantum-entanglement-20260118-143052/

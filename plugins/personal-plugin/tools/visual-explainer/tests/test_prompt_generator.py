@@ -68,7 +68,9 @@ class TestPromptGenerator:
     ):
         """Test that generate_prompts returns a list of ImagePrompt."""
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_prompt_generation_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_prompt_generation_response))
+        ]
         mock_anthropic_client.messages.create.return_value = mock_response
 
         result = generator.generate_prompts(sample_concept_analysis, sample_style_config)
@@ -87,7 +89,9 @@ class TestPromptGenerator:
     ):
         """Test that image numbers are correctly set."""
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_prompt_generation_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_prompt_generation_response))
+        ]
         mock_anthropic_client.messages.create.return_value = mock_response
 
         result = generator.generate_prompts(sample_concept_analysis, sample_style_config)
@@ -105,7 +109,9 @@ class TestPromptGenerator:
     ):
         """Test that flow connections are correctly set."""
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_prompt_generation_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_prompt_generation_response))
+        ]
         mock_anthropic_client.messages.create.return_value = mock_response
 
         result = generator.generate_prompts(sample_concept_analysis, sample_style_config)
@@ -128,7 +134,9 @@ class TestPromptGenerator:
     ):
         """Test that style is injected into prompts."""
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_prompt_generation_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_prompt_generation_response))
+        ]
         mock_anthropic_client.messages.create.return_value = mock_response
 
         generator.generate_prompts(sample_concept_analysis, sample_style_config)
@@ -150,7 +158,7 @@ class TestPromptGenerator:
         """Test parsing JSON wrapped in markdown code block."""
         response_text = f"```json\n{json.dumps(mock_claude_prompt_generation_response)}\n```"
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=response_text)]
+        mock_response.content = [MagicMock(type="text", text=response_text)]
         mock_anthropic_client.messages.create.return_value = mock_response
 
         result = generator.generate_prompts(sample_concept_analysis, sample_style_config)
@@ -166,7 +174,7 @@ class TestPromptGenerator:
     ):
         """Test that invalid JSON raises PromptGenerationError."""
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text="{ invalid json }")]
+        mock_response.content = [MagicMock(type="text", text="{ invalid json }")]
         mock_anthropic_client.messages.create.return_value = mock_response
 
         with pytest.raises(PromptGenerationError):
@@ -267,7 +275,7 @@ class TestPromptRefinement:
             "refinement_reasoning": "Made it simpler",
         }
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(refined_response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(refined_response))]
         mock_anthropic_client.messages.create.return_value = mock_response
 
         result = generator.refine_prompt(
@@ -294,7 +302,7 @@ class TestPromptRefinement:
             "style_guidance": "Refined",
         }
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(refined_response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(refined_response))]
         mock_anthropic_client.messages.create.return_value = mock_response
 
         result = generator.refine_prompt(

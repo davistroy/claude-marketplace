@@ -204,13 +204,22 @@ async def validate_google_key(key: str, timeout: float = 10.0) -> tuple[bool, st
         return False, f"Validation error: {str(e)}"
 
 
-def validate_anthropic_key(key: str, timeout: float | None = None) -> tuple[bool, str | None]:
+def validate_anthropic_key(
+    key: str, timeout: float | None = None, model: str | None = None
+) -> tuple[bool, str | None]:
     """Validate Anthropic API key with a minimal API call.
+
+    The check sends a one-token request to the model the tool will actually
+    use, so a key without access to that model fails here rather than mid-run.
+    The reply's content is never read: with thinking always on, a one-token
+    reply stops on ``max_tokens`` with no text, which is fine for an auth check.
 
     Args:
         key: The Anthropic API key to validate.
         timeout: Request timeout in seconds. If None, uses the configured
             ``claude_timeout_seconds`` (VISUAL_EXPLAINER_CLAUDE_TIMEOUT).
+        model: Claude model ID to ping. If None, uses the configured
+            ``claude_model`` (VISUAL_EXPLAINER_CLAUDE_MODEL).
 
     Returns:
         Tuple of (is_valid, error_message).
@@ -225,14 +234,18 @@ def validate_anthropic_key(key: str, timeout: float | None = None) -> tuple[bool
         return False, "Invalid key format (should start with 'sk-ant-')"
 
     try:
-        if timeout is None:
+        if timeout is None or model is None:
             from .config import InternalConfig
 
-            timeout = InternalConfig.from_env().claude_timeout_seconds
+            internal_config = InternalConfig.from_env()
+            if timeout is None:
+                timeout = internal_config.claude_timeout_seconds
+            if model is None:
+                model = internal_config.claude_model
         client = anthropic.Anthropic(api_key=key, timeout=timeout)
-        # Minimal API call to verify the key works
+        # Minimal API call to verify the key works; the reply is not read.
         client.messages.create(
-            model="claude-sonnet-5",
+            model=model,
             max_tokens=1,
             messages=[{"role": "user", "content": "hi"}],
         )
@@ -249,6 +262,18 @@ def validate_anthropic_key(key: str, timeout: float | None = None) -> tuple[bool
         return False, "Anthropic API request timed out - check your internet connection"
     except anthropic.APIConnectionError:
         return False, "Could not connect to Anthropic API - check your internet connection"
+    except anthropic.NotFoundError:
+        # The key authenticated, but the configured model does not exist for it.
+        return False, (
+            f"Model '{model}' was not found - check VISUAL_EXPLAINER_CLAUDE_MODEL "
+            "or the model access of this API key"
+        )
+    except anthropic.BadRequestError:
+        # A 400 is returned only after the key authenticated, so the key is valid;
+        # the request shape is not what this check is testing. Must precede the
+        # generic handler, whose "invalid" match would misreport an
+        # invalid_request_error as an authentication failure.
+        return True, None
     except Exception as e:
         # Other errors might mean the key is valid but something else is wrong
         error_str = str(e).lower()
@@ -426,8 +451,8 @@ To get your Anthropic API key:
 [cyan]5.[/cyan] Copy the key immediately (it won't be shown again!)
    (It looks like: [dim]sk-ant-api03-...[/dim])
 
-[yellow]Note:[/yellow] New accounts get $5 free credits. After that,
-you'll need to add a payment method."""
+[yellow]Note:[/yellow] API usage is billed to your Anthropic account; check the
+Console for billing and current pricing."""
 
     panel = Panel(
         instructions,
@@ -438,27 +463,50 @@ you'll need to add a payment method."""
 
 
 def display_cost_information() -> None:
-    """Display API cost information summary."""
+    """Display API cost information summary (estimates, not prices)."""
+    from .cost_estimates import (
+        COST_CAVEAT,
+        EST_USD_PER_ANALYSIS,
+        EST_USD_PER_EVALUATION,
+        EST_USD_PER_IMAGE_ATTEMPT,
+        estimate_session_usd,
+    )
+
     console = get_console()
 
     # Create cost table
     table = Table(title="Estimated Costs Per Generation Session", show_header=True)
     table.add_column("Component", style="cyan")
-    table.add_column("Cost Per Unit", justify="right")
+    table.add_column("Estimate Per Unit", justify="right")
     table.add_column("Notes")
 
-    table.add_row("Gemini image generation", "~$0.10/image", "4K images may cost slightly more")
-    table.add_row("Claude concept analysis", "~$0.02/document", "One-time per document")
-    table.add_row("Claude image evaluation", "~$0.03/evaluation", "Multiple if refinement needed")
+    table.add_row(
+        "Gemini image generation",
+        f"~${EST_USD_PER_IMAGE_ATTEMPT:.2f}/image",
+        "4K images may cost more",
+    )
+    table.add_row(
+        "Claude concept analysis", f"~${EST_USD_PER_ANALYSIS:.2f}/document", "Once per document"
+    )
+    table.add_row(
+        "Claude image evaluation",
+        f"~${EST_USD_PER_EVALUATION:.2f}/evaluation",
+        "Multiple if refinement needed",
+    )
 
     console.print()
     console.print(table)
+    console.print(f"[dim]{COST_CAVEAT}[/dim]")
 
-    # Example scenarios
-    console.print("\n[bold white]Example Scenarios:[/bold white]")
-    console.print("  [dim]*[/dim] Simple doc, 1 image, 2 attempts: [green]~$0.28[/green]")
-    console.print("  [dim]*[/dim] Medium doc, 3 images, avg 2.3 attempts: [green]~$0.95[/green]")
-    console.print("  [dim]*[/dim] Complex doc, 5 images, avg 3 attempts: [yellow]~$2.10[/yellow]")
+    # Example scenarios, computed from the same estimates
+    console.print("\n[bold white]Example Scenarios (estimates):[/bold white]")
+    for label, images, attempts in (
+        ("Simple doc, 1 image, 2 attempts", 1, 2.0),
+        ("Medium doc, 3 images, avg 2.3 attempts", 3, 2.3),
+        ("Complex doc, 5 images, avg 3 attempts", 5, 3.0),
+    ):
+        usd = estimate_session_usd(images, attempts)
+        console.print(f"  [dim]*[/dim] {label}: ~${usd:.2f}")
 
     # Only wait for input in interactive mode
     if is_interactive():

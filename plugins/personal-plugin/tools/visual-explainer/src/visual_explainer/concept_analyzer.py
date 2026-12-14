@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 import anthropic
 
+from .claude_reply import CLAUDE_MAX_TOKENS, reply_text
 from .config import GenerationConfig, InternalConfig
 from .models import (
     Complexity,
@@ -908,17 +909,12 @@ async def call_claude_for_analysis(
 
     response = client.messages.create(
         model=internal_config.claude_model,
-        max_tokens=4096,
+        max_tokens=CLAUDE_MAX_TOKENS,
         messages=[{"role": "user", "content": prompt}],
     )
 
-    # response.content is typed as a union of all Claude content block types
-    # (tool use, thinking, etc.); this call never enables tools or extended
-    # thinking, so the first block is always a TextBlock. Tests stub this with
-    # a duck-typed MagicMock(text=...), so an isinstance narrowing here would
-    # break them without changing actual runtime behavior; a narrow ignore
-    # comment is the accurate fix.
-    response_text = response.content[0].text  # type: ignore[union-attr]
+    # Skips a leading thinking block; raises ClaudeReplyError on refusal/cut-off.
+    response_text = reply_text(response)
     return _extract_json_from_response(response_text)
 
 

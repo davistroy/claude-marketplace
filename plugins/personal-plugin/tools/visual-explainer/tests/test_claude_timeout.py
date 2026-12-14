@@ -10,10 +10,11 @@ import json
 from unittest.mock import MagicMock, patch
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 
 from visual_explainer.api_setup import validate_anthropic_key
+from visual_explainer.claude_reply import CLAUDE_MAX_TOKENS
 from visual_explainer.concept_analyzer import call_claude_for_analysis
 from visual_explainer.config import InternalConfig
 from visual_explainer.image_evaluator import ImageEvaluationError, ImageEvaluator
@@ -21,15 +22,16 @@ from visual_explainer.prompt_generator import PromptGenerationError, PromptGener
 
 
 def _timeout_error() -> anthropic.APITimeoutError:
-    return anthropic.APITimeoutError(request=httpx.Request("POST", "https://api.anthropic.com"))
+    return anthropic.APITimeoutError(request=httpx2.Request("POST", "https://api.anthropic.com"))
 
 
 class TestConfigDefaultAndEnv:
     def test_default_inside_bounds_and_covers_sdk_estimate(self):
         config = InternalConfig()
         assert 10.0 <= config.claude_timeout_seconds <= 300.0
-        # SDK estimator for max_tokens=4096 is ~115 s; default must exceed it.
-        assert config.claude_timeout_seconds > 115.0
+        # The SDK's own estimate for a non-streaming reply is 60 min x max_tokens /
+        # 128000; the default must exceed it for the max_tokens the tool sends.
+        assert config.claude_timeout_seconds > 3600 * CLAUDE_MAX_TOKENS / 128_000
 
     def test_env_var_overrides_default(self, monkeypatch):
         monkeypatch.setenv("VISUAL_EXPLAINER_CLAUDE_TIMEOUT", "30")
@@ -72,7 +74,7 @@ class TestClientsReceiveTimeout:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
         config = InternalConfig(claude_timeout_seconds=44.0)
         response = MagicMock()
-        response.content = [MagicMock(text=json.dumps({"title": "t"}))]
+        response.content = [MagicMock(type="text", text=json.dumps({"title": "t"}))]
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock:
             mock.return_value.messages.create.return_value = response
             await call_claude_for_analysis("content", config)

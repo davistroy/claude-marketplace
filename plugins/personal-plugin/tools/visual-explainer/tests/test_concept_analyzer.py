@@ -222,7 +222,9 @@ class TestCallClaudeForAnalysis:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_concept_analysis_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_concept_analysis_response))
+        ]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -261,7 +263,7 @@ class TestCallClaudeForAnalysis:
 
         response_text = f"```json\n{json.dumps(mock_claude_concept_analysis_response)}\n```"
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=response_text)]
+        mock_response.content = [MagicMock(type="text", text=response_text)]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -287,7 +289,7 @@ class TestCallClaudeForAnalysis:
 
         response_text = f"Here is the analysis:\n{json.dumps(mock_claude_concept_analysis_response)}\nHope this helps!"
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=response_text)]
+        mock_response.content = [MagicMock(type="text", text=response_text)]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -311,7 +313,7 @@ class TestCallClaudeForAnalysis:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text="{ invalid json }")]
+        mock_response.content = [MagicMock(type="text", text="{ invalid json }")]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -340,7 +342,9 @@ class TestAnalyzeDocument:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_concept_analysis_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_concept_analysis_response))
+        ]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -413,7 +417,9 @@ class TestAnalyzeDocument:
         save_to_cache(sample_concept_analysis, content_hash, sample_internal_config.cache_dir)
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_concept_analysis_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_concept_analysis_response))
+        ]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -461,7 +467,9 @@ class TestAnalyzeDocument:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_concept_analysis_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_concept_analysis_response))
+        ]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -500,7 +508,9 @@ class TestAnalyzeDocumentSync:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_concept_analysis_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_concept_analysis_response))
+        ]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -547,7 +557,7 @@ class TestConceptAnalysisParsing:
         }
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(response))]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -589,7 +599,7 @@ class TestConceptAnalysisParsing:
         }
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(response))]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -629,7 +639,7 @@ class TestConceptAnalysisParsing:
         }
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(response))]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -665,7 +675,7 @@ class TestConceptAnalysisParsing:
         }
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(response))]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -1451,7 +1461,7 @@ class TestPageRecommendationParsing:
         }
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(response))]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -1499,7 +1509,7 @@ class TestPageRecommendationParsing:
             "reasoning": "test",
         }
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(response))]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -1549,7 +1559,9 @@ class TestCallClaudeContentTruncation:
         assert len(long_content) > 100000
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_concept_analysis_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_concept_analysis_response))
+        ]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -1581,7 +1593,9 @@ class TestAnalyzeDocumentAdditional:
         monkeypatch.setenv("VISUAL_EXPLAINER_CACHE_DIR", str(default_cache_dir))
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_concept_analysis_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_concept_analysis_response))
+        ]
 
         config = GenerationConfig(
             input_source=sample_generation_config.input_source,
@@ -1625,7 +1639,9 @@ class TestAnalyzeDocumentAdditional:
         assert not any(sample_internal_config.cache_dir.glob("concepts-*.json"))
 
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_concept_analysis_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_concept_analysis_response))
+        ]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()
@@ -1728,7 +1744,7 @@ class TestAnalyzeDocumentRecommendedCountEdgeCase:
             "reasoning": "test",
         }
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(response))]
 
         with patch("visual_explainer.concept_analyzer.anthropic.Anthropic") as mock_client_class:
             mock_client = MagicMock()

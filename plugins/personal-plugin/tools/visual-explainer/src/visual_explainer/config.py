@@ -331,21 +331,22 @@ class InternalConfig(BaseModel):
         description="Timeout for Gemini API calls (4K images need ~300s)",
     )
     claude_timeout_seconds: float = Field(
-        default=180.0,
+        default=240.0,
         ge=10.0,
         le=300.0,
         description=(
-            "Timeout in seconds for Claude API calls. The default of 180 s leaves "
-            "headroom over the ~115 s the SDK allows for a 4096-token response; "
-            "60 s would cut off valid calls."
+            "Timeout in seconds for Claude API calls. The default of 240 s leaves "
+            "headroom over the ~230 s the SDK allows for a reply of "
+            "CLAUDE_MAX_TOKENS (8192) tokens, thinking included; a shorter "
+            "timeout would cut off valid calls."
         ),
     )
     gemini_model: str = Field(
-        default="gemini-3-pro-image-preview",
+        default="gemini-3-pro-image",
         description="Gemini model ID for image generation",
     )
     claude_model: str = Field(
-        default="claude-sonnet-5",
+        default="claude-sonnet-5-5",
         description="Claude model ID for concept analysis and evaluation",
     )
     claude_loop_model: str | None = Field(
@@ -372,9 +373,9 @@ class InternalConfig(BaseModel):
             ),
             cache_dir=Path(os.getenv("VISUAL_EXPLAINER_CACHE_DIR", ".cache/visual-explainer")),
             gemini_timeout_seconds=float(os.getenv("VISUAL_EXPLAINER_GEMINI_TIMEOUT", "300.0")),
-            claude_timeout_seconds=float(os.getenv("VISUAL_EXPLAINER_CLAUDE_TIMEOUT", "180.0")),
-            gemini_model=os.getenv("VISUAL_EXPLAINER_GEMINI_MODEL", "gemini-3-pro-image-preview"),
-            claude_model=os.getenv("VISUAL_EXPLAINER_CLAUDE_MODEL", "claude-sonnet-5"),
+            claude_timeout_seconds=float(os.getenv("VISUAL_EXPLAINER_CLAUDE_TIMEOUT", "240.0")),
+            gemini_model=os.getenv("VISUAL_EXPLAINER_GEMINI_MODEL", "gemini-3-pro-image"),
+            claude_model=os.getenv("VISUAL_EXPLAINER_CLAUDE_MODEL", "claude-sonnet-5-5"),
             claude_loop_model=os.getenv("VISUAL_EXPLAINER_CLAUDE_LOOP_MODEL"),
         )
 

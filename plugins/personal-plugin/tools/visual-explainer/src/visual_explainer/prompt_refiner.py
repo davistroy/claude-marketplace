@@ -22,6 +22,7 @@ from typing import Any
 
 import anthropic
 
+from .claude_reply import CLAUDE_MAX_TOKENS, reply_text
 from .config import GenerationConfig, InternalConfig, StyleConfig
 from .models import (
     EvaluationResult,
@@ -33,7 +34,7 @@ from .style_loader import format_prompt_injection
 logger = logging.getLogger(__name__)
 
 # Default model for prompt refinement
-DEFAULT_MODEL = "claude-sonnet-5"
+DEFAULT_MODEL = "claude-sonnet-5-5"
 
 
 class PromptRefiner:
@@ -48,7 +49,7 @@ class PromptRefiner:
         internal_config: Internal configuration with defaults.
 
     Example:
-        >>> refiner = PromptRefiner(client=anthropic_client, model="claude-sonnet-5")
+        >>> refiner = PromptRefiner(client=anthropic_client, model="claude-sonnet-5-5")
         >>> refined = refiner.refine_prompt(original, feedback, attempt=2, style=style)
     """
 
@@ -115,7 +116,7 @@ class PromptRefiner:
             # Call Claude API
             response = self.client.messages.create(
                 model=self.model,
-                max_tokens=2000,
+                max_tokens=CLAUDE_MAX_TOKENS,
                 messages=[
                     {
                         "role": "user",
@@ -124,14 +125,8 @@ class PromptRefiner:
                 ],
             )
 
-            # Parse response
-            # response.content is typed as a union of all Claude content block
-            # types (tool use, thinking, etc.); this call never enables tools
-            # or extended thinking, so the first block is always a TextBlock.
-            # Tests stub this with a duck-typed MagicMock(text=...), so an
-            # isinstance narrowing here would break them without changing
-            # actual runtime behavior — type: ignore is the accurate fix.
-            response_text = response.content[0].text  # type: ignore[union-attr]
+            # Skips a leading thinking block; raises ClaudeReplyError on refusal/cut-off.
+            response_text = reply_text(response)
             refined_data = self._parse_refinement_response(response_text)
 
             # Build refined ImagePrompt

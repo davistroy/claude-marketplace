@@ -29,6 +29,7 @@ try:
 except ImportError:
     PIL_AVAILABLE = False
 
+from .claude_reply import CLAUDE_MAX_TOKENS, reply_text
 from .config import InternalConfig
 from .models import CriteriaScores, EvaluationResult, EvaluationVerdict
 
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 # than Opus. No multiplier is stated here on purpose: published per-token prices
 # change independently of this file, so a hardcoded ratio silently goes stale
 # (ADR-0012 - do not assert a figure this file cannot derive).
-DEFAULT_MODEL = "claude-sonnet-5"
+DEFAULT_MODEL = "claude-sonnet-5-5"
 
 # Default thresholds for verdict determination
 DEFAULT_PASS_THRESHOLD = 0.85
@@ -248,7 +249,7 @@ class ImageEvaluator:
             # Call Claude Vision API
             response = self.client.messages.create(
                 model=self.model,
-                max_tokens=2000,
+                max_tokens=CLAUDE_MAX_TOKENS,
                 messages=[
                     {
                         "role": "user",
@@ -270,14 +271,8 @@ class ImageEvaluator:
                 ],
             )
 
-            # Extract response text
-            # response.content is typed as a union of all Claude content block
-            # types (tool use, thinking, etc.); this call never enables tools
-            # or extended thinking, so the first block is always a TextBlock.
-            # Tests stub this with a duck-typed MagicMock(text=...), so an
-            # isinstance narrowing here would break them without changing
-            # actual runtime behavior — type: ignore is the accurate fix.
-            response_text = response.content[0].text  # type: ignore[union-attr]
+            # Skips a leading thinking block; raises ClaudeReplyError on refusal/cut-off.
+            response_text = reply_text(response)
 
             # Parse the JSON response
             evaluation_data = self._parse_evaluation_response(response_text)
