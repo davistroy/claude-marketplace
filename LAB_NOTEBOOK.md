@@ -1146,6 +1146,26 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 
 **What worked:** both owner decisions applied in one pass, with the hypothesis met as written. **Duration:** about 10 minutes.
 
+--- New session: 2026-12-14 — Dependabot PRs #301–#305 and a visual-explainer review ---
+
+### Entry 090 — Dependabot batch: bumps for pyproject changes, a lock conflict, and anthropic 2.x [build] [ci] [plugin]
+
+**Date:** 2026-12-14
+**Environment:** `main` at `b4c4a93` (after #301); personal-plugin 12.0.1, sewing 1.0.3.
+
+**Objective:** land the owner-approved Dependabot PRs (option A) when each is green.
+
+**State found:**
+
+- **#301** (bpmn2drawio dev lock, ruff 0.17.7): 22/22 green, merged as `b4c4a93`. Lockfiles are bump-exempt (D82).
+- **#304** (document-repo `pyproject.toml`, playwright 1.66.0) and **#305** (patternlib `pyproject.toml`, pytest-xdist >=3.9.0): `Validate Plugins (official CLI)` fails on `check_version_bump.py` Rule 1. A `pyproject.toml` change is bump-worthy (D82). Dependabot cannot bump a plugin version.
+- **#302** (visual-explainer locks, 5 updates): `Dependency Security Audit` fails with pip `ResolutionImpossible`. The dev lock moves `tenacity` to 9.2.1 while a runtime-lock package (line 36) needs an older one. pip-audit found no vulnerabilities.
+- **#303** (visual-explainer `anthropic` 1.17.0 → 2.20.0): fails the bump check. It is also an SDK major that moves the API version to `2026-10-21`, which rejects `temperature`, `top_p` and `top_k` on every Messages request. Held for review with the visual-explainer skill update the owner asked for.
+
+**Hypothesis:** a patch bump on each branch (personal-plugin 12.0.2 for #304, sewing 1.0.4 for #305) turns the bump check green and nothing else changes.
+
+**Rollback:** revert the squash commit of each PR.
+
 ### Entry 091 — visual-explainer review and refresh: anthropic 2.x, current models, reply parsing [plugin] [build] [decision]
 
 **Date:** 2026-12-14
@@ -1181,3 +1201,5 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 - `tests/test_api_contract.py`: 42 tests on the sent `model=`/`max_tokens=`, the absence of `thinking`/`temperature`/`top_p`/`top_k`/`output_config`, the evaluator image block, the Gemini `model=` and configs, and thinking-first, refusal and `max_tokens` replies built from the SDK's own types. **Negative tests:** reverting the reader to `content[0].text` fails 26 tests; reverting only the evaluator fails 2; ignoring the Gemini config fails 2.
 - Suite: 1001 passed, 1 skipped, 94.11% coverage (floor 85%), Python 3.11 venv from the dev lock. mypy, ruff 0.14.10 check and format, `check_python_invocations.py`, `check_injections.py`, markdownlint and `claude plugin validate --strict` all pass. SKILL.md is 454 lines.
 - **Not verified live:** a real API call. No key is used in CI (ADR-0009).
+
+**E090 merges:** #301 as `b4c4a93`, #305 (sewing 1.0.4) as `18e09b2`, #304 (personal-plugin 12.0.2) as `73eca64`, each with 22/22 required checks green. #304 needed a root `CHANGELOG.md` conflict fixed after #305 merged. This branch bumps personal-plugin to **12.1.0** (minor: default models change).
