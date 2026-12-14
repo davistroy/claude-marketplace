@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `document-repo`: `playwright` 1.65.3 to 1.66.0 (Dependabot #304).
+
 ## [sewing v1.0.4] - 2026-12-14
 
 ### Changed
