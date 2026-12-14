@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [sewing v1.0.4] - 2026-12-14
+
+### Changed
+
+- `patternlib`: `pytest-xdist` >=3.9.0 (Dependabot #305).
+
 ## [personal-plugin v12.0.1] - 2026-12-10
 
 ### Fixed
