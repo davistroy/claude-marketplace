@@ -92,8 +92,10 @@ class GeminiImageGenerator:
         max_delay_seconds: Maximum delay between retries.
     """
 
-    # Default model - gemini-3-pro-image-preview supports image generation
-    MODEL_ID = "gemini-3-pro-image-preview"
+    # Fallback model when no config is supplied: Nano Banana Pro (GA ID). The
+    # model actually used comes from ``InternalConfig.gemini_model``
+    # (VISUAL_EXPLAINER_GEMINI_MODEL), whose default is the same ID.
+    MODEL_ID = "gemini-3-pro-image"
 
     # Aspect ratio mapping
     ASPECT_RATIOS = {
@@ -150,8 +152,8 @@ class GeminiImageGenerator:
         # Timeout for 4K image generation (300 seconds as specified, in ms for SDK)
         self.timeout_ms = int(self.internal_config.gemini_timeout_seconds * 1000)
 
-        # Model ID - use default image generation model
-        self.model_id = self.MODEL_ID
+        # Model ID from config (VISUAL_EXPLAINER_GEMINI_MODEL); MODEL_ID only if unset
+        self.model_id = self.internal_config.gemini_model or self.MODEL_ID
 
         # Retry configuration
         self.max_retries = max_retries
@@ -575,10 +577,11 @@ class GeminiImageGenerator:
         Returns:
             Formatted cost string (e.g., "$0.70").
         """
-        # Gemini image generation: ~$0.10 per image (estimate)
-        cost_per_image = 0.10
+        # Per-call figure is an estimate kept in cost_estimates.py, not a price.
+        from .cost_estimates import EST_USD_PER_IMAGE_ATTEMPT
+
         total_calls = int(image_count * avg_attempts)
-        estimated_cost = total_calls * cost_per_image
+        estimated_cost = total_calls * EST_USD_PER_IMAGE_ATTEMPT
         return f"${estimated_cost:.2f}"
 
 

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v12.1.0] - 2026-12-14
+
+### Changed
+
+- `visual-explainer`: the default Claude model is now `claude-sonnet-5-5` and the default image model is `gemini-3-pro-image` (Nano Banana Pro, GA). `VISUAL_EXPLAINER_GEMINI_MODEL` now selects the image model; before, it was ignored.
+- `visual-explainer`: `anthropic` 2.x (2.20.0, API version `2026-10-21`). Replaces Dependabot #302 and #303.
+- `visual-explainer`: every Claude call uses `max_tokens` 8192, and the default Claude timeout is 240 s (was 180 s), because thinking tokens count against `max_tokens`.
+- `visual-explainer`: cost figures are labelled estimates in one module, with a pointer to current pricing. The "$5 free credits" claim is removed.
+
+### Fixed
+
+- `visual-explainer`: a reply that starts with a thinking block no longer crashes. A refused or cut-off reply now reports its cause instead of a JSON parse error.
+- `visual-explainer`: the API key check uses the configured model, and an `invalid_request_error` is no longer reported as a bad key.
+
 ## [personal-plugin v12.0.2] - 2026-12-14
 
 ### Changed

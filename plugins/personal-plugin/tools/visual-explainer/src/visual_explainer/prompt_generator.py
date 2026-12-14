@@ -32,6 +32,7 @@ from typing import Any
 
 import anthropic
 
+from .claude_reply import CLAUDE_MAX_TOKENS, reply_text
 from .config import GenerationConfig, InternalConfig, StyleConfig
 from .infographic_builder import InfographicPromptBuilder
 from .models import (
@@ -48,7 +49,7 @@ from .style_loader import format_prompt_injection
 logger = logging.getLogger(__name__)
 
 # Default model for prompt generation
-DEFAULT_MODEL = "claude-sonnet-5"
+DEFAULT_MODEL = "claude-sonnet-5-5"
 
 
 class PromptGenerationError(Exception):
@@ -152,7 +153,7 @@ class PromptGenerator:
             # Call Claude API
             response = self.client.messages.create(
                 model=self.model,
-                max_tokens=4000,
+                max_tokens=CLAUDE_MAX_TOKENS,
                 messages=[
                     {
                         "role": "user",
@@ -161,14 +162,8 @@ class PromptGenerator:
                 ],
             )
 
-            # Extract and parse response
-            # response.content is typed as a union of all Claude content block
-            # types (tool use, thinking, etc.); this call never enables tools
-            # or extended thinking, so the first block is always a TextBlock.
-            # Tests stub this with a duck-typed MagicMock(text=...), so an
-            # isinstance narrowing here would break them without changing
-            # actual runtime behavior — type: ignore is the accurate fix.
-            response_text = response.content[0].text  # type: ignore[union-attr]
+            # Skips a leading thinking block; raises ClaudeReplyError on refusal/cut-off.
+            response_text = reply_text(response)
             prompts_data = self._parse_prompts_response(response_text)
 
             # Build ImagePrompt objects
@@ -257,7 +252,7 @@ class PromptGenerator:
                 # Call Claude API to generate the detailed prompt
                 response = self.client.messages.create(
                     model=self.model,
-                    max_tokens=4000,
+                    max_tokens=CLAUDE_MAX_TOKENS,
                     messages=[
                         {
                             "role": "user",
@@ -266,15 +261,8 @@ class PromptGenerator:
                     ],
                 )
 
-                # Parse response and build ImagePrompt (delegated)
-                # response.content is typed as a union of all Claude content
-                # block types (tool use, thinking, etc.); this call never
-                # enables tools or extended thinking, so the first block is
-                # always a TextBlock. Tests stub this with a duck-typed
-                # MagicMock(text=...), so an isinstance narrowing here would
-                # break them without changing actual runtime behavior; a
-                # narrow ignore comment is the accurate fix.
-                response_text = response.content[0].text  # type: ignore[union-attr]
+                # Skips a leading thinking block; raises ClaudeReplyError on refusal/cut-off.
+                response_text = reply_text(response)
                 prompt_data = self.infographic_builder.parse_infographic_response(response_text)
 
                 image_prompt = self.infographic_builder.build_infographic_image_prompt(

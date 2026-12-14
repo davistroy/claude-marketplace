@@ -437,7 +437,7 @@ class TestEvaluateImage:
     def test_successful_evaluation(self, evaluator, sample_image_bytes, sample_eval_response_json):
         """Test successful image evaluation flow."""
         mock_message = MagicMock()
-        mock_content = MagicMock()
+        mock_content = MagicMock(type="text")
         mock_content.text = sample_eval_response_json
         mock_message.content = [mock_content]
         evaluator.client.messages.create.return_value = mock_message
@@ -458,7 +458,7 @@ class TestEvaluateImage:
     def test_passing_evaluation(self, evaluator, sample_image_bytes, passing_eval_response_json):
         """Test evaluation that meets pass threshold."""
         mock_message = MagicMock()
-        mock_content = MagicMock()
+        mock_content = MagicMock(type="text")
         mock_content.text = passing_eval_response_json
         mock_message.content = [mock_content]
         evaluator.client.messages.create.return_value = mock_message
@@ -494,7 +494,7 @@ class TestEvaluateImage:
     def test_json_parse_error_raises(self, evaluator, sample_image_bytes):
         """Test JSON parse error is wrapped in ImageEvaluationError."""
         mock_message = MagicMock()
-        mock_content = MagicMock()
+        mock_content = MagicMock(type="text")
         mock_content.text = "this is not valid json at all"
         mock_message.content = [mock_content]
         evaluator.client.messages.create.return_value = mock_message

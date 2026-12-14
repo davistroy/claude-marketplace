@@ -130,8 +130,6 @@ This local `.env` is a sanctioned, narrow convenience specifically for this stan
 4. Name it (e.g., "visual-explainer")
 5. Copy the key immediately (starts with `sk-ant-api03-...`)
 
-**Free credits**: New accounts receive $5 in free credits.
-
 ### Key Validation
 
 The setup wizard validates keys before saving:
@@ -193,13 +191,13 @@ The tool reads 16 environment variables total: 14 through `config.py`'s `env_str
 
 | Variable | Default | Effect | Code Site |
 |----------|---------|--------|-----------|
-| `VISUAL_EXPLAINER_NEGATIVE_PROMPT` | `no text, no words, no letters, no numbers, no watermarks, no logos, no stock photo aesthetic, no borders, no frames, no signatures, no artificial lighting artifacts, no lens flare` | Negative prompt applied to every image generation | `config.py:366-368` |
-| `VISUAL_EXPLAINER_CACHE_DIR` | `.cache/visual-explainer` | Directory for concept analysis cache | `config.py:369` |
-| `VISUAL_EXPLAINER_GEMINI_TIMEOUT` | `300.0` | Timeout in seconds for Gemini API calls | `config.py:370` |
-| `VISUAL_EXPLAINER_CLAUDE_TIMEOUT` | `180.0` | Timeout in seconds for Claude API calls | `config.py:371` |
-| `VISUAL_EXPLAINER_GEMINI_MODEL` | `gemini-3-pro-image-preview` | Gemini model ID used for image generation | `config.py:372` |
-| `VISUAL_EXPLAINER_CLAUDE_MODEL` | `claude-sonnet-5` | Claude model ID used for **all** Claude calls — concept analysis, prompt generation, image evaluation, and prompt refinement | `config.py:373` |
-| `VISUAL_EXPLAINER_CLAUDE_LOOP_MODEL` | unset (falls back to `VISUAL_EXPLAINER_CLAUDE_MODEL`) | Optional override for the **in-loop** Claude calls only — image evaluation and prompt refinement. Leave unset for identical behaviour to before this variable existed | `config.py:374` |
+| `VISUAL_EXPLAINER_NEGATIVE_PROMPT` | `no text, no words, no letters, no numbers, no watermarks, no logos, no stock photo aesthetic, no borders, no frames, no signatures, no artificial lighting artifacts, no lens flare` | Negative prompt applied to every image generation | `config.py:371-373` |
+| `VISUAL_EXPLAINER_CACHE_DIR` | `.cache/visual-explainer` | Directory for concept analysis cache | `config.py:374` |
+| `VISUAL_EXPLAINER_GEMINI_TIMEOUT` | `300.0` | Timeout in seconds for Gemini API calls | `config.py:375` |
+| `VISUAL_EXPLAINER_CLAUDE_TIMEOUT` | `240.0` | Timeout in seconds for Claude API calls (covers the SDK's ~230 s estimate for an 8192-token reply, thinking included) | `config.py:376` |
+| `VISUAL_EXPLAINER_GEMINI_MODEL` | `gemini-3-pro-image` | Gemini model ID used for image generation | `config.py:377` |
+| `VISUAL_EXPLAINER_CLAUDE_MODEL` | `claude-sonnet-5-5` | Claude model ID used for **all** Claude calls — concept analysis, prompt generation, image evaluation, and prompt refinement | `config.py:378` |
+| `VISUAL_EXPLAINER_CLAUDE_LOOP_MODEL` | unset (falls back to `VISUAL_EXPLAINER_CLAUDE_MODEL`) | Optional override for the **in-loop** Claude calls only — image evaluation and prompt refinement. Leave unset for identical behaviour to before this variable existed | `config.py:379` |
 
 ##### Why the loop-tier override exists
 
@@ -453,23 +451,9 @@ The `summary.md` file provides a human-readable overview:
 
 ## Cost Estimates
 
-### Per-Operation Costs
+The tool prints a cost estimate before it generates (`--dry-run` shows it without calling any API). Its per-unit figures are rough estimates kept in one place, `src/visual_explainer/cost_estimates.py`, not prices: check current Anthropic and Google pricing for real figures.
 
-| Operation | Model | Est. Cost |
-|-----------|-------|-----------|
-| Concept Analysis | Claude Sonnet | ~$0.02-0.05 |
-| Prompt Generation | Claude Sonnet | ~$0.02-0.03 |
-| Image Generation | Gemini Pro 3 (4K) | ~$0.04-0.10 |
-| Image Evaluation | Claude Sonnet Vision | ~$0.02-0.04 |
-
-### Example Scenarios
-
-| Scenario | Images | Avg Attempts | Est. Total |
-|----------|--------|--------------|------------|
-| Simple document, 1 image | 1 | 1.5 | ~$0.20-0.30 |
-| Medium document, 3 images | 3 | 2 | ~$0.60-0.95 |
-| Complex document, 5 images | 5 | 2.5 | ~$1.50-2.10 |
-| All max iterations (edge case) | 3 | 5 | ~$1.80-2.50 |
+A run makes one Claude concept analysis and one prompt-generation call, then, for every image attempt, one Gemini image generation and one Claude image evaluation, plus one Claude refinement call per failed attempt. Cost therefore scales with images × attempts.
 
 ### Cost Factors
 

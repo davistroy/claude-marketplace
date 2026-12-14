@@ -135,6 +135,7 @@ class TestFullPipeline:
         mock_analysis_response = MagicMock()
         mock_analysis_response.content = [
             MagicMock(
+                type="text",
                 text=json.dumps(
                     {
                         "title": sample_concept_analysis.title,
@@ -152,20 +153,20 @@ class TestFullPipeline:
                         "recommended_image_count": sample_concept_analysis.recommended_image_count,
                         "reasoning": sample_concept_analysis.reasoning,
                     }
-                )
+                ),
             )
         ]
 
         # Mock prompt generation call
         mock_prompt_response = MagicMock()
         mock_prompt_response.content = [
-            MagicMock(text=json.dumps(mock_claude_prompt_generation_response))
+            MagicMock(type="text", text=json.dumps(mock_claude_prompt_generation_response))
         ]
 
         # Mock evaluation call
         mock_eval_response = MagicMock()
         mock_eval_response.content = [
-            MagicMock(text=json.dumps(mock_claude_passing_evaluation_response))
+            MagicMock(type="text", text=json.dumps(mock_claude_passing_evaluation_response))
         ]
 
         # Set up messages.create to return different responses based on call count
@@ -673,6 +674,7 @@ class TestErrorRecovery:
             return MagicMock(
                 content=[
                     MagicMock(
+                        type="text",
                         text=json.dumps(
                             {
                                 "overall_score": 0.85,
@@ -687,7 +689,7 @@ class TestErrorRecovery:
                                 "missing_elements": [],
                                 "refinement_suggestions": [],
                             }
-                        )
+                        ),
                     )
                 ]
             )
@@ -882,6 +884,7 @@ class TestPromptRefinement:
         mock_response = MagicMock()
         mock_response.content = [
             MagicMock(
+                type="text",
                 text=json.dumps(
                     {
                         "main_prompt": "Refined prompt",
@@ -892,7 +895,7 @@ class TestPromptRefinement:
                         "success_criteria": ["Refined criteria"],
                         "refinement_reasoning": "Made changes based on feedback",
                     }
-                )
+                ),
             )
         ]
         mock_anthropic.messages.create = MagicMock(return_value=mock_response)
@@ -923,6 +926,7 @@ class TestPromptRefinement:
         mock_response = MagicMock()
         mock_response.content = [
             MagicMock(
+                type="text",
                 text=json.dumps(
                     {
                         "main_prompt": "Completely new prompt",
@@ -933,7 +937,7 @@ class TestPromptRefinement:
                         "success_criteria": ["New criteria"],
                         "refinement_reasoning": "Major changes",
                     }
-                )
+                ),
             )
         ]
         mock_anthropic.messages.create = MagicMock(return_value=mock_response)
@@ -1016,7 +1020,7 @@ class TestEndToEnd:
         mock_anthropic = MagicMock()
         mock_eval_response = MagicMock()
         mock_eval_response.content = [
-            MagicMock(text=json.dumps(mock_claude_passing_evaluation_response))
+            MagicMock(type="text", text=json.dumps(mock_claude_passing_evaluation_response))
         ]
         mock_anthropic.messages.create = MagicMock(return_value=mock_eval_response)
 
@@ -1106,7 +1110,9 @@ class TestEndToEnd:
         # Create a mock anthropic client that returns the expected response
         mock_anthropic = MagicMock()
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(mock_claude_prompt_generation_response))]
+        mock_response.content = [
+            MagicMock(type="text", text=json.dumps(mock_claude_prompt_generation_response))
+        ]
         mock_anthropic.messages.create = MagicMock(return_value=mock_response)
 
         # Patch at the point where the client is created

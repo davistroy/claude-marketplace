@@ -307,6 +307,8 @@ class TestValidateAnthropicKey:
             mock_anthropic_mod.RateLimitError = anthropic_real.RateLimitError
             mock_anthropic_mod.APIConnectionError = anthropic_real.APIConnectionError
             mock_anthropic_mod.APITimeoutError = anthropic_real.APITimeoutError
+            mock_anthropic_mod.NotFoundError = anthropic_real.NotFoundError
+            mock_anthropic_mod.BadRequestError = anthropic_real.BadRequestError
             mock_client.messages.create.side_effect = anthropic_real.AuthenticationError(
                 message="Invalid API key",
                 response=MagicMock(status_code=401),
@@ -330,6 +332,8 @@ class TestValidateAnthropicKey:
             mock_anthropic_mod.RateLimitError = anthropic_real.RateLimitError
             mock_anthropic_mod.APIConnectionError = anthropic_real.APIConnectionError
             mock_anthropic_mod.APITimeoutError = anthropic_real.APITimeoutError
+            mock_anthropic_mod.NotFoundError = anthropic_real.NotFoundError
+            mock_anthropic_mod.BadRequestError = anthropic_real.BadRequestError
             mock_client.messages.create.side_effect = anthropic_real.RateLimitError(
                 message="Rate limited",
                 response=MagicMock(status_code=429),
@@ -688,6 +692,8 @@ class TestValidateAnthropicKeyExtra:
             mock_anthropic_mod.RateLimitError = anthropic_real.RateLimitError
             mock_anthropic_mod.APIConnectionError = anthropic_real.APIConnectionError
             mock_anthropic_mod.APITimeoutError = anthropic_real.APITimeoutError
+            mock_anthropic_mod.NotFoundError = anthropic_real.NotFoundError
+            mock_anthropic_mod.BadRequestError = anthropic_real.BadRequestError
             mock_client.messages.create.side_effect = anthropic_real.PermissionDeniedError(
                 "no permission",
                 response=MagicMock(status_code=403),
@@ -710,6 +716,8 @@ class TestValidateAnthropicKeyExtra:
             mock_anthropic_mod.RateLimitError = anthropic_real.RateLimitError
             mock_anthropic_mod.APIConnectionError = anthropic_real.APIConnectionError
             mock_anthropic_mod.APITimeoutError = anthropic_real.APITimeoutError
+            mock_anthropic_mod.NotFoundError = anthropic_real.NotFoundError
+            mock_anthropic_mod.BadRequestError = anthropic_real.BadRequestError
             mock_client.messages.create.side_effect = anthropic_real.APIConnectionError(
                 message="no network", request=MagicMock()
             )
@@ -730,6 +738,8 @@ class TestValidateAnthropicKeyExtra:
             mock_anthropic_mod.RateLimitError = type("RateLimitError", (Exception,), {})
             mock_anthropic_mod.APIConnectionError = type("APIConnectionError", (Exception,), {})
             mock_anthropic_mod.APITimeoutError = type("APITimeoutError", (Exception,), {})
+            mock_anthropic_mod.NotFoundError = type("NotFoundError", (Exception,), {})
+            mock_anthropic_mod.BadRequestError = type("BadRequestError", (Exception,), {})
             mock_client.messages.create.side_effect = RuntimeError("Authentication issue detected")
 
             valid, error = validate_anthropic_key("sk-ant-api03-testkey")
@@ -748,6 +758,8 @@ class TestValidateAnthropicKeyExtra:
             mock_anthropic_mod.RateLimitError = type("RateLimitError", (Exception,), {})
             mock_anthropic_mod.APIConnectionError = type("APIConnectionError", (Exception,), {})
             mock_anthropic_mod.APITimeoutError = type("APITimeoutError", (Exception,), {})
+            mock_anthropic_mod.NotFoundError = type("NotFoundError", (Exception,), {})
+            mock_anthropic_mod.BadRequestError = type("BadRequestError", (Exception,), {})
             mock_client.messages.create.side_effect = RuntimeError("Something else broke")
 
             valid, error = validate_anthropic_key("sk-ant-api03-testkey")

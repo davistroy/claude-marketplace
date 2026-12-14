@@ -1165,3 +1165,41 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **Hypothesis:** a patch bump on each branch (personal-plugin 12.0.2 for #304, sewing 1.0.4 for #305) turns the bump check green and nothing else changes.
 
 **Rollback:** revert the squash commit of each PR.
+
+### Entry 091 — visual-explainer review and refresh: anthropic 2.x, current models, reply parsing [plugin] [build] [decision]
+
+**Date:** 2026-12-14
+**Environment:** branch `feat/visual-explainer-refresh` from `origin/main` (`b4c4a93`); personal-plugin 12.0.1 on `main` (12.0.2 pending in #304).
+
+**Objective:** the owner asked whether visual-explainer needs updates, and whether Claude Design should replace Nano Banana Pro. Owner chose A (2026-12-14): keep Gemini for pictures, fix the findings below in one PR that replaces Dependabot #302 and #303.
+
+**Findings (read-only review, file:line under `plugins/personal-plugin/tools/visual-explainer/`):**
+
+1. `pyproject.toml:30` caps `anthropic>=0.40.0,<2.0.0`, so #303 (2.20.0) cannot install. (Correction from the build: the `uv.lock` the review cited is untracked and gitignored, `.gitignore:240`, so the two tracked locks are the only ones that matter.) #302 fails pip-audit with `ResolutionImpossible` on `tenacity` 9.2.1.
+2. The only Claude model called is `claude-sonnet-5` (`config.py:348,377`; `prompt_generator.py:51`; `image_evaluator.py:41`; `prompt_refiner.py:36`). The current Sonnet is `claude-sonnet-5-5`. `api_setup.py:235` hardcodes the model for the key check and ignores `VISUAL_EXPLAINER_CLAUDE_MODEL`.
+3. Every reply is read as `response.content[0].text` (`concept_analyzer.py:921`, `image_evaluator.py:280`, `prompt_generator.py:160,272`, `prompt_refiner.py:134`). Current models run adaptive thinking when `thinking` is omitted, so a `thinking` block can come first and the read raises `AttributeError`. `stop_reason` is never checked, so a cut-off (`max_tokens`) or `refusal` reply shows up only as a JSON parse error.
+4. `image_generator.py:96` hardcodes `gemini-3-pro-image-preview`. The GA ID of Nano Banana Pro is `gemini-3-pro-image`.
+5. `VISUAL_EXPLAINER_GEMINI_MODEL` (`config.py:344,376`, documented at `SKILL.md:40,116`) is never read by the image generator.
+6. Hardcoded prices in `reporting.py:324-329`, `image_generator.py:578-579`, `api_setup.py:429,450-461`, `SKILL.md:373-398` and `references/output-samples.md:79`.
+7. No test asserts the `model=`/`max_tokens=` sent to `messages.create`, or the `model=`/config sent to `generate_content`.
+
+**Claude Design is not an option for this tool:** it is a claude.ai and Claude Code product (launched 2026-04-17) with no public API, and the Claude API returns no images. Option B (a Claude-drawn SVG/HTML render mode) was offered and not chosen.
+
+**anthropic 2.x and API version `2026-10-21`:** the new version rejects `temperature`, `top_p` and `top_k`. The tool sends none of them (review item 3 of the SDK use), so no sampling decision is needed. The 2.x release also changes `MessageParam` typing and sends API keys as `Authorization: Bearer`.
+
+**Hypothesis:** with the cap raised to `<3.0.0`, all three locks regenerated, the model IDs updated, a first-text-block reader with `stop_reason` checks, the Gemini setting wired, and new tests on the sent arguments, the tool's suite and coverage floor pass on both OSes, and pip-audit resolves. personal-plugin gets a minor bump (default model changes).
+
+**Rollback:** revert the squash commit. Dependabot will reopen its PRs.
+
+**Results (2026-12-14, implementer report, verified commands):**
+
+- `pyproject.toml`: `anthropic>=2.20.0,<3.0.0`. Both locks regenerated with their header commands (`uvx --python 3.11 --from pip-tools pip-compile`, dev with `--extra=dev`). The only changed line in each is `anthropic==1.17.0` to `2.20.0`; `tenacity` stays 9.1.4. `pip-audit` passes on both locks.
+- New `claude_reply.reply_text()` reads every reply: it raises `ClaudeReplyError` (a `ValueError`) on `refusal`, `max_tokens` and `model_context_window_exceeded`, and joins the text blocks while skipping thinking blocks. All five `content[0].text` reads use it.
+- `max_tokens` is one constant, 8192, and the default Claude timeout rises from 180 s to 240 s. Reason: the tool passes an explicit timeout (cap 300 s), so the SDK's own non-streaming guard is off; the SDK's estimate is 60 min x `max_tokens` / 128000, which is about 230 s at 8192 and about 450 s at 16000. Going higher needs streaming.
+- Defaults are `claude-sonnet-5-5` and `gemini-3-pro-image`. `VISUAL_EXPLAINER_GEMINI_MODEL` now selects the model. The key-check ping uses the configured model; a 400 now means the key is valid (before, `invalid_request_error` matched "invalid" and was reported as an auth failure), and a 404 reports an unknown model.
+- Prices live in `cost_estimates.py`, labelled as estimates with a "check current pricing" caveat. The old values are kept, none invented. The "$5 free credits" claim is removed.
+- `tests/test_api_contract.py`: 42 tests on the sent `model=`/`max_tokens=`, the absence of `thinking`/`temperature`/`top_p`/`top_k`/`output_config`, the evaluator image block, the Gemini `model=` and configs, and thinking-first, refusal and `max_tokens` replies built from the SDK's own types. **Negative tests:** reverting the reader to `content[0].text` fails 26 tests; reverting only the evaluator fails 2; ignoring the Gemini config fails 2.
+- Suite: 1001 passed, 1 skipped, 94.11% coverage (floor 85%), Python 3.11 venv from the dev lock. mypy, ruff 0.14.10 check and format, `check_python_invocations.py`, `check_injections.py`, markdownlint and `claude plugin validate --strict` all pass. SKILL.md is 454 lines.
+- **Not verified live:** a real API call. No key is used in CI (ADR-0009).
+
+**E090 merges:** #301 as `b4c4a93`, #305 (sewing 1.0.4) as `18e09b2`, #304 (personal-plugin 12.0.2) as `73eca64`, each with 22/22 required checks green. #304 needed a root `CHANGELOG.md` conflict fixed after #305 merged. This branch bumps personal-plugin to **12.1.0** (minor: default models change).

@@ -37,8 +37,8 @@ def internal_config(temp_cache_dir):
         cache_dir=temp_cache_dir,
         gemini_timeout_seconds=60.0,
         claude_timeout_seconds=30.0,
-        gemini_model="imagen-3.0-generate-002",
-        claude_model="claude-sonnet-5",
+        gemini_model="gemini-3-pro-image",
+        claude_model="claude-sonnet-5-5",
         negative_prompt="no text, no words",
     )
 
@@ -491,7 +491,9 @@ class TestCostEstimation:
     def test_custom_avg_attempts(self, generator):
         """Test cost with custom average attempts."""
         cost = generator.estimate_cost(2, avg_attempts=3.0)
-        expected = 2 * 3 * 0.10  # 2 images * 3 attempts * $0.10
+        from visual_explainer.cost_estimates import EST_USD_PER_IMAGE_ATTEMPT
+
+        expected = 2 * 3 * EST_USD_PER_IMAGE_ATTEMPT  # 2 images * 3 attempts
         assert cost == f"${expected:.2f}"
 
 

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import terminal
+from .cost_estimates import COST_CAVEAT, estimate_session_usd
 
 # Rich UI classes (available whenever RICH_AVAILABLE is True)
 try:
@@ -304,7 +305,7 @@ def display_dry_run_plan(
     # Cost estimate
     estimated_cost = estimate_cost(len(prompts), config.max_iterations)
     console.print(f"[bold white]Estimated Cost:[/bold white] {estimated_cost}")
-    console.print("[dim]Actual cost depends on refinement attempts needed.[/dim]")
+    console.print(f"[dim]Actual cost depends on refinement attempts needed. {COST_CAVEAT}[/dim]")
     console.print()
 
 
@@ -321,14 +322,8 @@ def estimate_cost(image_count: int, max_iterations: int) -> str:
     # Average attempts per image (typically 2-3)
     avg_attempts = min(2.5, max_iterations)
 
-    # Gemini: ~$0.10 per image
-    gemini_cost = image_count * avg_attempts * 0.10
-
-    # Claude: ~$0.02 for concept analysis + ~$0.03 per evaluation
-    claude_analysis = 0.02
-    claude_eval = image_count * avg_attempts * 0.03
-
-    total = gemini_cost + claude_analysis + claude_eval
+    # Per-unit figures are estimates kept in cost_estimates.py, not prices.
+    total = estimate_session_usd(image_count, avg_attempts)
 
     return f"${total:.2f} (range: ${total * 0.5:.2f} - ${total * 2:.2f})"
 

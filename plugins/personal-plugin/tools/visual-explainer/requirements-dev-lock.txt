@@ -8,7 +8,7 @@ aiofiles==25.1.0
     # via visual-explainer (pyproject.toml)
 annotated-types==0.8.0
     # via pydantic
-anthropic==1.17.0
+anthropic==2.20.0
     # via visual-explainer (pyproject.toml)
 anyio==4.16.0
     # via

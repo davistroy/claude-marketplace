@@ -37,7 +37,7 @@ The system automatically selects appropriate page types based on content:
 ## Technical Notes
 
 **Image Generation:**
-- Uses `google-genai` SDK with model from `$VISUAL_EXPLAINER_GEMINI_MODEL` env var, falling back to `gemini-3-pro-image-preview` (verify with provider if errors occur)
+- Uses `google-genai` SDK with model from `$VISUAL_EXPLAINER_GEMINI_MODEL` env var, falling back to `gemini-3-pro-image` (Nano Banana Pro, GA)
 - Configuration: `response_modalities=["IMAGE"]` with `ImageConfig` for aspect ratio/size
 - 4K images are approximately 6-7.5MB each (JPEG format)
 
@@ -113,8 +113,8 @@ API keys must be loaded into the environment before use. The primary method is t
 - `ANTHROPIC_API_KEY` - For Claude concept analysis and image evaluation
 
 **Optional Model Configuration (non-sensitive, safe for .env):**
-- `VISUAL_EXPLAINER_GEMINI_MODEL` - Override Gemini image model (default: `gemini-3-pro-image-preview` — verify with provider if errors occur)
-- `VISUAL_EXPLAINER_CLAUDE_MODEL` - Override the Claude model for all four Claude consumers — concept analysis, prompt generation, image evaluation, and prompt refinement (default: `claude-sonnet-5`)
+- `VISUAL_EXPLAINER_GEMINI_MODEL` - Override Gemini image model (default: `gemini-3-pro-image`, the GA ID of Nano Banana Pro)
+- `VISUAL_EXPLAINER_CLAUDE_MODEL` - Override the Claude model for all four Claude consumers — concept analysis, prompt generation, image evaluation, and prompt refinement (default: `claude-sonnet-5-5`)
 - `VISUAL_EXPLAINER_CLAUDE_LOOP_MODEL` - Optional override for the two **in-loop** consumers only — image evaluation and prompt refinement, which run once per generation attempt rather than once per run (default: unset, meaning fall back to `VISUAL_EXPLAINER_CLAUDE_MODEL`)
 
 If keys are not in the environment, suggest running `/unlock` before proceeding. **Secrets policy compliance:**
@@ -370,32 +370,21 @@ The checkpoint contains:
 
 ## Cost Estimation
 
-**Estimated costs per session:**
-
-| Scenario | Images | Avg Attempts | Est. Total |
-|----------|--------|--------------|------------|
-| Simple doc, 1 image | 1 | 2 | ~$0.28 |
-| Medium doc, 3 images | 3 | 2.3 | ~$0.95 |
-| Complex doc, 5 images | 5 | 3 | ~$2.10 |
-
-**Component costs:**
-- Gemini image generation: ~$0.10 per image
-- Claude concept analysis: ~$0.02 per document
-- Claude image evaluation: ~$0.03 per evaluation
+The tool prints a cost estimate before generating (and `--dry-run` shows it without calling any API). Its per-unit figures are rough estimates kept in one place, `src/visual_explainer/cost_estimates.py`; they are not prices. Cost grows with images × attempts: each attempt is one Gemini image generation plus one Claude evaluation, on top of one Claude concept analysis per document. Check current Anthropic and Google pricing for real figures.
 
 ## Performance
 
-| Scenario | Images | Expected Duration | Estimated API Cost |
-|----------|--------|-------------------|--------------------|
-| Simple document, 1 image | 1 | 2-4 minutes | ~$0.28 |
-| Medium document, 3 images | 3 | 5-10 minutes | ~$0.95 |
-| Complex document, 5 images | 5 | 12-20 minutes | ~$2.10 |
-| Infographic mode, 3 pages | 3 | 8-15 minutes | ~$1.20 |
-| Infographic mode, 6 pages | 6 | 15-30 minutes | ~$2.80 |
+| Scenario | Images | Expected Duration |
+|----------|--------|-------------------|
+| Simple document, 1 image | 1 | 2-4 minutes |
+| Medium document, 3 images | 3 | 5-10 minutes |
+| Complex document, 5 images | 5 | 12-20 minutes |
+| Infographic mode, 3 pages | 3 | 8-15 minutes |
+| Infographic mode, 6 pages | 6 | 15-30 minutes |
 
 Duration scales linearly with image count. Each image takes approximately 2 minutes including Gemini generation, Claude evaluation, and potential refinement. Refinement retries (when score < pass threshold) add ~1.5 minutes per retry.
 
-**API cost breakdown per image:** Gemini Pro 3 generation ~$0.10, Claude concept analysis ~$0.02/document (one-time), Claude image evaluation ~$0.03/evaluation. Costs increase with refinement retries. At default settings (max 5 iterations, 0.85 threshold), typical cost is $0.15-0.25 per final image. Use `--dry-run` to preview the generation plan without incurring any API costs.
+**API cost:** refinement retries add one generation and one evaluation call each, so cost scales with attempts as well as images. The tool's figures are estimates; check current Anthropic and Google pricing. Use `--dry-run` to preview the generation plan without incurring any API costs.
 
 ## Error Handling
 

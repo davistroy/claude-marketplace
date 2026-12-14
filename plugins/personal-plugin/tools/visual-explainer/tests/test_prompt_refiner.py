@@ -407,7 +407,7 @@ class TestRefinePromptEndToEnd:
             "success_criteria": ["New criterion"],
         }
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(refined_response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(refined_response))]
         mock_client.messages.create.return_value = mock_response
 
         result = refiner.refine_prompt(
@@ -425,7 +425,7 @@ class TestRefinePromptEndToEnd:
         """Test that refine_prompt calls the Claude API."""
         refined_response = {"main_prompt": "Refined"}
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text=json.dumps(refined_response))]
+        mock_response.content = [MagicMock(type="text", text=json.dumps(refined_response))]
         mock_client.messages.create.return_value = mock_response
 
         refiner.refine_prompt(
