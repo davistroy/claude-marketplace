@@ -5,6 +5,13 @@ All notable changes to personal-plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [12.1.1] - 2026-12-15
+
+### Fixed
+
+- `visual-explainer`: the skill and tool README offered `--resolution low` and `medium`, which the CLI rejects (argparse exit 2). They now offer `standard` and `high`, the values the CLI accepts. The README's cost tips also said a higher `--pass-threshold` passes earlier; it is a lower one.
+- `visual-explainer`: a new test, `tests/test_doc_choices.py`, takes the allowed `--resolution` and `--aspect-ratio` values from the CLI parser and fails on any other value in either doc.
+
 ## [12.1.0] - 2026-12-14
 
 ### Changed

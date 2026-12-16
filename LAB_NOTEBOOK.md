@@ -1241,3 +1241,26 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **Minor observation:** the `all-images/` copy keeps a `:` from the title (`01-how-a-sailboat-sails-upwind:-w.jpg`). This is fine on Linux. Check whether the Windows sanitizing covers this path.
 
 **What worked:** content-checking the cache before the run (E064 rule) and checking `.in_use/<pid>` showed the stale 12.0.1 pin before any money was spent.
+
+### Entry 093 — visual-explainer `--resolution` doc drift fix (personal-plugin 12.1.1) [plugin] [skill] [ci]
+
+**Environment:** branch `fix/ve-resolution-docs` from `main` @ `c9647dd`. personal-plugin 12.1.0.
+
+**Objective:** Fix the E092 finding. The docs list `--resolution low|medium|high`, and the CLI accepts only `standard|high`.
+
+**Owner decision (2026-12-15):** fix now as a patch release (option 1), over filing an issue.
+
+**Hypothesis:** Changing `SKILL.md:74` and the four tool README sites to `standard`/`high` removes the drift. A new test derives the allowed values from the argparse parser and checks every documented `--resolution` and `--aspect-ratio` value against them. The test fails on the current docs (negative test) and passes after the fix. Success = all visual-explainer tests pass, the new test was red before the doc edit, version 12.1.1 in plugin.json and marketplace.json, both CHANGELOGs updated.
+
+**Rollback Plan:** revert the PR. Docs plus one test file and version metadata; no runtime code changes.
+
+**Results:**
+
+| Step | Result |
+|---|---|
+| New `tests/test_doc_choices.py` on the unfixed docs | **red as required**: 2 failed. README `--resolution` lines 155, 463, 523, 556; SKILL.md line 74. `--aspect-ratio` clean in both. Its own negative test (`test_extractor_catches_bad_values`) passes. |
+| Doc fix | `SKILL.md:74` and README table to `standard, high`; three README tips to `--resolution standard`. Same paragraph also fixed: "Higher `--pass-threshold` (more likely to pass early)" was backwards; now "Lower". |
+| Full suite | **1006 passed, 1 skipped, 94.11%** (1001 + 5 new). |
+| Version | personal-plugin **12.1.1** in plugin.json and marketplace.json; both CHANGELOGs. |
+
+**Environment finding:** the repo's local `tools/visual-explainer/.venv` is stale (anthropic 0.116.0, no `httpx2`), so 2 test modules fail to collect there. I tested in a fresh scratchpad venv from `requirements-dev-lock.txt`. That venv first showed **16 failures**, all from #287 (the locks omit `beautifulsoup4`). Installing the `[all]` extras, as CI does, made it green. This is a second live confirmation of #287.
