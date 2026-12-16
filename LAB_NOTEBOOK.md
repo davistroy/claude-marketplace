@@ -1290,3 +1290,9 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 | `pip-audit` both locks | No known vulnerabilities. The five packages are now inside the required audit. |
 
 **Residual risk:** Dependabot regenerates from the header command. It should keep `--extra=all`; check the next visual-explainer Dependabot PR's lock diff to confirm the extras survive.
+
+**PR #310 CI: 20/22 green, 2 red (2026-12-16).** Both `Visual Explainer Tests` jobs fail at `Type check`: `concept_analyzer.py:860` and `:869` `Returning Any from function declared to return "dict[str, Any]" [no-any-return]`.
+
+- **Root cause:** CI installed **mypy 2.5.0** (new release) because the test job installs `pip install -e ".[dev,all]"` **unlocked**. The dev lock pins mypy **2.4.1**. Reproduced locally: mypy 2.5.0 gives the same 2 errors; mypy 2.4.1 is clean on the same tree. PR #310 changed no source file and the CI job never reads the lock.
+- **Consequence:** `main` is red for any visual-explainer change from now on, not only #310. Every tool job in `test.yml` installs unlocked (`-e ".[dev]"`, 14 sites), so any new upstream release can break any PR the same way.
+- **System insight:** the locks are audited but not used to test. A pinned lock guards nothing a CI install does not read. This is the same shape as the #287 gap from the other side.
