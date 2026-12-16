@@ -1205,3 +1205,39 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **E090 merges:** #301 as `b4c4a93`, #305 (sewing 1.0.4) as `18e09b2`, #304 (personal-plugin 12.0.2) as `73eca64`, each with 22/22 required checks green. #304 needed a root `CHANGELOG.md` conflict fixed after #305 merged. This branch bumps personal-plugin to **12.1.0** (minor: default models change).
 
 **E091 merged:** PR #306 squash-merged as `8cf5ce7` on 2026-12-14 with 22/22 required checks green (personal-plugin 12.1.0). Dependabot PRs #302 and #303 closed with "Superseded by #306". The `claude-marketplace-ve` worktree is removed. Open PRs: 0. **Still not verified:** one live run of `/visual-explainer` (real Claude and Gemini calls), including the key-check ping with `max_tokens=1` on `claude-sonnet-5-5`.
+
+--- New session: 2026-12-15 — land the E091 notebook PR, then one live /visual-explainer run of 12.1.0 ---
+
+### Entry 092 — Live /visual-explainer run of personal-plugin 12.1.0 [plugin] [debug]
+
+**Environment:** `main` @ `3b4df6f` (PR #307 merged, 22/22 green). personal-plugin 12.1.0 in `installed_plugins.json`. Cache `12.1.0/` content matches the repo for `skills/visual-explainer/SKILL.md` and `tools/visual-explainer/` (only local `.venv`, caches and an untracked `uv.lock` differ). This session (pid 17815) pinned `12.0.1/.in_use/17815` at start-up, so it served the OLD skill body until `/reload-plugins` (E066).
+
+**Objective:** Close E091's open item: one real run of `/visual-explainer` against the live Claude and Gemini APIs on 12.1.0.
+
+**Hypothesis:** After `/reload-plugins`, the skill loads the 12.1.0 body. The key-check ping (`max_tokens=1`, `claude-sonnet-5-5`) passes. The run makes at least one Claude call and one `gemini-3-pro-image` call, and writes at least one image with no reply-parsing error. Success = exit 0 and an image file on disk.
+
+**Rollback Plan:** N/A for repo state (read-only run; output goes to the scratchpad). Cost is a few API calls. Keys come from Bitwarden into the process environment only and are never written to a file.
+
+**Owner decision (2026-12-15):** run it (AskUserQuestion, "Run it").
+
+**Setup notes (2026-12-15):**
+
+- `/reload-plugins` added `12.1.0/.in_use/17815`. The session then served the 12.1.0 skill body (loader base dir `.../personal-plugin/12.1.0/skills/visual-explainer`).
+- This shell keeps no environment between Bash calls, so `/unlock`'s exports do not survive. A scratchpad wrapper fetched only `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` from `bws` into the tool's own process (no file holds a key).
+- The VM has no `python` on PATH (only `python3`), and system Python 3.12 lacks 6 of 8 required modules (`--check-deps` exit 3). Installing into it would need `--break-system-packages` (PEP 668). I used a throwaway uv venv in the scratchpad from the cached `requirements-lock.txt` instead (anthropic 2.20.0). The venv is outside `$HOME` and outside the cwd, so `run.py` accepted it. `--check-deps` then exited 0.
+
+**Results:**
+
+| Step | Command | Result |
+|---|---|---|
+| Dry run | `--input input.md --dry-run --resolution low ...` | **exit 2**: `argument --resolution: invalid choice: 'low' (choose from 'standard', 'high')` |
+| Dry run | same with `--resolution standard` | exit 0. Live Claude concept analysis and prompt generation worked. 1 image planned, estimate $0.15 ($0.07-$0.30) |
+| Generate | `--style professional-sketch --aspect-ratio 1:1 --resolution standard --max-iterations 1 --concurrency 1` | **exit 0** in 47.2 s, 4 API calls. One 1024x1024 JPEG (771 KB) from Gemini. Claude evaluation parsed into all 9 fields. Score 0.72 (`NEEDS_REFINEMENT`; image has no text labels). |
+
+**Verdict:** hypothesis confirmed. 12.1.0 works end to end on the live APIs: `claude-sonnet-5-5` analysis, prompt generation and vision evaluation, `gemini-3-pro-image` generation, and the new reply parsing. E091's open item is closed.
+
+**Finding (not fixed): `--resolution` doc drift.** `skills/visual-explainer/SKILL.md:74` documents `low, medium, high`. The CLI (`cli_args.py:151`) accepts only `standard` and `high`. A user who follows the skill table gets argparse exit 2. Fixing it changes `plugins/`, so it needs a version bump.
+
+**Minor observation:** the `all-images/` copy keeps a `:` from the title (`01-how-a-sailboat-sails-upwind:-w.jpg`). This is fine on Linux. Check whether the Windows sanitizing covers this path.
+
+**What worked:** content-checking the cache before the run (E064 rule) and checking `.in_use/<pid>` showed the stale 12.0.1 pin before any money was spent.
