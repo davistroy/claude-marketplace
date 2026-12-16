@@ -71,7 +71,7 @@ The system automatically selects appropriate page types based on content:
 | `--infographic` | false | flag | **Recommended.** Generate information-dense infographic pages (11x17 format) |
 | `--max-iterations` | 5 | 1-10 | Max refinement attempts per image |
 | `--aspect-ratio` | 16:9 | 16:9, 1:1, 4:3, 9:16, 3:4 | Image aspect ratio |
-| `--resolution` | high | low, medium, high | Image quality (high=4K/3200x1800) |
+| `--resolution` | high | standard, high | Image quality (high=4K/3200x1800, standard is smaller and faster) |
 | `--style` | professional-clean | professional-clean, professional-sketch, or path | Visual style |
 | `--output-dir` | ./output | path | Output directory |
 | `--pass-threshold` | 0.85 | 0.0-1.0 | Score required to pass evaluation |

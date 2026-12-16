@@ -152,7 +152,7 @@ If validation fails, you'll see a clear error message with troubleshooting sugge
 | `--output-dir` | ./visual-explainer-output | path | Output directory |
 | `--max-iterations` | 5 | 1-10 | Maximum refinement attempts per image |
 | `--pass-threshold` | 0.85 | 0.0-1.0 | Minimum evaluation score to pass |
-| `--resolution` | high | low, medium, high | Image quality (high=4K) |
+| `--resolution` | high | standard, high | Image quality (high=4K, standard is smaller and faster) |
 | `--aspect-ratio` | 16:9 | 16:9, 1:1, 4:3, 9:16, 3:4 | Image aspect ratio |
 | `--no-cache` | false | flag | Disable concept analysis caching |
 | `--resume` | - | checkpoint path | Resume from checkpoint file |
@@ -459,8 +459,8 @@ A run makes one Claude concept analysis and one prompt-generation call, then, fo
 
 **Lower costs:**
 - Simpler documents (fewer concepts)
-- Higher `--pass-threshold` (more likely to pass early)
-- Lower resolution (`--resolution low`)
+- Lower `--pass-threshold` (more likely to pass early)
+- Lower resolution (`--resolution standard`)
 - Concept caching (re-running with same document)
 
 **Higher costs:**
@@ -520,7 +520,7 @@ A run makes one Claude concept analysis and one prompt-generation call, then, fo
 
 **Solutions**:
 1. 4K images (high resolution) take 60-120 seconds each - this is normal
-2. Use `--resolution medium` or `--resolution low` for faster generation
+2. Use `--resolution standard` for faster generation
 3. Check your internet connection
 
 ### Safety Filter Blocks
@@ -553,7 +553,7 @@ A run makes one Claude concept analysis and one prompt-generation call, then, fo
 **Symptoms**: Process crashes during generation, especially with multiple images.
 
 **Solutions**:
-1. Use `--resolution medium` (smaller images use less memory)
+1. Use `--resolution standard` (smaller images use less memory)
 2. Close other memory-intensive applications
 3. Restart and use `--resume` to continue from checkpoint
 
