@@ -830,6 +830,15 @@ def _parse_analysis_json(data: dict[str, Any]) -> ConceptAnalysis:
     )
 
 
+def _json_object(value: Any) -> dict[str, Any] | None:
+    """Return ``value`` if it is a JSON object, else None.
+
+    The analysis must be a JSON object. A reply that parses as an array or a
+    scalar is not one, so the caller keeps searching instead of returning it.
+    """
+    return value if isinstance(value, dict) else None
+
+
 def _extract_json_from_response(text: str) -> dict[str, Any]:
     """Extract JSON object from Claude response text.
 
@@ -847,8 +856,9 @@ def _extract_json_from_response(text: str) -> dict[str, Any]:
     """
     # Try direct parse first
     try:
-        result: dict[str, Any] = json.loads(text)
-        return result
+        result = _json_object(json.loads(text))
+        if result is not None:
+            return result
     except json.JSONDecodeError:
         pass
 
@@ -856,8 +866,9 @@ def _extract_json_from_response(text: str) -> dict[str, Any]:
     json_match = re.search(r"```(?:json)?\s*\n?(.*?)\n?```", text, re.DOTALL)
     if json_match:
         try:
-            result = json.loads(json_match.group(1))
-            return result
+            result = _json_object(json.loads(json_match.group(1)))
+            if result is not None:
+                return result
         except json.JSONDecodeError:
             pass
 
@@ -865,8 +876,9 @@ def _extract_json_from_response(text: str) -> dict[str, Any]:
     brace_match = re.search(r"\{.*\}", text, re.DOTALL)
     if brace_match:
         try:
-            result = json.loads(brace_match.group(0))
-            return result
+            result = _json_object(json.loads(brace_match.group(0)))
+            if result is not None:
+                return result
         except json.JSONDecodeError:
             pass
 

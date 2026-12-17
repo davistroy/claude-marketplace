@@ -1541,6 +1541,23 @@ class TestExtractJsonFromResponseEdgeCases:
         with pytest.raises(ValueError, match="Could not extract valid JSON"):
             _extract_json_from_response(text)
 
+    def test_rejects_top_level_json_array(self):
+        """A reply that is a JSON array is not an analysis object."""
+        text = '[{"title": "x"}, {"title": "y"}]'
+        with pytest.raises(ValueError, match="Could not extract valid JSON"):
+            _extract_json_from_response(text)
+
+    def test_rejects_json_scalar(self):
+        """A reply that parses as a bare string or number is not an analysis object."""
+        for text in ('"just a string"', "42"):
+            with pytest.raises(ValueError, match="Could not extract valid JSON"):
+                _extract_json_from_response(text)
+
+    def test_fenced_array_falls_through_to_object(self):
+        """A fenced array is skipped and a later JSON object is returned."""
+        text = 'Notes:\n```json\n[1, 2]\n```\nAnswer: {"title": "ok"}'
+        assert _extract_json_from_response(text) == {"title": "ok"}
+
 
 class TestCallClaudeContentTruncation:
     """Tests for the long-document truncation guard in call_claude_for_analysis."""

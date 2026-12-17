@@ -1296,3 +1296,32 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 - **Root cause:** CI installed **mypy 2.5.0** (new release) because the test job installs `pip install -e ".[dev,all]"` **unlocked**. The dev lock pins mypy **2.4.1**. Reproduced locally: mypy 2.5.0 gives the same 2 errors; mypy 2.4.1 is clean on the same tree. PR #310 changed no source file and the CI job never reads the lock.
 - **Consequence:** `main` is red for any visual-explainer change from now on, not only #310. Every tool job in `test.yml` installs unlocked (`-e ".[dev]"`, 14 sites), so any new upstream release can break any PR the same way.
 - **System insight:** the locks are audited but not used to test. A pinned lock guards nothing a CI install does not read. This is the same shape as the #287 gap from the other side.
+
+### Entry 095 — visual-explainer: mypy 2.5 `no-any-return` in the JSON extractor (personal-plugin 12.1.2) [plugin] [ci] [build]
+
+**Environment:** branch `fix/ve-mypy25-json-object` from `origin/main` @ `9d6d632`. personal-plugin 12.1.1. CI's unlocked install now resolves mypy 2.5.0 (E094).
+
+**Objective:** Make `main` green again for visual-explainer, so PR #310 (#287) can merge.
+
+**Owner decision (2026-12-16):** fix the code now in its own PR; open an issue for testing from the locks in CI (all 7 tools), over changing 14 CI install steps now.
+
+**Root cause in the code:** `_extract_json_from_response` is typed `-> dict[str, Any]` but returns whatever `json.loads` gives. A reply that is a JSON array or scalar is returned as the "dict", and the caller then fails later with `AttributeError`. mypy 2.5 now flags the two un-annotated `result = json.loads(...)` returns (`concept_analyzer.py:860`, `:869`). The first return (`:850`) hides the same lie behind an annotation.
+
+**Hypothesis:** returning a value only when `isinstance(value, dict)` fixes all three returns. A top-level array then falls through the fence and brace searches, then raises the existing `ValueError("Could not extract valid JSON...")`. mypy 2.5.0 and 2.4.1 both report 0 errors. New tests: a top-level JSON array raises `ValueError`; a fenced array falls through to a later JSON object. Full suite stays green.
+
+**Rollback Plan:** revert the PR (one source function, tests, version metadata).
+
+**Results:**
+
+| Step | Result |
+|---|---|
+| New tests on the OLD extractor | **3 failed** (array, scalar, fenced array falling through). Red as required. |
+| New tests on the NEW extractor | 3 passed. |
+| mypy 2.5.0 / 2.4.1 | both `Success: no issues found in 22 source files`. |
+| Full suite (lock-only venv) | **1009 passed, 1 skipped, 94.10%**. ruff check and format clean. |
+| Version | personal-plugin **12.1.2**; both CHANGELOGs. |
+| Follow-up | Issue **#311**: test each tool from its dev lock in CI (14 unlocked install sites). |
+
+**Next:** merge this PR, then update #310 from `main` so its visual-explainer jobs rerun green.
+
+**E095 merged:** PR #312 squash-merged as `214db32` on 2026-12-17 with 22/22 required checks green. The merge API returned HTTP 500 four times (GitHub status page "All Systems Operational"; PR `mergeable_state: clean`); the fifth try, one minute apart, returned 200. Branch `fix/287-ve-locks-extras` (PR #310) then merged `main`; the notebook conflict was two end-of-file appends, resolved as E094 then E095.
