@@ -101,6 +101,7 @@ Decisions are tracked here with their lifecycle. When a decision is revisited, u
 | D84 | **`examples/**` is no longer bump-exempt** (A25) -- bpmn skills read `../examples/` at run time | 2026-12-09 | ACTIVE | E079 | Document the cache consequence only -- rejected: leaves stale examples in installed caches |
 | D85 | **document-repo's analysis stays read-only and its context cost is accepted; a cheaper save path is a follow-up issue.** Owner chose A (2026-12-10). On a 416-file repo about 183K tokens of analyst and synthesizer JSON pass through the orchestrator. | 2026-12-10 | ACTIVE | E089 | Give the analysis agents Write back -- rejected: a target repo could steer an agent with Write into changing files before the owner gate, which is the property contract 3 exists to hold |
 | D86 | **Code-scanning alert #25 is dismissed as a false positive.** Owner chose A (2026-12-10). The real leak was fixed in PR #291; the remaining flag is CodeQL's name heuristic on `_scan_confidentiality()`, and the printed data is masked previews and redacted titles. | 2026-12-10 | ACTIVE | E089 (E086) | Leave it open -- rejected: a permanent high alert trains readers to ignore the list. Rename the function to dodge the heuristic -- rejected in E086 as gaming the scanner |
+| D87 | **visual-explainer locks are compiled with the `all` extra** (runtime `--extra=all`, dev `--extra=all --extra=dev`), so a lock-only install passes the suite and `pip-audit` covers the document and HTML parsers. Fixes #287. | 2026-12-16 | ACTIVE | E094 | Document the lock as base-only -- rejected: keeps the audit gap and the 16-test trap. A third `requirements-all-lock.txt` -- rejected: one more file to audit and sync for no consumer. |
 
 Status values: ACTIVE · SUPERSEDED (by D#) · REVERSED (in E#) · OPEN (undecided, tracked)
 
@@ -1265,6 +1266,37 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 
 **Environment finding:** the repo's local `tools/visual-explainer/.venv` is stale (anthropic 0.116.0, no `httpx2`), so 2 test modules fail to collect there. I tested in a fresh scratchpad venv from `requirements-dev-lock.txt`. That venv first showed **16 failures**, all from #287 (the locks omit `beautifulsoup4`). Installing the `[all]` extras, as CI does, made it green. This is a second live confirmation of #287.
 
+### Entry 094 — #287: compile visual-explainer locks with the `all` extra [build] [ci] [decision]
+
+**Environment:** branch `fix/287-ve-locks-extras` from `main` @ `9d6d632`. personal-plugin 12.1.1.
+
+**Objective:** Close #287. Both visual-explainer locks are compiled from the base `dependencies` only (`pip-compile pyproject.toml` and `--extra=dev`). `beautifulsoup4`, `python-docx` and `pypdf` live in the `all` extra, so a lock-only install fails 16 tests (confirmed live twice, E082 and E093).
+
+**Root cause, and a second effect:** the locks omit the optional extras. CI tests install `-e ".[dev,all]"` unlocked, which hides the gap. The same gap means the required `Dependency Security Audit` job (`pip-audit --requirement ...-lock.txt`) **never audits `beautifulsoup4`, `soupsieve`, `python-docx`, `lxml` or `pypdf`**. These are the parsers that read untrusted documents and web pages. SECURITY.md says pip-audit audits each tool's declared, pinned dependencies, and these are declared.
+
+**Decision (D87):** recompile both locks with `--extra=all` (runtime lock) and `--extra=dev --extra=all` (dev lock). Use `pip-compile` under Python 3.11, the tool and version in the existing headers, so Dependabot keeps regenerating from the header command. Keep existing pins (no `--upgrade`). Alternatives: (a) document that the lock covers the base install only. Rejected: it leaves the audit gap and the 16-test trap. (b) Separate `requirements-all-lock.txt`. Rejected: a third file to audit and keep in sync, and nothing installs the base-only lock on its own. No version bump: lockfiles are exempt (D82).
+
+**Hypothesis:** both locks gain the 3 extras and their transitive deps. Every pin already present stays the same. A fresh venv from the new dev lock plus `pip install -e . --no-deps` passes the full suite (1006 passed) with no `[all]` install. `pip-audit` on both locks is clean.
+
+**Rollback Plan:** revert the PR (two lockfiles and the notebook).
+
+**Results:**
+
+| Step | Result |
+|---|---|
+| Recompile | `pip-compile` (pip-tools via `uvx --python 3.11`), headers now `--extra=all` and `--extra=all --extra=dev`. |
+| Pin diff | **additions only**, both locks: `beautifulsoup4==4.15.0`, `lxml==6.2.1`, `pypdf==7.4.0`, `python-docx==1.2.0`, `soupsieve==4.1.5`. No existing pin changed. |
+| Lock-only venv (Py 3.11, dev lock + `-e . --no-deps`, no `[all]`) | **1006 passed, 1 skipped, 94.11%**. The old lock gave 16 failures under the same setup (E093). |
+| `pip-audit` both locks | No known vulnerabilities. The five packages are now inside the required audit. |
+
+**Residual risk:** Dependabot regenerates from the header command. It should keep `--extra=all`; check the next visual-explainer Dependabot PR's lock diff to confirm the extras survive.
+
+**PR #310 CI: 20/22 green, 2 red (2026-12-16).** Both `Visual Explainer Tests` jobs fail at `Type check`: `concept_analyzer.py:860` and `:869` `Returning Any from function declared to return "dict[str, Any]" [no-any-return]`.
+
+- **Root cause:** CI installed **mypy 2.5.0** (new release) because the test job installs `pip install -e ".[dev,all]"` **unlocked**. The dev lock pins mypy **2.4.1**. Reproduced locally: mypy 2.5.0 gives the same 2 errors; mypy 2.4.1 is clean on the same tree. PR #310 changed no source file and the CI job never reads the lock.
+- **Consequence:** `main` is red for any visual-explainer change from now on, not only #310. Every tool job in `test.yml` installs unlocked (`-e ".[dev]"`, 14 sites), so any new upstream release can break any PR the same way.
+- **System insight:** the locks are audited but not used to test. A pinned lock guards nothing a CI install does not read. This is the same shape as the #287 gap from the other side.
+
 ### Entry 095 — visual-explainer: mypy 2.5 `no-any-return` in the JSON extractor (personal-plugin 12.1.2) [plugin] [ci] [build]
 
 **Environment:** branch `fix/ve-mypy25-json-object` from `origin/main` @ `9d6d632`. personal-plugin 12.1.1. CI's unlocked install now resolves mypy 2.5.0 (E094).
@@ -1291,3 +1323,5 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 | Follow-up | Issue **#311**: test each tool from its dev lock in CI (14 unlocked install sites). |
 
 **Next:** merge this PR, then update #310 from `main` so its visual-explainer jobs rerun green.
+
+**E095 merged:** PR #312 squash-merged as `214db32` on 2026-12-17 with 22/22 required checks green. The merge API returned HTTP 500 four times (GitHub status page "All Systems Operational"; PR `mergeable_state: clean`); the fifth try, one minute apart, returned 200. Branch `fix/287-ve-locks-extras` (PR #310) then merged `main`; the notebook conflict was two end-of-file appends, resolved as E094 then E095.
