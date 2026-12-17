@@ -5,6 +5,12 @@ All notable changes to personal-plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [12.1.2] - 2026-12-17
+
+### Fixed
+
+- `visual-explainer`: the concept-analysis JSON extractor returned a reply that parsed as a JSON array or scalar as if it were an object, so the caller failed later with `AttributeError`. It now returns only a JSON object and otherwise raises its existing `ValueError`. This also clears the two `no-any-return` errors that mypy 2.5.0 reports, which had turned the visual-explainer CI type check red.
+
 ## [12.1.1] - 2026-12-15
 
 ### Fixed
