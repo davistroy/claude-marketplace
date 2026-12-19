@@ -5,6 +5,18 @@ All notable changes to personal-plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [12.1.4] - 2026-12-19
+
+### Fixed
+
+- `spark-audit`: the audit now checks the Qwen4 NVFP4 + DFlash2 production stack on the DGX Spark (since 2026-12-13), not the old Qwen3.6 + MTP=2 settings. Before this, a run reported 3 false findings and rated a healthy box "NEEDS ATTENTION". Details:
+  - It reads the `qwen35` vLLM flags from the container's entrypoint script, because `docker inspect` shows no command for that container.
+  - It uses the `SPARK_BASELINE.md` Current Config table as the drift reference.
+  - The FlashInfer probe uses the right package name (`flashinfer-python`). The known-safe driver is now 580.159.03.
+  - The known, accepted swap level (9 GB or less, and not growing) is reported as KNOWN, not CRITICAL.
+  - It adds one c1 speed probe (baseline about 86 tok/s).
+  - It reports the kernel log as "not visible" when the `claude` user cannot read it.
+
 ## [12.1.2] - 2026-12-17
 
 ### Fixed
