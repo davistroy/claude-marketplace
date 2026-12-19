@@ -94,7 +94,7 @@ Tailor every line to the actual project. For a project with a `LAB_NOTEBOOK.md`,
 
 ## Example
 
-```
+````text
 User: /clear-prep finish the CVE remediation PR
 
 Claude: Updated:
@@ -125,7 +125,7 @@ LAB_NOTEBOOK logging is a blocking precondition before any change. Version sourc
 truth is origin/main — git fetch before trusting local state.
 ```
 Review, commit if desired, then /clear and paste the prompt above.
-```
+````
 
 ## Error Handling
 
