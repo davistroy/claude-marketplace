@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [personal-plugin v12.1.3] - 2026-12-19
+
+### Fixed
+
+- `clear-prep`: the Example nested a fenced block inside another fence of the same length, so the outer block closed early and everything from the closing line to the end of the file, including `## Error Handling`, rendered as code. The outer fence now uses four backticks.
+
 ## [personal-plugin v12.1.2] - 2026-12-17
 
 ### Fixed

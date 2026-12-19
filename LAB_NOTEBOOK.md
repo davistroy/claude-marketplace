@@ -1325,3 +1325,23 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **Next:** merge this PR, then update #310 from `main` so its visual-explainer jobs rerun green.
 
 **E095 merged:** PR #312 squash-merged as `214db32` on 2026-12-17 with 22/22 required checks green. The merge API returned HTTP 500 four times (GitHub status page "All Systems Operational"; PR `mergeable_state: clean`); the fifth try, one minute apart, returned 200. Branch `fix/287-ve-locks-extras` (PR #310) then merged `main`; the notebook conflict was two end-of-file appends, resolved as E094 then E095.
+
+--- New session: 2026-12-19 — /validate-plugin personal-plugin, then fix its one real finding ---
+
+### Entry 096 — /validate-plugin personal-plugin; clear-prep nested code fence (personal-plugin 12.1.3) [plugin] [skill]
+
+**Environment:** `main` @ `0e673d0`, personal-plugin 12.1.2. Branch `fix/clear-prep-nested-fence`.
+
+**Validation run (read-only):** `claude plugin validate --strict plugins/personal-plugin` passed (its 9 `ARCHIVE_OS_METADATA_FILE` warnings are untracked, gitignored `.DS_Store` files on this disk). All repo gates passed: `check_injections`, `check_python_invocations`, `check_skill_budget`, `check_agent_models`, `check_eval_mapping`, `update-readme --check`, `check_version_bump --self-test`. The skill's own phases: 23 commands, 30 skills, 11 agents, versions in sync, references complete, plan template 17 rules. Warnings only: 2 frozen legacy commands without `## Input Validation`/`## Instructions`, 24 unlabelled code fences, 5 placeholder "links", `lab-notebook-gate.sh` has no PowerShell twin.
+
+**One real finding:** `skills/clear-prep/SKILL.md` "Example" nests a 3-backtick ```` ```text ```` block (lines 105–126) inside a 3-backtick block (97–128). The inner opener is content, so line 126 closes the OUTER block and line 128 opens a new block that never closes: everything from there to EOF, including `## Error Handling`, renders as code. markdownlint and `claude plugin validate` both pass it. The model reads raw text, so behaviour is unaffected; rendered docs are wrong.
+
+**Owner decision (2026-12-19):** fix now (option 1).
+
+**Hypothesis:** making the outer fence 4 backticks (` ````text ` at 97, ` ```` ` at 128) leaves the inner block intact and closes the outer block at 128. A fence scan then shows no unclosed block and `## Error Handling` outside any fence. markdownlint stays clean. Version 12.1.3, both CHANGELOGs.
+
+**Rollback Plan:** revert the PR (two lines plus version metadata).
+
+**Results:** fence scan on the OLD file: unclosed block opened at line 128, `## Error Handling` inside it. On the NEW file: no unclosed block, `## Error Handling` (line 130) outside every fence. markdownlint clean; injection linter unchanged (35 live, all guarded). personal-plugin **12.1.3**, both CHANGELOGs.
+
+**System insight:** neither markdownlint nor `claude plugin validate --strict` checks fence balance across nested same-length fences. A tree-wide fence-balance check could become a CI step; not done here (the earlier run found only this one instance across 53 components).
