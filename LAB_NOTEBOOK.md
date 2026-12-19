@@ -1345,3 +1345,43 @@ Correction to plan v15 item 1.2: it listed PR #207 for `claude/opus5-plugin-opti
 **Results:** fence scan on the OLD file: unclosed block opened at line 128, `## Error Handling` inside it. On the NEW file: no unclosed block, `## Error Handling` (line 130) outside every fence. markdownlint clean; injection linter unchanged (35 live, all guarded). personal-plugin **12.1.3**, both CHANGELOGs.
 
 **System insight:** neither markdownlint nor `claude plugin validate --strict` checks fence balance across nested same-length fences. A tree-wide fence-balance check could become a CI step; not done here (the earlier run found only this one instance across 53 components).
+
+### Entry 097 — spark-audit: config for the Qwen4 production stack (personal-plugin 12.1.4) [plugin] [skill]
+
+**Environment:** worktree `~/dev/personal/claude-marketplace-spark-audit`, branch `fix/spark-audit-qwen4` from `origin/main` @ `0e673d0`. personal-plugin 12.1.2 on main; open PR #313 takes 12.1.3, so this PR takes **12.1.4** (merge #313 first, or renumber). Trigger: spark repo `LAB_NOTEBOOK.md` Entry 298 (manual audit, 2026-12-19).
+
+**Objective:** make `/spark-audit` judge the stack that is in production. Since 2026-12-13 that is Qwen4-35B-A3B NVFP4 + DFlash2 on vLLM 0.35 (spark Entry 285m). Today the skill's Check 2 still checks Qwen3.6 + MTP=2.
+
+**Problems seen in the 2026-12-19 run:**
+1. Check 2 expects `--speculative-config mtp`, `VLLM_FLASHINFER_MOE_BACKEND=latency` and `--load-format fastsafetensors`. Production uses DFlash k=5, `--moe-backend marlin`, `--load-format instanttensor`. Taken literally, the skill reports 1 HIGH + 2 MEDIUM false findings.
+2. The `qwen35` flags are invisible. `Config.Cmd` is `null`, because the args live in `/home/claude/qwen4-prod/entrypoint.sh` (the container entrypoint). Check 1 cannot see flag drift.
+3. The drift reference is `SPARK_CONFIG.md`, which the spark repo now marks stale. The machine-checked source of truth is `SPARK_BASELINE.md` "Current Config".
+4. `known_safe_driver: 580.142` is stale (production runs 580.159.03, spark Entry 078). `community_flashinfer: 0.6.7` is stale, and `pip show flashinfer` finds nothing (the package is `flashinfer-python`, 0.7.8).
+5. The swap rule (> 1 GB = CRITICAL) fires on the known, accepted ~8 GB of cold start-up pages (spark Entry 285n). That alone makes every run "NEEDS ATTENTION".
+6. `sudo dmesg` needs a password, and `claude` is not in `adm`/`systemd-journal`, so the kernel error scan never ran.
+7. There is no inference-speed probe in the allowlist, though the template compares speed to the baseline.
+
+**Change (SKILL.md only):** Check 2 flags for the Qwen4 stack; the drift reference is the `SPARK_BASELINE.md` Current Config table; a fixed read-only `cat` of the entrypoint joins the allowlist; FlashInfer probe → `pip show flashinfer-python`; driver 580.159.03 with a 580.x-only rule; swap has an accepted level (≤ 9 GB and not growing = KNOWN, not CRITICAL); the kernel log becomes `journalctl -k -p warning` with an explicit "not visible" result; one c1 probe (the spark smoke payload, 200 tokens, ~1 s) compares to a baseline of ~86 tok/s.
+
+**Decision (D-none, local to one skill):** hard-code the Qwen4 flags in the config block, and keep the baseline table as the drift reference. Alt: derive all flags from `SPARK_BASELINE.md` at run time. Rejected: the Trust Boundary forbids content from the baseline deciding what runs, and a flag table is still needed to name the anti-patterns.
+
+**Hypothesis:** a re-run against the live box reports 0 false Check 2 findings and a visible qwen35 flag list. Overall = HEALTHY. `claude plugin validate --strict` passes.
+
+**Rollback Plan:** revert the PR (one SKILL.md + version metadata).
+
+**Results:**
+
+| Step | Result |
+|---|---|
+| New allowlist commands on the live Spark (2026-12-19 ~13:05 UTC) | `Config.Entrypoint` = `["/qwen4-prod/entrypoint.sh"]`; the `cat` shows all 7 known-good flags (dflash k=5, fp8 KV, marlin, FULL_AND_PIECEWISE, max-num-seqs 16, prefix caching; `VLLM_MARLIN_USE_ATOMIC_ADD=1` is in `Config.Env`) and none of the 4 flag anti-patterns. → 0 false Check 2 findings. |
+| FlashInfer probe | `pip show flashinfer-python` → `Version: 0.7.8` (the old `flashinfer` name returned nothing). |
+| Kernel log | `journalctl -k` prints the "not seeing messages" hint → reported as NOT VISIBLE, as designed. Fix on the box (owner): add `claude` to `adm`. |
+| c1 probe | 98 tok in 1.20 s = **81.4 tok/s**, −5% vs the 86 baseline (inside 15%). qwen35 up since 2026-12-13 → warm. |
+| `claude plugin validate --strict plugins/personal-plugin` | ✔ Validation passed. |
+| `check_python_invocations.py` | First run caught the probe's `python3 -c` (runs remotely over ssh, but the checker cannot tell); fixed to `python3 -I -S -c`. Then clean. |
+| `scripts/pre-commit` (staged) / `markdownlint` (CI's markdownlint-cli) on the 4 changed .md files | All checks passed / rc 0. |
+| Version | personal-plugin **12.1.4**; both CHANGELOGs. |
+
+**What worked:** reading the entrypoint by a fixed path keeps the Trust Boundary (the path is in the skill, not taken from a baseline file) and gives full flag visibility.
+
+**Next:** PR #313 (12.1.3) merged first as `27d3849`; this PR rebased on it. Then Then `claude plugin update personal-plugin@troys-plugins` and `/reload-plugins` before the next `/spark-audit`.
