@@ -18,7 +18,7 @@ librt==0.17.0
     # via mypy
 lxml==6.2.1
     # via bpmn2drawio (pyproject.toml)
-mypy==2.4.1
+mypy==2.5.0
     # via bpmn2drawio (pyproject.toml)
 mypy-extensions==1.2.0
     # via
@@ -50,9 +50,9 @@ pytest-cov==7.1.0
     # via bpmn2drawio (pyproject.toml)
 pytokens==0.4.1
     # via black
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via bpmn2drawio (pyproject.toml)
-ruff==0.17.7
+ruff==0.17.8
     # via bpmn2drawio (pyproject.toml)
 typing-extensions==4.16.0
     # via mypy
