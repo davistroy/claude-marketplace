@@ -8,5 +8,5 @@ lxml==6.2.1
     # via bpmn2drawio (pyproject.toml)
 networkx==3.6.1
     # via bpmn2drawio (pyproject.toml)
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via bpmn2drawio (pyproject.toml)
